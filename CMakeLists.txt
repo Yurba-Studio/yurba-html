@@ -1,0 +1,339 @@
+# Builds by itself (cmake --preset x64-release); other projects use it through yurba_require().
+cmake_minimum_required(VERSION 3.28)
+project(YurbaHTML LANGUAGES C CXX)
+if(NOT COMMAND yurba_require)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/YurbaCommon.cmake)
+endif()
+yurba_require(YurbaSVG TAG b3c436505e48e4dd3cdb68035547477dece83553)
+
+add_library(yurba-html STATIC
+    src/paint/background.cpp
+    src/paint/display_list.cpp
+    src/paint/display_list_wire.cpp
+    src/text/codepoint.cpp
+    src/css/css_borders.cpp
+    src/css/css_calc.cpp
+    src/css/css_transform.cpp
+    src/css/css_filter.cpp
+    src/css/css_clip_path.cpp
+    src/css/css_border_image.cpp
+    src/css/css_property_registry.cpp
+    src/css/css_animation.cpp
+    src/dom/element_animations.cpp
+    src/css/css_length.cpp
+    src/css/css_parser.cpp
+    src/css/css_properties.cpp
+    src/css/css_selector.cpp
+    src/css/css_tokenizer.cpp
+    src/dom/document.cpp
+    src/dom/document_render_tree.cpp
+    src/dom/document_restyle.cpp
+    src/dom/document_layout.cpp
+    src/dom/document_parse.cpp
+    src/dom/document_changes.cpp
+    src/dom/document_focus.cpp
+    src/dom/document_input.cpp
+    src/dom/document_sheets.cpp
+    src/paint/document_container.cpp
+    src/dom/element.cpp
+    src/dom/el_anchor.cpp
+    src/dom/el_base.cpp
+    src/dom/el_before_after.cpp
+    src/dom/el_body.cpp
+    src/dom/el_break.cpp
+    src/dom/el_cdata.cpp
+    src/dom/el_comment.cpp
+    src/dom/el_control.cpp
+    src/dom/el_meter.cpp
+    src/dom/form_validity.cpp
+    src/dom/text_selection.cpp
+    src/dom/el_div.cpp
+    src/dom/el_font.cpp
+    src/dom/el_image.cpp
+    src/dom/el_svg.cpp
+    src/dom/el_canvas.cpp
+    src/dom/el_media.cpp
+    src/dom/el_iframe.cpp
+    src/dom/el_embed.cpp
+    src/dom/el_link.cpp
+    src/dom/el_para.cpp
+    src/dom/el_script.cpp
+    src/dom/el_space.cpp
+    src/dom/el_style.cpp
+    src/dom/el_table.cpp
+    src/dom/el_td.cpp
+    src/dom/el_text.cpp
+    src/dom/el_title.cpp
+    src/dom/el_tr.cpp
+    src/text/encodings.cpp
+    src/layout/flex_item.cpp
+    src/layout/flex_line.cpp
+    src/layout/formatting_context.cpp
+    src/css/gradient.cpp
+    src/html/html.cpp
+    src/html/html_microsyntaxes.cpp
+    src/dom/html_tag.cpp
+    src/dom/html_tag_compute.cpp
+    src/dom/html_tag_select.cpp
+    src/dom/html_tag_paint.cpp
+    src/dom/html_tag_pseudo.cpp
+    src/dom/iterators.cpp
+    src/layout/line_box.cpp
+    src/text/line_break.cpp
+    src/text/unicode.cpp
+    src/css/media_query.cpp
+    src/text/num_cvt.cpp
+    src/layout/render_block.cpp
+    src/layout/render_block_context.cpp
+    src/layout/render_flex.cpp
+    src/layout/render_grid.cpp
+    src/layout/render_image.cpp
+    src/layout/render_inline_context.cpp
+    src/layout/text_join.cpp
+    src/layout/render_item.cpp
+    src/layout/render_item_scroll.cpp
+    src/layout/render_item_positioned.cpp
+    src/layout/render_item_damage.cpp
+    src/layout/render_item_draw.cpp
+    src/layout/render_item_hit.cpp
+    src/layout/render_item_multicol.cpp
+    src/layout/render_table.cpp
+    src/dom/string_id.cpp
+    src/text/strtod.cpp
+    src/css/style.cpp
+    src/css/style_shorthands.cpp
+    src/css/style_cascade.cpp
+    src/css/style_grid.cpp
+    src/css/stylesheet.cpp
+    src/layout/table.cpp
+    src/html/url.cpp
+    src/html/url_path.cpp
+    src/text/utf8_strings.cpp
+    src/css/web_color.cpp
+    src/text/font_decoder.cpp
+    src/text/sfnt.cpp
+)
+target_include_directories(yurba-html PUBLIC include PRIVATE include/yurba/html third_party/stb src src/html src/dom src/css src/layout src/paint src/text)
+target_compile_definitions(yurba-html PRIVATE WIN32 _LIB)
+target_compile_options(yurba-html PRIVATE /permissive- /utf-8)
+# yurba-svg: inline <svg> is built and hit-tested with it; the container draws with it as well
+target_link_libraries(yurba-html PUBLIC yurba-svg PRIVATE lexbor woff2)
+yurba_standard(yurba-html 23 NO_C11)
+
+# unit test of include/yurba/html/codec.h
+add_executable(codec_test tools/tests/codec_test.cpp)
+target_include_directories(codec_test PRIVATE include)
+target_compile_options(codec_test PRIVATE /utf-8)
+yurba_standard(codec_test 23 NO_C11)
+
+# unit test of include/yurba/html/json.h
+add_executable(json_test tools/tests/json_test.cpp)
+target_include_directories(json_test PRIVATE include)
+target_compile_options(json_test PRIVATE /utf-8)
+yurba_standard(json_test 23 NO_C11)
+
+add_library(lexbor STATIC
+    third_party/lexbor/source/lexbor/core/array.c
+    third_party/lexbor/source/lexbor/core/array_obj.c
+    third_party/lexbor/source/lexbor/core/avl.c
+    third_party/lexbor/source/lexbor/core/bst.c
+    third_party/lexbor/source/lexbor/core/bst_map.c
+    third_party/lexbor/source/lexbor/core/conv.c
+    third_party/lexbor/source/lexbor/core/diyfp.c
+    third_party/lexbor/source/lexbor/core/dobject.c
+    third_party/lexbor/source/lexbor/core/dtoa.c
+    third_party/lexbor/source/lexbor/core/hash.c
+    third_party/lexbor/source/lexbor/core/in.c
+    third_party/lexbor/source/lexbor/core/mem.c
+    third_party/lexbor/source/lexbor/core/mraw.c
+    third_party/lexbor/source/lexbor/core/plog.c
+    third_party/lexbor/source/lexbor/core/print.c
+    third_party/lexbor/source/lexbor/core/serialize.c
+    third_party/lexbor/source/lexbor/core/shs.c
+    third_party/lexbor/source/lexbor/core/str.c
+    third_party/lexbor/source/lexbor/core/strtod.c
+    third_party/lexbor/source/lexbor/core/utils.c
+    third_party/lexbor/source/lexbor/dom/collection.c
+    third_party/lexbor/source/lexbor/dom/exception.c
+    third_party/lexbor/source/lexbor/dom/interface.c
+    third_party/lexbor/source/lexbor/dom/interfaces/attr.c
+    third_party/lexbor/source/lexbor/dom/interfaces/cdata_section.c
+    third_party/lexbor/source/lexbor/dom/interfaces/character_data.c
+    third_party/lexbor/source/lexbor/dom/interfaces/comment.c
+    third_party/lexbor/source/lexbor/dom/interfaces/document.c
+    third_party/lexbor/source/lexbor/dom/interfaces/document_fragment.c
+    third_party/lexbor/source/lexbor/dom/interfaces/document_type.c
+    third_party/lexbor/source/lexbor/dom/interfaces/element.c
+    third_party/lexbor/source/lexbor/dom/interfaces/event_target.c
+    third_party/lexbor/source/lexbor/dom/interfaces/node.c
+    third_party/lexbor/source/lexbor/dom/interfaces/processing_instruction.c
+    third_party/lexbor/source/lexbor/dom/interfaces/shadow_root.c
+    third_party/lexbor/source/lexbor/dom/interfaces/text.c
+    third_party/lexbor/source/lexbor/html/attribute_steps.c
+    third_party/lexbor/source/lexbor/html/common.c
+    third_party/lexbor/source/lexbor/html/element_steps.c
+    third_party/lexbor/source/lexbor/html/encoding.c
+    third_party/lexbor/source/lexbor/html/interface.c
+    third_party/lexbor/source/lexbor/html/interfaces/anchor_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/area_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/audio_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/base_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/body_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/br_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/button_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/canvas_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/d_list_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/data_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/data_list_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/details_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/dialog_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/directory_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/div_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/document.c
+    third_party/lexbor/source/lexbor/html/interfaces/element.c
+    third_party/lexbor/source/lexbor/html/interfaces/embed_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/field_set_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/font_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/form_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/frame_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/frame_set_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/head_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/heading_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/hr_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/html_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/iframe_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/image_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/input_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/label_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/legend_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/li_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/link_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/map_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/marquee_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/media_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/menu_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/meta_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/meter_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/mod_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/o_list_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/object_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/opt_group_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/option_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/output_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/paragraph_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/param_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/picture_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/pre_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/progress_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/quote_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/script_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/search_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/select_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/selectedcontent_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/slot_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/source_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/span_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/style_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/table_caption_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/table_cell_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/table_col_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/table_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/table_row_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/table_section_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/template_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/text_area_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/time_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/title_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/track_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/u_list_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/unknown_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/video_element.c
+    third_party/lexbor/source/lexbor/html/interfaces/window.c
+    third_party/lexbor/source/lexbor/html/node.c
+    third_party/lexbor/source/lexbor/html/parser.c
+    third_party/lexbor/source/lexbor/html/serialize.c
+    third_party/lexbor/source/lexbor/html/serialize_ext.c
+    third_party/lexbor/source/lexbor/html/tag.c
+    third_party/lexbor/source/lexbor/html/token.c
+    third_party/lexbor/source/lexbor/html/token_attr.c
+    third_party/lexbor/source/lexbor/html/tokenizer.c
+    third_party/lexbor/source/lexbor/html/tokenizer/error.c
+    third_party/lexbor/source/lexbor/html/tokenizer/state.c
+    third_party/lexbor/source/lexbor/html/tokenizer/state_comment.c
+    third_party/lexbor/source/lexbor/html/tokenizer/state_doctype.c
+    third_party/lexbor/source/lexbor/html/tokenizer/state_rawtext.c
+    third_party/lexbor/source/lexbor/html/tokenizer/state_rcdata.c
+    third_party/lexbor/source/lexbor/html/tokenizer/state_script.c
+    third_party/lexbor/source/lexbor/html/tree.c
+    third_party/lexbor/source/lexbor/html/tree/active_formatting.c
+    third_party/lexbor/source/lexbor/html/tree/error.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/after_after_body.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/after_after_frameset.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/after_body.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/after_frameset.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/after_head.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/before_head.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/before_html.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/foreign_content.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_body.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_caption.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_cell.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_column_group.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_frameset.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_head.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_head_noscript.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_row.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_table.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_table_body.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_table_text.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/in_template.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/initial.c
+    third_party/lexbor/source/lexbor/html/tree/insertion_mode/text.c
+    third_party/lexbor/source/lexbor/html/tree/open_elements.c
+    third_party/lexbor/source/lexbor/html/tree/template_insertion.c
+    third_party/lexbor/source/lexbor/ns/ns.c
+    third_party/lexbor/source/lexbor/ports/windows_nt/lexbor/core/fs.c
+    third_party/lexbor/source/lexbor/ports/windows_nt/lexbor/core/memory.c
+    third_party/lexbor/source/lexbor/ports/windows_nt/lexbor/core/perf.c
+    third_party/lexbor/source/lexbor/tag/tag.c
+)
+target_include_directories(lexbor PUBLIC third_party/lexbor/source)
+target_compile_definitions(lexbor PUBLIC LEXBOR_STATIC PRIVATE _CRT_SECURE_NO_WARNINGS)
+# its Windows port calls the ANSI file functions by their plain names
+target_compile_options(lexbor PRIVATE /UUNICODE /U_UNICODE /wd4100 /wd4244 /wd4267 /wd4018 /wd4146 /wd4334 /wd4996)
+yurba_standard(lexbor 23)
+
+# also used by YurbaHTML-Net for Content-Encoding: br
+add_library(brotli STATIC
+    third_party/brotli/c/common/constants.c
+    third_party/brotli/c/common/context.c
+    third_party/brotli/c/common/dictionary.c
+    third_party/brotli/c/common/platform.c
+    third_party/brotli/c/common/shared_dictionary.c
+    third_party/brotli/c/common/transform.c
+    third_party/brotli/c/dec/bit_reader.c
+    third_party/brotli/c/dec/decode.c
+    third_party/brotli/c/dec/huffman.c
+    third_party/brotli/c/dec/prefix.c
+    third_party/brotli/c/dec/state.c
+    third_party/brotli/c/dec/static_init.c
+)
+target_include_directories(brotli PUBLIC third_party/brotli/c/include)
+target_compile_definitions(brotli PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+target_compile_options(brotli PRIVATE /wd4244 /wd4267 /wd4305 /wd4018 /wd4146 /wd4334)
+yurba_standard(brotli 23)
+
+add_library(woff2 STATIC
+    third_party/woff2/src/table_tags.cc
+    third_party/woff2/src/variable_length.cc
+    third_party/woff2/src/woff2_common.cc
+    third_party/woff2/src/woff2_dec.cc
+    third_party/woff2/src/woff2_out.cc
+)
+target_include_directories(woff2 PUBLIC third_party/woff2/include)
+target_compile_definitions(woff2 PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+target_compile_options(woff2 PRIVATE /wd4244 /wd4267 /wd4305 /wd4018 /wd4146 /wd4334)
+target_link_libraries(woff2 PRIVATE brotli)
+yurba_standard(woff2 23)
+
+yurba_export(yurba-html lexbor woff2 brotli)

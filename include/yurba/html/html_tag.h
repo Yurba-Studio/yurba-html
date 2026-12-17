@@ -1,0 +1,546 @@
+#ifndef YURBA_HTML_HTML_TAG_H
+#define YURBA_HTML_HTML_TAG_H
+
+#include "element.h"
+#include "background.h"
+#include "css_selector.h"
+#include "line_box.h"
+#include "style.h"
+#include "stylesheet.h"
+#include "table.h"
+#include "scrollbar.h"
+
+namespace yurba::html
+{
+
+    class element_animations;
+    struct pseudo_carry;
+
+    // A few ids in one block, its size first: 8 bytes in the element where a vector took 24. The pseudo-classes an
+    // element is in (:link, :hover, :root, :defined, custom states), which most elements have none of.
+    class id_list
+    {
+        struct block
+        {
+            uint32_t  size;
+            uint32_t  cap;
+            string_id ids[1];
+        };
+        block*        m = nullptr;
+        static block* make(uint32_t cap)
+        {
+            auto* b = static_cast<block*>(::operator new(offsetof(block, ids) + cap * sizeof(string_id)));
+            b->size = 0;
+            b->cap  = cap;
+            return b;
+        }
+
+      public:
+        id_list() = default;
+        id_list(const id_list& o)
+        {
+            if(o.empty()) return;
+            m       = make(o.m->size);
+            m->size = o.m->size;
+            std::copy_n(o.m->ids, o.m->size, m->ids);
+        }
+        id_list(id_list&& o) noexcept : m(std::exchange(o.m, nullptr)) {}
+        id_list& operator=(id_list o) noexcept
+        {
+            std::swap(m, o.m);
+            return *this;
+        }
+        ~id_list() { ::operator delete(m); }
+        void             clear()
+        {
+            ::operator delete(m);
+            m = nullptr;
+        }
+        const string_id* begin() const { return m ? m->ids : nullptr; }
+        const string_id* end() const { return m ? m->ids + m->size : nullptr; }
+        size_t           size() const { return m ? m->size : 0; }
+        bool             empty() const { return !m || !m->size; }
+        void             push_back(string_id id)
+        {
+            if(!m || m->size == m->cap)
+            {
+                block* b = make(m ? m->cap * 2 : 2);
+                if(m)
+                {
+                    b->size = m->size;
+                    std::copy_n(m->ids, m->size, b->ids);
+                    ::operator delete(m);
+                }
+                m = b;
+            }
+            m->ids[m->size++] = id;
+        }
+        void erase(const string_id* it)
+        {
+            const size_t i = it - m->ids;
+            std::copy(m->ids + i + 1, m->ids + m->size, m->ids + i);
+            m->size--;
+        }
+    };
+
+    class html_tag : public element
+    {
+        friend class elements_iterator;
+        friend class el_table;
+        friend class table_grid;
+        friend class line_box;
+        friend class element_animations;
+        friend class document;
+
+      public:
+        // -webkit-center etc., so block children are aligned too
+        static std::string legacy_align(const char* value);
+        using ptr = std::shared_ptr<html_tag>;
+
+      protected:
+        string_id              m_tag = empty_id;
+        string_id              m_id  = empty_id;
+        id_list m_classes;
+        style                  m_style;
+        string_map             m_attrs;
+        id_list                m_pseudo_classes;
+        element_animations_ptr m_animations;
+        // var() prefers these over the style
+        void add_animated_props();
+        // the declarations under animated values an animation no longer writes
+        void drop_animated_props();
+        // the animated values of custom properties, which var() prefers over the style
+        const lazy_map<string_id, css_token_vector>& animated_vars() const { return rare().m_animated_vars; }
+        lazy_map<string_id, css_token_vector>&       animated_vars_w() { return rare_w().m_animated_vars; }
+        // added to the cascade above the author's normal declarations
+        const lazy_map<string_id, std::string>& animated_props() const { return rare().m_animated_props; }
+        lazy_map<string_id, std::string>&       animated_props_w() { return rare_w().m_animated_props; }
+
+      public:
+        const property_value& cascaded_property(string_id name) const { return m_style.get_property(name); }
+        // without the animated value; nullptr if unknown
+        const property_value* underlying_property(string_id name) const
+        {
+            const property_value* v = &m_style.get_property(name);
+            if(v->m_cascade != cascade_animation) return v;
+            const auto& under = rare().m_props_underlying;
+            auto        it    = under.find(name);
+            return it == under.end() ? nullptr : &it->second;
+        }
+
+      protected:
+        bool                                m_styles_computed = false;
+        // style attribute changed since m_style was built: compute_styles can't remove the old declarations, so
+        // m_style is rebuilt first (refresh_styles)
+        bool                                m_inline_changed  = false;
+        // the structure_flag bits below (here to fill the word with the flags around it)
+        uint16_t                            m_structure_flags = 0;
+        unsigned                            m_style_epoch = 0;
+        // the custom properties before substitution, of the few elements whose rules declare some
+        lazy_vector<std::pair<string_id, property_value>> m_var_decls;
+        uint64_t                            m_layout_sig = 0;
+        bool                                m_layout_sig_valid = false;
+        // since the render items were last notified
+        bool                                m_layout_style_changed = false;
+        // since document::layout_changed last ran, for changes deeper than restyles compare
+        bool                                m_display_changed = false;
+        // display: none, with restyles of the elements inside put off until it is shown (document::defer_hidden)
+        bool                                m_hidden_stale = false;
+        // display: none, and its descendants kept the styles they had before (document::skip_hidden_children)
+        bool                                m_children_skipped = false;
+        // document::m_hidden_epoch when a read last restyled it inside such a subtree
+        unsigned                            m_hidden_fresh = 0;
+        // document::m_structure_clock when flush_inserted styled it as an inserted root
+        unsigned                            m_inserted_at = 0;
+
+      public:
+        // tree-structure dependencies of the selectors matched on this element and its children
+        enum structure_flag : uint16_t
+        {
+            sf_has_self             = 1,   // :has() in the element's own compound; restyle the element
+            sf_has_subtree          = 2,   // :has() in an ancestor's or sibling's compound; restyle the subtree
+            sf_children_adjacent    = 4,   // children use + or :first-child; restyle the next child
+            sf_children_forward     = 8,   // ~, :nth-child(), :nth-of-type(), :first-of-type; restyle later children
+            sf_children_last        = 16,  // :last-child, :only-child; restyle the previous child
+            sf_children_backward    = 32,  // :nth-last-child(), :nth-last-of-type(), :last-of-type; restyle earlier
+            sf_empty                = 64,  // :empty
+            sf_children_has_sibling = 128, // a child has :has(+ x) or :has(~ x)
+            sf_has_following        = 256, // :has() on a previous sibling (div:has(x) ~ p); restyle following siblings
+        };
+        uint16_t structure_flags() const { return m_structure_flags; }
+        void     add_structure_flags(uint16_t flags) { m_structure_flags |= flags; }
+        // a structure change restyles only if a recorded :has() result changed
+        void record_has(const css_selector::vector* list, bool result);
+        // also resets the recorded results to the current ones
+        bool has_results_changed();
+        bool styles_computed() const { return m_styles_computed; }
+        // styles that depend on the text inside: :empty, ::first-letter, ::first-line
+        bool text_sensitive_styles() const
+        {
+            return (m_structure_flags & sf_empty) || !rare().m_first_letter_rules.empty() || !rare().m_first_line_rules.empty() ||
+                   rare().m_is_first_letter_box || !rare().m_first_letter.expired() || !rare().m_first_letter_text.expired();
+        }
+        // What children's computed styles depend on, compared before and after a restyle: inherited values, plus the
+        // element's own box when a child uses inherit/unset or the element is inline (relative offsets reach its text).
+        uint64_t children_style_signature() const;
+        // inherits a property of its parent's own box (background, border colours) or animates: the parent's box is
+        // part of what it reads
+        bool reads_parent_box() const;
+
+      private:
+        struct has_result
+        {
+            // list is only compared; keep holds its selectors so a result stays checkable after other sheets are removed
+            const css_selector::vector* list = nullptr;
+            css_selector::vector        keep;
+            bool                        result = false;
+        };
+
+      private:
+        struct first_line_part
+        {
+            std::weak_ptr<element> box, text;
+            size_t                 bytes = 0;
+        };
+        void                                apply_first_line();
+        // chain: the elements from this one's child down to the text's parent
+        struct first_line_item
+        {
+            std::shared_ptr<element> text;
+            std::vector<html_tag*>   chain;
+        };
+        void first_line_texts(std::vector<first_line_item>& out, std::vector<html_tag*>& blocks);
+        void first_line_style(const std::vector<html_tag*>& chain, style& out) const;
+        // hints go between master and author styles; m_master_styles counts master selectors in m_used_styles
+        std::unique_ptr<style> m_hints;
+        uint32_t               m_master_styles = 0;
+        bool                   m_anonymous     = false;
+
+      private:
+        bool m_style_read = false;
+
+      public:
+
+        void select_all(const css_selector& selector, elements_list& res) override;
+        void propagate_animated_values(web_color old_color, visibility old_visibility);
+        void avoid_background_bleed(background_layer& layer, const std::shared_ptr<render_item>& ri) const;
+        void draw_text_clipped_background(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip,
+                                          const std::shared_ptr<render_item>& ri, const background* bg,
+                                          const std::vector<std::pair<int, background_layer>>& layers);
+
+      public:
+        explicit html_tag(const std::shared_ptr<document>& doc);
+        bool can_share_styles() const;
+        html_tag*       as_html_tag() override { return this; }
+        const html_tag* as_html_tag() const override { return this; }
+        // this element must be new and not yet styled
+        void share_styles_from(const html_tag& src);
+        // apply styles the pseudo-elements' content children
+        void share_pseudo_elements_from(const html_tag& src, const std::function<void(const element::ptr&)>& apply);
+        // anonymous wrapper box
+        explicit html_tag(const std::shared_ptr<element>& parent, const std::string& style = "display: block");
+
+        bool                          appendChild(const element::ptr& el) override;
+        bool                          insertBefore(const element::ptr& el, const element::ptr& before) override;
+        bool                          removeChild(const element::ptr& el) override;
+        void                          clearRecursive() override;
+        const string_map&             attributes() const override { return m_attrs; }
+        void                          add_names(css_bloom& bloom) const override
+        {
+            bloom.add(m_tag);
+            if(m_id != empty_id) bloom.add(m_id);
+            for(string_id cls : m_classes) bloom.add(cls);
+        }
+        void                          remove_attr(const char* name) override;
+        void                          reset_styles() override;
+        string_id                     tag() const override;
+        string_id                     id() const override;
+        const char*                   get_tagName() const override;
+        void                          set_tagName(const char* tag) override;
+        void                          set_data(const char* data) override;
+        const id_list& classes() const
+        {
+            return m_classes;
+        }
+        // in source order, names lowercase
+        const string_map& attrs() const
+        {
+            return m_attrs;
+        }
+
+        void        set_attr(const char* name, const char* val) override;
+        void        set_tag_id(string_id tag) override { m_tag = tag; }
+        void        add_presentational_hint(string_id name, const std::string& value) { m_style.add_property(name, value); }
+        // no rule overrode the hint
+        bool        from_presentational_hint(string_id name) const;
+        // An attribute that parse_attributes() of this element makes a hint of. When a script changes one on an
+        // element that has its styles, the hints are made again and the element is restyled: width set on an <img>
+        // after the first layout, bgcolor on a table, frameborder on an <iframe> had no effect.
+        bool        presentational_attribute(const std::string& name) const;
+        void        remake_presentational_hints();
+        // for an already styled element; refresh styles afterwards
+        void        update_presentational_hint(string_id name, const std::string& value)
+        {
+            if(!m_hints) m_hints = std::make_unique<style>();
+            m_hints->add_property(name, value);
+        }
+        // before the hints of a styled element are made again from its attributes
+        void        clear_presentational_hints() { m_hints.reset(); }
+        const char* get_attr(const char* name, const char* def = nullptr) const override;
+        void        apply_stylesheet(const html::css& stylesheet) override;
+        void        apply_stylesheet_self(const html::css& stylesheet);
+        // how many rules of the sheet match it now without being among those it was styled with (document::check_styles);
+        // the first of them in first
+        size_t      missing_rules(const html::css& stylesheet, const css_selector** first);
+        // the sheet's rules that can match it, from the sheet's index; inside a shadow_doc_guard
+        void        rule_candidates(const html::css& stylesheet, std::vector<int>& out) const;
+        bool container_queries_match(const css_selector& sel) const;
+        void        reset_styles_self();
+        void        apply_presentational_hints_self();
+        void        refresh_styles(bool recursive = true) override;
+        // moves the hints aside so apply_presentational_hints() can re-add them after the master CSS
+        void        save_presentational_hints();
+        bool        is_range_input() const;
+        element::ptr find_slider_part(string_id tag) const;
+        void        apply_presentational_hints();
+
+        bool is_white_space() const override;
+        bool is_anonymous() const override { return m_anonymous; }
+        bool is_body() const override;
+        bool is_break() const override;
+
+        bool on_mouse_over() override;
+        bool on_mouse_leave() override;
+        bool on_lbutton_down() override;
+        bool on_lbutton_up(bool is_click) override;
+        void on_click() override;
+        bool set_pseudo_class(string_id cls, bool add) override;
+        bool has_pseudo_class(string_id cls) const override
+        {
+            return std::ranges::contains(m_pseudo_classes, cls);
+        }
+        bool set_class(const char* pclass, bool add) override;
+        bool is_replaced() const override;
+        void compute_styles(bool recursive = true) override;
+        bool is_animated() const override;
+        // false once all animations have finished
+        bool update_animations(double now, const std::function<void(const position&)>& redraw_box,
+                               bool& layers_changed);
+        void draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip,
+                  const std::shared_ptr<render_item>& ri) override;
+        void draw_background(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip,
+                             const std::shared_ptr<render_item>& ri) override;
+
+        template <class Type>
+        const Type& get_property(string_id name, bool inherited, const Type& default_value,
+                                 uint_ptr css_properties_member_offset) const;
+        bool        get_custom_property(string_id name, css_token_vector& result) const;
+        // includes ancestors' and animated ones
+        void        custom_property_names(std::vector<string_id>& out) const;
+        int         select_scoped(const css_selector& selector, bool apply_pseudo);
+        // the tree a scoped rule matches this element for (a scope group serves several), -1 if none
+        int rule_tree(const css_selector& selector) const;
+        const property_value& get_declared_property(string_id name) const { return declared(name); }
+        const element_animations* animations() const { return m_animations.get(); }
+        // transitions then start from the read style even before the first frame
+        void note_style_read() { m_style_read = true; }
+        element_animations* scripted_animations();
+        // a physical property set through its logical counterpart: the later one in the cascade wins
+        const property_value& declared(string_id name) const
+        {
+            return m_style.has_logical() ? declared_logical(name) : m_style.get_property(name);
+        }
+        const property_value& declared_logical(string_id name) const;
+
+        child_list& children();
+
+        int select(const css_selector::vector& selector_list, bool apply_pseudo = true) override;
+        int select(const std::string& selector) override;
+        int select(const css_selector& selector, bool apply_pseudo = true) override;
+        int select_chain(css_compound_ref selector, bool apply_pseudo = true) override;
+        int select(const css_element_selector& selector, bool apply_pseudo = true) override;
+        int select_pseudoclass(const css_attribute_selector& sel);
+        int select_state_pseudoclass(string_id name) const;
+        // Constraint validation: 1 the control is invalid, 0 valid, -1 not validated at all (disabled, read-only,
+        // a button that submits nothing, any element that is no control). A form and a fieldset are invalid
+        // while a control inside is. range gets 1 for a value within min and max, 0 outside, -1 with no limits.
+        int validity(int* range = nullptr) const;
+        // disabled by its own attribute, an <option> by its <optgroup>, anything by a disabled <fieldset> around it
+        // (whose first <legend> stays enabled)
+        bool control_disabled() const;
+        bool match_has(const css_selector::vector& selector_list);
+        int select_attribute(const css_attribute_selector& sel) const;
+        unsigned style_epoch() const { return m_style_epoch; }
+        bool has_selector_key(const key_set& keys) const;
+        // call when custom properties change; descendants are resubstituted without rematching
+        void restore_vars();
+
+        elements_list select_all(const std::string& selector) override;
+        elements_list select_all(const css_selector& selector) override;
+
+        element::ptr select_one(const std::string& selector) override;
+        element::ptr select_one(const css_selector& selector) override;
+
+        element::ptr find_ancestor(const css_selector& selector, bool apply_pseudo = true,
+                                   bool* is_pseudo = nullptr) override;
+        element::ptr find_adjacent_sibling(const element::ptr& el, css_compound_ref selector,
+                                           bool apply_pseudo = true, bool* is_pseudo = nullptr) override;
+        element::ptr find_sibling(const element::ptr& el, css_compound_ref selector, bool apply_pseudo = true,
+                                  bool* is_pseudo = nullptr) override;
+        void         get_text(std::string& text) const override;
+        void         parse_attributes() override;
+
+        void get_content_size(size& sz, pixel_t max_width) override;
+        void add_style(const style& style) override;
+        // a matched rule's declarations, combined only if compute_styles doesn't take a cached style (style::queue)
+        void queue_style(const style::ptr& rule);
+
+        using scrollbar_style = html::scrollbar_style;
+        const scrollbar_style& scrollbars();
+        // the ::selection rules that match this element: their background-color and color (the element's own
+        // color where they set none); false when none matches
+        bool selection_style(web_color& background, web_color& text);
+        const std::shared_ptr<html_tag>& scrollbar_thumb_images() const { return rare().m_scrollbar_thumb; }
+
+      public:
+
+        bool              is_nth_child(const element::ptr& el, int num, int off, bool of_type,
+                                       const css_selector::vector& selector_list) const override;
+        bool              is_nth_last_child(const element::ptr& el, int num, int off, bool of_type,
+                                            const css_selector::vector& selector_list) const override;
+        bool              is_only_child(const element::ptr& el, bool of_type) const override;
+        const background* get_background(bool own_only = false) override;
+
+        std::string dump_get_name() override;
+
+      protected:
+        void         draw_list_marker(uint_ptr hdc, const position& pos, const std::shared_ptr<render_item>& ri);
+        std::string  get_list_marker_text(int index);
+        element::ptr get_element_before(const style& style, bool create);
+        void prepare_box() override;
+        void release_first_letter();
+
+      public:
+        bool has_first_line_rules() const { return !rare().m_first_line_rules.empty(); }
+        // 0 outside a turned vertical flow, for its first box and for absolute boxes
+        int  turned_flow_dir() const;
+        void release_first_line();
+        // after a layout: the line ends elsewhere than the ::first-line boxes assumed
+        bool first_line_outdated();
+        void first_line_blocks(std::vector<std::shared_ptr<element>>& out);
+
+      protected:
+        element::ptr find_placeholder() const;
+        element::ptr get_element_after(const style& style, bool create);
+
+        void map_to_pixel_length_property(string_id prop_name, const std::string& attr_value);
+        void map_to_pixel_length_property_with_default_value(string_id prop_name, const std::string& attr_value,
+                                                             int default_value);
+        void map_to_dimension_property(string_id prop_name, const std::string& attr_value);
+        void map_to_dimension_property_ignoring_zero(string_id prop_name, const std::string& attr_value);
+
+      private:
+        void handle_counter_properties(const style& added);
+
+      private:
+        // What few elements use (:has() results, ::first-letter, ::first-line, scrollbar styles), allocated at the
+        // first write. Reads of a missing part see the defaults.
+        struct rare_part
+        {
+            std::vector<has_result> m_has_results;
+            bool                    m_has_changed = false;
+            std::vector<style::ptr> m_first_letter_rules;
+            std::weak_ptr<element>  m_first_letter;
+            std::weak_ptr<element>  m_first_letter_text;
+            bool                    m_is_first_letter_box = false;
+            std::vector<style::ptr> m_first_line_rules;
+            std::vector<first_line_part>        m_first_line_parts;
+            // offset in the whole text
+            std::weak_ptr<element>              m_first_line_end;
+            size_t                              m_first_line_end_offset = 0;
+            // False: the boxes take all the text that may be on the first line, to find where it ends. True: they
+            // take the text up to there; at a width other than m_first_line_width it's measured again.
+            bool                                m_first_line_measured = false;
+            pixel_t                             m_first_line_width    = 0;
+            int                                 m_first_line_tries    = 0;
+            bool                                m_first_line_no_text  = false;
+            bool                                m_first_line_registered  = false;
+            // the ancestor whose ::first-line also covers this block, and the blocks it covers
+            std::weak_ptr<element>              m_first_line_cover;
+            std::vector<std::weak_ptr<element>> m_first_line_covered;
+            std::weak_ptr<element>              m_first_line_source;
+            // scrollbars(), computed for a box that scrolls
+            std::unique_ptr<scrollbar_style> m_scrollbars;
+            // the ::-webkit-scrollbar-thumb style when its background has images, which no single color stands for
+            std::shared_ptr<html_tag>        m_scrollbar_thumb;
+            // what m_scrollbars was computed for
+            unsigned                            m_scrollbars_epoch = 0;
+            size_t                              m_scrollbars_rules = 0;
+            // Animation state of the few animated elements, here to keep every element 48 bytes smaller (an element
+            // and its shared_ptr block fit mimalloc's 640-byte size class, not the 768 one):
+            // ::before and ::after animations kept until new pseudo-elements take them
+            std::shared_ptr<pseudo_carry>       m_pseudo_carry[2];
+            // animated_vars() and animated_props(): an element gets them from its animations
+            lazy_map<string_id, css_token_vector> m_animated_vars;
+            lazy_map<string_id, std::string>      m_animated_props;
+            // the values m_animated_props replaced in m_style
+            lazy_map<string_id, property_value> m_props_underlying;
+            // The declarations at the last restyle with a transition, shared with m_style until it changes:
+            // written_transitions_changed reads the values before from them. Snapshotting every declared value as
+            // text instead cost each restyled Leaflet tile and marker more than its cascade.
+            std::shared_ptr<props_map>          m_written_props;
+            // The maps the near path of the style cache made (the entry's map with this element's transform and
+            // z-index), from the entry's map m_except_from. One no one else holds is reused: a map's markers copied
+            // the whole map at every restyle for two values. Two: m_written_props may hold the last one.
+            std::shared_ptr<props_map>          m_except_from;
+            std::shared_ptr<props_map>          m_except_maps[2];
+        };
+        std::unique_ptr<rare_part> m_rare_part;
+        static const rare_part& empty_rare_part();
+        const rare_part& rare() const { return m_rare_part ? *m_rare_part : empty_rare_part(); }
+        rare_part&       rare_w()
+        {
+            if(!m_rare_part) m_rare_part = std::make_unique<rare_part>();
+            return *m_rare_part;
+        }
+    };
+
+    inline child_list& html_tag::children()
+    {
+        return m_children;
+    }
+
+    // a length inherited from the parent is already zoomed
+    void set_inherited_length(bool inherited);
+
+    template <class Type>
+    const Type& html_tag::get_property(string_id name, bool inherited, const Type& default_value,
+                                       uint_ptr css_properties_member_offset) const
+    {
+        const property_value& value = declared(name);
+        set_inherited_length(false);
+
+        if(value.is<Type>())
+        {
+            return value.get<Type>();
+        }
+        if(value.is<initial>() || (value.is<unset>() && !inherited))
+        {
+            return default_value;
+        }
+        if(inherited || value.is<inherit>() || value.is<unset>())
+        {
+            if(auto _parent = parent())
+            {
+                if constexpr(std::is_same_v<Type, css_length>) set_inherited_length(true);
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+                return *reinterpret_cast<const Type*>(_parent->css().field_at(css_properties_member_offset));
+            }
+            return default_value;
+        }
+        return default_value;
+    }
+
+} // namespace yurba::html
+
+#endif // YURBA_HTML_HTML_TAG_H

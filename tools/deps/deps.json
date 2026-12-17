@@ -1,0 +1,13 @@
+{
+  "tag": "deps-2026.12.16",
+  "packages": [
+    { "name": "v8-headers", "version": "15.6.75.8", "paths": ["v8/include", "v8/LICENSE*"], "file": "v8-headers-15.6.75.8.zip", "sha256": "e1e3ef135b441f3bede2ca6c90e65ec870d2183a4ecc5db459ee122d4952a93e", "size": 370291 },
+    { "name": "v8-x64.release", "version": "15.6.75.8", "paths": ["v8/out/x64.release"], "file": "v8-x64.release-15.6.75.8.zip", "sha256": "802b5c1962c9a149d3be5fd0487a41659360e8209fdcee0b90f77bfd64f63dbf", "size": 295421063 },
+    { "name": "v8-x64.lite", "version": "15.6.75.8", "paths": ["v8/out/x64.lite"], "file": "v8-x64.lite-15.6.75.8.zip", "sha256": "af20dd4ef60d7e5a22e80601d47547b0f21a1a85c820ad0f06ad4795c403830e", "size": 139722063 },
+    { "name": "v8-x86.lite", "version": "15.6.75.8", "paths": ["v8/out/x86.lite"], "file": "v8-x86.lite-15.6.75.8.zip", "sha256": "3262895f77ac83a673e44bc8973120d86ede4447f2663ee12458dd4219ace899", "size": 70204389 },
+    { "name": "angle", "version": "e5913a58", "paths": ["angle"], "file": "angle-e5913a58.zip", "sha256": "3cd3ca2c17437d727a8a4d276ec9b2e11e052ca8746b185290d52c0709aeca80", "size": 4106091 },
+    { "name": "webrtc-x64", "version": "M156", "paths": ["webrtc/x64/yurba-html-webrtc.dll", "webrtc/licenses"], "file": "webrtc-x64-M156.zip", "sha256": "5a58585723d9c9107abd83649b1bd9c80cd05f0b77c9e78360b9ea9a2d0e60e9", "size": 7150911 },
+    { "name": "nasm", "version": "2.16.03", "paths": ["nasm"], "file": "nasm-2.16.03.zip", "sha256": "e7b1c0ce7e92ca8b7d394d0019b72e868a2d6ac21137dde7803fd26fa4f234bf", "size": 523343 },
+    { "name": "icu", "version": "v8-15.6.75.8", "paths": ["icu"], "file": "icu-v8-15.6.75.8.zip", "sha256": "cf402223eb712931c2b7fc380467f67f11dfc19d8089f8d1bd9db7e09ff4881f", "size": 876703 }
+  ]
+}

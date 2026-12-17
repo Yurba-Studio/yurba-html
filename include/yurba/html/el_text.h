@@ -1,0 +1,160 @@
+#ifndef YURBA_HTML_EL_TEXT_H
+#define YURBA_HTML_EL_TEXT_H
+
+#include "element.h"
+#include "document.h"
+#include "line_break.h"
+
+namespace yurba::html
+{
+    class render_text;
+    struct text_line_piece;
+    // bidi class R or AL
+    bool bidi_strong_rtl(char32_t c);
+
+    class el_text : public element
+    {
+      protected:
+        std::string m_text;
+        void        apply_hidden();
+        // the laid-out text starts with a 3-byte joiner
+        bool        joined_shown() const { return rare().m_letter_joined && !rare().m_first_letter.empty() && rare().m_first_letter.size() == rare().m_letter_bytes; }
+        std::string m_transformed_text;
+        size        m_size;
+        // the width is measured lazily: most text is laid out by fragments
+        bool        m_width_valid = true;
+        uint_ptr    m_width_font  = 0;
+        bool        m_use_transformed;
+        bool        m_draw_spaces;
+        bool        m_has_shy = false;
+        // false when the element is itself one piece (a word element, el_space)
+        bool        m_pieces = false;
+        mutable int8_t m_rtl = -1; // -1 if unknown
+        mutable std::vector<uint8_t> m_breaks;
+        mutable std::string          m_breaks_key;
+
+        void add_word_items(const std::shared_ptr<render_item>& parent_ri, std::shared_ptr<render_item> ri, size_t begin,
+                            size_t end, bool scratch = false);
+
+      public:
+        el_text(const char* text, const document::ptr& doc);
+        // keeps NUL characters
+        el_text(const std::string& text, const document::ptr& doc);
+
+        void get_text(std::string& text) const override;
+        // includes the bytes ::first-letter and ::first-line took
+        const std::string& text() const { return rare().m_first_letter.empty() ? m_text : rare().m_whole_text; }
+        // joined: the letter stays joined to the text after it, as in Arabic
+        void               set_first_letter(size_t bytes, bool joined = false);
+        void               set_first_line(size_t bytes);
+        size_t             first_line_bytes() const { return rare().m_line_bytes; }
+        size_t             hidden_bytes() const { return rare().m_first_letter.size(); }
+        // display_text offset to text() offset
+        size_t             source_offset(size_t offset) const
+        {
+            size_t at = offset;
+            if(joined_shown()) at = at >= 3 ? at - 3 : 0;
+            return std::min(at + (rare().m_first_letter.empty() ? 0 : rare().m_first_letter.size()), text().size());
+        }
+        void               set_text(const std::string& text)
+        {
+            if(m_rare_part)
+            {
+                m_rare_part->m_letter_bytes = m_rare_part->m_line_bytes = 0;
+                m_rare_part->m_letter_joined = false;
+                m_rare_part->m_first_letter.clear();
+            }
+            m_text        = text;
+            m_width_valid = m_width_font == 0;
+            text_changed();
+        }
+        void               text_changed();
+        bool               has_rtl() const;
+        const std::string& display_text() const { return m_use_transformed ? m_transformed_text : m_text; }
+        void               use_pieces() { m_pieces = true; }
+        bool               uses_pieces() const { return m_pieces; }
+        void add_render_items(const std::shared_ptr<render_item>& parent_ri);
+        // soft hyphens removed
+        std::string fragment_text(const render_text& frag, bool with_hyphen) const;
+        void measure_fragment(render_text& frag) const;
+        // per byte offset of display_text, the lb_* break before it; 0 inside a character
+        const std::vector<uint8_t>& line_breaks() const;
+        static line_break_options break_options(const element* par);
+        bool wraps_anywhere() const;
+        // mid-word breaks count toward min-content width
+        bool wraps_in_min_content() const;
+        pixel_t widest_character_width() const;
+        // Per-item variants, for a text piece or the whole element.
+        std::string piece_text(const render_item* ri) const;
+        // white: the piece is collapsible white space (render_item::is_white_space)
+        std::string piece_text(int kind, size_t begin, size_t end, bool white) const;
+        // a line item's piece (render_text::line_pieces), as piece_text gives it for the piece's own item
+        std::string line_piece_text(const text_line_piece& p) const;
+        bool        collapses_spaces() const;
+        void        piece_size(const std::shared_ptr<render_item>& ri, size& sz);
+        // line-height: normal: sz grows by the room fallback fonts need, t keeps the part above the baseline
+        void        used_extent(render_text* t, const std::string& text, uint_ptr font, size& sz) const;
+        bool        wraps_anywhere(const render_item* ri) const;
+        bool        wraps_in_min_content(const render_item* ri) const;
+        pixel_t     widest_character_width(const render_item* ri) const;
+        // glued one-character fragments that break only where the word doesn't fit
+        void split_for_overflow(const std::shared_ptr<render_item>& ri, pixel_t width);
+        void join_overflow_split(const std::shared_ptr<render_item>& ri);
+        void compute_styles(bool recursive) override;
+        bool is_text() const override
+        {
+            return true;
+        }
+        bool is_white_space() const override;
+        bool is_space() const override;
+
+        void        draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip,
+                         const std::shared_ptr<render_item>& ri) override;
+        std::string dump_get_name() override;
+
+        std::vector<std::tuple<std::string, std::string>> dump_get_attrs() override;
+
+        // The line box holding a text item, in document coordinates: the page selection is painted that high, as
+        // Chrome does. last: the item ends its line. False outside an inline formatting context.
+        static bool line_extent(const render_item* ri, pixel_t& top, pixel_t& bottom, bool* last = nullptr);
+
+      protected:
+        void get_content_size(size& sz, pixel_t max_width) override;
+
+      private:
+        // doc_pos: the item's box in document coordinates
+        bool get_ellipsis_limit(const position& doc_pos, const position& draw_pos, pixel_t& limit) const;
+        // one item's text, or one piece of a line item
+        void draw_placed(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
+                         const position& doc_pos, bool white, const std::shared_ptr<render_item>& ri,
+                         const css_properties& css) const;
+        bool get_line_right(const std::shared_ptr<render_item>& ri, const position& draw_pos, pixel_t& right) const;
+        void draw_with_ellipsis(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color,
+                                const position& pos, pixel_t limit, const css_properties& css) const;
+        void draw_text_run(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
+                           const css_properties& css) const;
+
+      private:
+        // What ::first-letter, ::first-line and soft hyphens need, allocated at the first write: most text has none
+        // of them. Reads of a missing part see the defaults.
+        struct rare_part
+        {
+            std::string m_first_letter; // what ::first-letter and ::first-line took from the start of the text
+            std::string m_whole_text;   // m_text with it
+            size_t      m_letter_bytes  = 0; // taken by ::first-letter
+            size_t      m_line_bytes    = 0; // taken by ::first-line, the letter's included
+            bool        m_letter_joined = false;
+            std::string m_shy_free_text; // the displayed text without soft hyphens, when it has any
+        };
+        std::unique_ptr<rare_part> m_rare_part;
+        static const rare_part& empty_rare_part();
+        const rare_part& rare() const { return m_rare_part ? *m_rare_part : empty_rare_part(); }
+        rare_part&       rare_w()
+        {
+            if(!m_rare_part) m_rare_part = std::make_unique<rare_part>();
+            return *m_rare_part;
+        }
+    };
+} // namespace yurba::html
+
+#endif // YURBA_HTML_EL_TEXT_H
