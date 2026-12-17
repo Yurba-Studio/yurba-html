@@ -10,12 +10,13 @@ Yurba projects sit side by side in one folder, next to `deps`:
 
 ```
 <workspace>\
-  YurbaHTML\  <other Yurba projects>\
+  YurbaHTML\
+  <other Yurba projects>\
   deps\
     v8\include\                               V8 headers
     v8\out\<variant>\obj\v8_monolith.lib      V8 as one static library (+ gen\include\v8-gn.h, args.gn)
     angle\                                    libEGL.dll, libGLESv2.dll, LICENSE, vulkan-headers\
-    webrtc\x64\yurba-html-webrtc.dll                   WebRTC, licenses\
+    webrtc\x64\yurba-html-webrtc.dll          WebRTC, licenses\
     nasm\                                     nasm.exe for BoringSSL's assembly
     icu\                                      ppucd.txt, LineBreakTest.txt, NormalizationTest.txt, LICENSE
 ```
