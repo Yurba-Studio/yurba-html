@@ -35,7 +35,7 @@ The public headers are in `include/yurba/html/`. The sources are in folders of `
 | Area | Files |
 | --- | --- |
 | Document | `document*`: `document.cpp` (creation, finalize, fonts, units), `document_parse` (parsing), `document_sheets` (style sheets), `document_restyle` and `document_changes` (invalidation, queued changes, animations), `document_render_tree` (rebuilds, style sharing), `document_layout` (render passes, damage, viewport), `document_focus` (editing, focus, forms), `document_input` (mouse, scroll, scrollbars); selection and find in `text_selection.cpp` |
-| Platform interface | `document_container.h` (+ `media.h` for players, capture, recorder, speech, audio) |
+| Platform interface | `document_container.h`; `media.h`: the player, capture, recorder, speech and audio interfaces the script engine implements |
 | Element tree | `element.*` (base), `html_tag*` (any HTML element; computed styles, selector matching, painting and pseudo-elements in their own files), `el_*.*` (special elements: `el_text`, `el_image`, `el_table`, `el_control`, `el_meter`, `el_media`, `el_iframe`, `el_embed`, `el_canvas`, `el_svg`, `el_style`, `el_link`, `el_script`...) |
 | CSS syntax | `css_tokenizer.*`, `css_parser.*`, `stylesheet.*`, `css_selector.*`, `media_query.*`, `css_property_registry.*` |
 | Values | `css_length.*`, `css_calc.*`, `web_color.*`, `gradient.*`, `background.*`, `borders.h`, `css_transform.*`, `css_filter.*`, `css_clip_path.*`, `css_border_image.*` |

@@ -62,8 +62,9 @@ reports a sheet the document had to apply again ([Sheet repair](04-architecture/
 ### Media
 
 `yurba/html/media.h` has the interfaces for players, capture, recording, speech and WebCodecs (`video_codecs`,
-`video_encoder`, `video_decoder`). A paused player may release its decoder (`suspend`), and a silent one in a hidden
-view too while it plays (`suspend_playing`); the page never notices.
+`video_encoder`, `video_decoder`); the script engine makes them (YurbaHTML-JS on Windows). A paused player may release
+its decoder (`suspend`), and a silent one in a hidden view too while it plays (`suspend_playing`); the page never
+notices. The container only draws a player's current frame (`draw_media`).
 
 ### Controls, forms and focus
 

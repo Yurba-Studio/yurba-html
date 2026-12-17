@@ -408,44 +408,7 @@ namespace yurba::html
         // the copy replaces the canvas's picture
         virtual bool canvas_take(uint_ptr /*canvas*/, const std::shared_ptr<void>& /*copy*/) { return false; }
 
-        // nullptr if the container plays nothing
-        virtual std::shared_ptr<media_player> media_create(std::shared_ptr<media_client> /*client*/, bool /*video*/)
-        {
-            return nullptr;
-        }
-        // canPlayType answer: "", "maybe" or "probably"
-        virtual std::string media_can_play(const std::string& /*type*/, bool /*mse*/) { return ""; }
         virtual void draw_media(uint_ptr /*hdc*/, media_player* /*player*/, const position& /*pos*/) {}
-        virtual std::vector<capture_device> capture_devices() { return {}; }
-        // any thread, may be slow; error is a DOMException name
-        virtual std::shared_ptr<capture_source> capture_open(const capture_request& /*request*/, std::string& error)
-        {
-            error = "NotFoundError";
-            return nullptr;
-        }
-        virtual std::shared_ptr<media_player> media_create_stream(std::shared_ptr<media_client> /*client*/,
-                                                                  std::shared_ptr<capture_source> /*video*/,
-                                                                  std::shared_ptr<capture_source> /*audio*/)
-        {
-            return nullptr;
-        }
-        virtual std::shared_ptr<media_recorder> recorder_create(std::shared_ptr<capture_source> /*video*/,
-                                                                std::shared_ptr<capture_source> /*audio*/,
-                                                                const recorder_options& /*options*/,
-                                                                std::shared_ptr<recorder_client> /*client*/)
-        {
-            return nullptr;
-        }
-        virtual bool recorder_supports(const std::string& /*mime_type*/) { return false; }
-        virtual std::shared_ptr<speech_synth> speech_create(std::shared_ptr<speech_client> /*client*/) { return nullptr; }
-        virtual std::unique_ptr<audio_device> audio_open() { return nullptr; }
-        // any thread; channels at the file's sample rate
-        virtual bool audio_decode(const std::string& /*bytes*/, double& /*rate*/, std::vector<std::vector<float>>& /*channels*/,
-                                  std::string& error)
-        {
-            error = "not supported";
-            return false;
-        }
 
         // outer shadows get the border box and paint outside it; inset ones the padding box, inside
         virtual void draw_box_shadow(html::uint_ptr /*hdc*/, const box_shadow& /*shadow*/,

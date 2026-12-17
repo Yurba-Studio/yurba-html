@@ -238,16 +238,6 @@ namespace yurba::html
             m_real->split_text(text, on_word, on_space);
         }
         uint_ptr canvas_create(int width, int height) override { return m_real->canvas_create(width, height); }
-        std::shared_ptr<media_player> media_create(std::shared_ptr<media_client> client, bool video) override
-        {
-            return m_real->media_create(std::move(client), video);
-        }
-        std::string media_can_play(const std::string& type, bool mse) override { return m_real->media_can_play(type, mse); }
-        std::unique_ptr<audio_device> audio_open() override { return m_real->audio_open(); }
-        bool audio_decode(const std::string& bytes, double& rate, std::vector<std::vector<float>>& channels, std::string& error) override
-        {
-            return m_real->audio_decode(bytes, rate, channels, error);
-        }
         void     canvas_destroy(uint_ptr canvas) override { m_real->canvas_destroy(canvas); }
         void     canvas_op(uint_ptr canvas, const canvas_call& call) override { m_real->canvas_op(canvas, call); }
         bool canvas_read(uint_ptr canvas, int x, int y, int width, int height, std::vector<unsigned char>& pixels) override
