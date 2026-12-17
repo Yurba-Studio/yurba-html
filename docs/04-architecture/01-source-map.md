@@ -2,14 +2,12 @@
 
 ## The pieces
 
-```
-HTML text ──document::parse──► element tree (no styles)
-                                   │ finalize(): style sheets, cascade, computed styles
-                                   ▼
-                              render tree (render_item per box)
-                                   │ render(max_width): layout
-                                   ▼
-                              positioned boxes ──draw(hdc, x, y, clip)──► document_container calls
+```mermaid
+flowchart TD
+    A["HTML text"] -->|"document::parse"| B["element tree (no styles)"]
+    B -->|"finalize(): style sheets, cascade, computed styles"| C["render tree (render_item per box)"]
+    C -->|"render(max_width): layout"| D["positioned boxes"]
+    D -->|"draw(hdc, x, y, clip)"| E["document_container calls"]
 ```
 
 After the first layout every pass is incremental: a change restyles, rebuilds and lays out only what it touches (see
