@@ -26,7 +26,7 @@ The public headers are in `include/yurba/html/`. The sources are in folders of `
 | `src/paint/` | the display list and its wire format, backgrounds, the container's default methods |
 | `src/text/` | Unicode data and line breaking, encodings, UTF-8, fonts, number parsing |
 
-`codec.h` and `json.h` are header-only ([API](../03-api.md#codech-and-jsonh)); `tools/tests/codec_test.cpp` and
+`codec.h` and `json.h` are header-only ([API](../03-api.md#codech-and-jsonh)); `tests/codec_test.cpp` and
 `json_test.cpp` test them.
 
 `src/internal.h` is shared by all of them; a folder's own shared header (`document_internal.h`, `html_tag_internal.h`,
@@ -48,6 +48,6 @@ The public headers are in `include/yurba/html/`. The sources are in folders of `
 | Unicode | `unicode.*`, generated `line_break_tables.h`, `unicode_tables.h`, `unicode_data.h` ([Unicode data](10-unicode-data.md)) |
 | Strings | `string_id.*`: interned names (`_div_`, `_width_`...) used everywhere instead of strings |
 | Default styles | `master_css.h`: the user-agent style sheet |
-| Third-party | `third_party/`: lexbor, WOFF2, Brotli, stb_image; versions and local changes in [Third-party libraries](../07-third-party.md) |
+| Third-party | `third_party/`: lexbor, ada, zlib, WOFF2, Brotli; versions and local changes in [Third-party libraries](../07-third-party.md) |
 
 Next: [Parsing and style sheets](02-parsing-and-style-sheets.md).

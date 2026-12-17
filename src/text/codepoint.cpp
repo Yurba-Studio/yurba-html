@@ -34,46 +34,48 @@
 namespace
 {
 
-    bool lookup(const uint32_t* table, char c)
-    {
-        return table[c >> 5] & (1 << (c & 0x1f));
-    }
+	bool lookup(const uint32_t* table, char c)
+	{
+		return table[c >> 5] & (1 << (c & 0x1f));
+	}
 
 } // namespace
 
 namespace yurba::html
 {
 
-    bool is_ascii_codepoint(char c)
-    {
-        return (static_cast<unsigned char>(c) < 128);
-    }
+	bool is_ascii_codepoint(char c)
+	{
+		return (static_cast<unsigned char>(c) < 128);
+	}
 
-    bool is_url_reserved_codepoint(char c)
-    {
-        static const uint32_t reserved_lookup[] = {0x00000000, 0xac009fda, 0x28000001, 0x00000000};
+	bool is_url_reserved_codepoint(char c)
+	{
+		static const uint32_t reserved_lookup[] = {0x00000000, 0xac009fda, 0x28000001, 0x00000000};
 
-        if(!is_ascii_codepoint(c))
-        {
-            return false;
-        }
-        return lookup(reserved_lookup, c);
-    }
+		if(!is_ascii_codepoint(c))
+		{
+			return false;
+		}
 
-    bool is_url_scheme_codepoint(char c)
-    {
-        static const uint32_t scheme_lookup[] = {
-            0x00000000,
-            0x03ff6800,
-            0x07fffffe,
-            0x07fffffe,
-        };
+		return lookup(reserved_lookup, c);
+	}
 
-        if(!is_ascii_codepoint(c))
-        {
-            return false;
-        }
-        return lookup(scheme_lookup, c);
-    }
+	bool is_url_scheme_codepoint(char c)
+	{
+		static const uint32_t scheme_lookup[] = {
+			0x00000000,
+			0x03ff6800,
+			0x07fffffe,
+			0x07fffffe,
+		};
+
+		if(!is_ascii_codepoint(c))
+		{
+			return false;
+		}
+
+		return lookup(scheme_lookup, c);
+	}
 
 } // namespace yurba::html

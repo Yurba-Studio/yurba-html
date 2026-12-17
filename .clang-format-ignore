@@ -1,0 +1,4 @@
+third_party/**
+src/text/unicode_data.h
+src/text/line_break_tables.h
+src/text/unicode_tables.h

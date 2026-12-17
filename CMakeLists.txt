@@ -107,27 +107,26 @@ add_library(yurba-html STATIC
     src/css/stylesheet.cpp
     src/layout/table.cpp
     src/html/url.cpp
-    src/html/url_path.cpp
     src/text/utf8_strings.cpp
     src/css/web_color.cpp
     src/text/font_decoder.cpp
     src/text/sfnt.cpp
 )
-target_include_directories(yurba-html PUBLIC include PRIVATE include/yurba/html third_party/stb src src/html src/dom src/css src/layout src/paint src/text)
+target_include_directories(yurba-html PUBLIC include PRIVATE include/yurba/html src src/html src/dom src/css src/layout src/paint src/text)
 target_compile_definitions(yurba-html PRIVATE WIN32 _LIB)
 target_compile_options(yurba-html PRIVATE /permissive- /utf-8)
 # yurba-svg: inline <svg> is built and hit-tested with it; the container draws with it as well
-target_link_libraries(yurba-html PUBLIC yurba-svg PRIVATE lexbor woff2)
+target_link_libraries(yurba-html PUBLIC yurba-svg PRIVATE lexbor woff2 zlib ada)
 yurba_standard(yurba-html 23 NO_C11)
 
 # unit test of include/yurba/html/codec.h
-add_executable(codec_test tools/tests/codec_test.cpp)
+add_executable(codec_test tests/codec_test.cpp)
 target_include_directories(codec_test PRIVATE include)
 target_compile_options(codec_test PRIVATE /utf-8)
 yurba_standard(codec_test 23 NO_C11)
 
 # unit test of include/yurba/html/json.h
-add_executable(json_test tools/tests/json_test.cpp)
+add_executable(json_test tests/json_test.cpp)
 target_include_directories(json_test PRIVATE include)
 target_compile_options(json_test PRIVATE /utf-8)
 yurba_standard(json_test 23 NO_C11)
@@ -153,6 +152,13 @@ add_library(lexbor STATIC
     third_party/lexbor/source/lexbor/core/str.c
     third_party/lexbor/source/lexbor/core/strtod.c
     third_party/lexbor/source/lexbor/core/utils.c
+    third_party/lexbor/source/lexbor/encoding/decode.c
+    third_party/lexbor/source/lexbor/encoding/encode.c
+    third_party/lexbor/source/lexbor/encoding/encoding.c
+    third_party/lexbor/source/lexbor/encoding/multi_res.c
+    third_party/lexbor/source/lexbor/encoding/range_res.c
+    third_party/lexbor/source/lexbor/encoding/res.c
+    third_party/lexbor/source/lexbor/encoding/single_res.c
     third_party/lexbor/source/lexbor/dom/collection.c
     third_party/lexbor/source/lexbor/dom/exception.c
     third_party/lexbor/source/lexbor/dom/interface.c
@@ -304,6 +310,33 @@ target_compile_options(lexbor PRIVATE /UUNICODE /U_UNICODE /wd4100 /wd4244 /wd42
 yurba_standard(lexbor 23)
 
 # also used by YurbaHTML-Net for Content-Encoding: br
+add_library(ada STATIC third_party/ada/ada.cpp)
+target_include_directories(ada PUBLIC third_party/ada)
+target_compile_options(ada PRIVATE /utf-8)
+yurba_standard(ada 23)
+
+add_library(zlib STATIC
+    third_party/zlib/adler32.c
+    third_party/zlib/compress.c
+    third_party/zlib/crc32.c
+    third_party/zlib/deflate.c
+    third_party/zlib/gzclose.c
+    third_party/zlib/gzlib.c
+    third_party/zlib/gzread.c
+    third_party/zlib/gzwrite.c
+    third_party/zlib/infback.c
+    third_party/zlib/inffast.c
+    third_party/zlib/inflate.c
+    third_party/zlib/inftrees.c
+    third_party/zlib/trees.c
+    third_party/zlib/uncompr.c
+    third_party/zlib/zutil.c
+)
+target_include_directories(zlib PUBLIC third_party/zlib)
+target_compile_definitions(zlib PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
+target_compile_options(zlib PRIVATE /wd4996 /wd4267 /wd4244)
+yurba_standard(zlib 23)
+
 add_library(brotli STATIC
     third_party/brotli/c/common/constants.c
     third_party/brotli/c/common/context.c
@@ -336,4 +369,4 @@ target_compile_options(woff2 PRIVATE /wd4244 /wd4267 /wd4305 /wd4018 /wd4146 /wd
 target_link_libraries(woff2 PRIVATE brotli)
 yurba_standard(woff2 23)
 
-yurba_export(yurba-html lexbor woff2 brotli)
+yurba_export(yurba-html lexbor woff2 brotli zlib ada)

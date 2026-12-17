@@ -5,14 +5,14 @@
 
 namespace yurba::html
 {
-    class el_title : public html_tag
-    {
-      public:
-        explicit el_title(const std::shared_ptr<html::document>& doc);
+	class el_title : public html_tag
+	{
+		public:
+			explicit el_title(const std::shared_ptr<html::document>& doc);
 
-      protected:
-        void parse_attributes() override;
-    };
+		protected:
+			void parse_attributes() override;
+	};
 } // namespace yurba::html
 
 #endif // YURBA_HTML_EL_TITLE_H

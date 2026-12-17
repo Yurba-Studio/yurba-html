@@ -1,8 +1,9 @@
 #ifndef YURBA_HTML_MASTER_CSS_H
 #define YURBA_HTML_MASTER_CSS_H
+
 namespace yurba::html
 {
-    const char* const master_css = R"##(
+	const char* const master_css = R"##(
 
 
 html {

@@ -75,6 +75,7 @@ drawn by `draw_text_stroke`; a container without it leaves the text filled only.
 | Callback | When |
 | --- | --- |
 | `on_control_event(el, type)` | `input`, `change` or `selectionchange` of a field |
+| `pattern_matches(pattern, value)` | A `pattern` attribute against a value by the script engine: 1, 0, or -1 for the built-in fallback |
 | `on_control_before_input(el, input_type, data)` | before the user edits a field; true cancels |
 | `on_form_submit(form, submitter)`, `navigate_form(...)` | a form is sent; true from the first cancels |
 | `on_focus_leaving(old, next)`, `on_focus_changed(old, new)` | the focus moves, in two steps |

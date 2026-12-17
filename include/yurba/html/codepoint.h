@@ -33,13 +33,13 @@
 namespace yurba::html
 {
 
-    bool is_ascii_codepoint(char c);
+	bool is_ascii_codepoint(char c);
 
-    // RFC 3986 §2.2
-    bool is_url_reserved_codepoint(char c);
+	// RFC 3986 §2.2
+	bool is_url_reserved_codepoint(char c);
 
-    // RFC 3986 §3.1
-    bool is_url_scheme_codepoint(char c);
+	// RFC 3986 §3.1
+	bool is_url_scheme_codepoint(char c);
 
 } // namespace yurba::html
 

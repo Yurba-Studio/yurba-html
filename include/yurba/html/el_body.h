@@ -5,13 +5,13 @@
 
 namespace yurba::html
 {
-    class el_body : public html_tag
-    {
-      public:
-        explicit el_body(const std::shared_ptr<html::document>& doc);
+	class el_body : public html_tag
+	{
+		public:
+			explicit el_body(const std::shared_ptr<html::document>& doc);
 
-        bool is_body() const override;
-    };
+			bool is_body() const override;
+	};
 } // namespace yurba::html
 
 #endif // YURBA_HTML_EL_BODY_H

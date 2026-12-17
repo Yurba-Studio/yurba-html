@@ -62,8 +62,9 @@ not match, a number off its `min`, `max` or `step`, a date outside its limits, a
 - The state is computed when a selector asks; what restyles is a change of it, which `document::validity_changed`
   looks for after a value changed (typed or set) and `document::attribute_changed` after one of the attributes
   validity reads did.
-- `pattern` is matched by the standard library's ECMAScript regular expressions over UTF-16; one it cannot compile
-  matches everything.
+- `pattern` is matched by the page's script engine with the `v` flag (`document_container::pattern_matches`, V8's
+  RegExp in YurbaHTML-JS); a pattern that does not compile matches everything. Without a script engine it falls back
+  to the standard library's ECMAScript regular expressions over UTF-16.
 - `:user-valid` and `:user-invalid` are the same once the user has committed a change of the control (its change
   event, leaving a field they edited) or tried to send its form (`el_control::mark_user_changed`); a reset takes that
   back.

@@ -5,13 +5,13 @@
 
 namespace yurba::html
 {
-    class el_tr : public html_tag
-    {
-      public:
-        explicit el_tr(const std::shared_ptr<html::document>& doc);
+	class el_tr : public html_tag
+	{
+		public:
+			explicit el_tr(const std::shared_ptr<html::document>& doc);
 
-        void parse_attributes() override;
-    };
+			void parse_attributes() override;
+	};
 } // namespace yurba::html
 
 #endif // YURBA_HTML_EL_TR_H

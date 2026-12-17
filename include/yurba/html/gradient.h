@@ -7,147 +7,125 @@
 
 namespace yurba::html
 {
-    enum gradient_side
-    {
-        gradient_side_none     = 0,
-        gradient_side_left     = 0x01,
-        gradient_side_right    = 0x02,
-        gradient_side_top      = 0x04,
-        gradient_side_bottom   = 0x08,
-        gradient_side_x_center = 0x10,
-        gradient_side_y_center = 0x20,
-        gradient_side_x_length = 0x40,
-        gradient_side_y_length = 0x80,
-    };
-    static_assert(gradient_side_left == (1u << background_position_left),
-                  "parse_bg_position is also used to parse radial gradient position");
+	enum gradient_side
+	{
+		gradient_side_none = 0,
+		gradient_side_left = 0x01,
+		gradient_side_right = 0x02,
+		gradient_side_top = 0x04,
+		gradient_side_bottom = 0x08,
+		gradient_side_x_center = 0x10,
+		gradient_side_y_center = 0x20,
+		gradient_side_x_length = 0x40,
+		gradient_side_y_length = 0x80,
+	};
 
-    enum radial_shape_t
-    {
-        radial_shape_none,
-        radial_shape_circle,
-        radial_shape_ellipse,
-    };
+	static_assert(gradient_side_left == (1u << background_position_left),
+	              "parse_bg_position is also used to parse radial gradient position");
 
-    class gradient
-    {
-      public:
-        // a stop with two positions becomes two stops of the same color
-        class color_stop
-        {
-          public:
-            bool                      is_color_hint = false;
-            web_color                 color;
-            std::optional<css_length> length;
-            std::optional<float>      angle;
+	enum radial_shape_t
+	{
+		radial_shape_none,
+		radial_shape_circle,
+		radial_shape_ellipse,
+	};
 
-            color_stop() = default;
-            color_stop(web_color color) :
-                color(color)
-            {
-            }
-            color_stop(web_color color, css_length length) :
-                color(color),
-                length(length)
-            {
-            }
-            color_stop(web_color color, float angle) :
-                color(color),
-                angle(angle)
-            {
-            }
-            color_stop(css_length length) :
-                is_color_hint(true),
-                length(length)
-            {
-            }
-            color_stop(float angle) :
-                is_color_hint(true),
-                angle(angle)
-            {
-            }
-        };
+	class gradient
+	{
+		public:
+			// a stop with two positions becomes two stops of the same color
+			class color_stop
+			{
+				public:
+					bool is_color_hint = false;
+					web_color color;
+					std::optional<css_length> length;
+					std::optional<float> angle;
 
-        string_id m_type;
-        // linear gradient:       m_side default is gradient_side_none (use angle)
-        // radial,conic gradient: m_side default is gradient_side_x_center | gradient_side_y_center
-        uint32_t m_side = gradient_side_none;
-        float                   angle = 180.0f;
-        std::vector<color_stop> m_colors;
-        css_length position_x;
-        css_length position_y;
-        // the actual default depends on the number of radii given
-        radial_shape_t radial_shape = radial_shape_ellipse;
-        // none when a radius is given
-        radial_extent_t radial_extent = radial_extent_farthest_corner;
-        css_length      radial_radius_x;
-        css_length      radial_radius_y;
-        float           conic_from_angle = 0;
-        color_space_t color_space = color_space_oklab;
-        hue_interpolation_t hue_interpolation = hue_interpolation_shorter;
+					color_stop() = default;
 
-        explicit gradient(string_id type = empty_id) :
-            m_type(type)
-        {
-            position_x.predef(0);
-            position_y.predef(0);
+					color_stop(web_color color) : color(color) {}
 
-            radial_radius_x.predef(0);
-            radial_radius_y.predef(0);
-        }
+					color_stop(web_color color, css_length length) : color(color), length(length) {}
 
-        bool is_empty() const
-        {
-            return m_type == empty_id || m_colors.empty();
-        }
+					color_stop(web_color color, float angle) : color(color), angle(angle) {}
 
-        bool is_linear() const
-        {
-            return m_type == _linear_gradient_ || m_type == _repeating_linear_gradient_;
-        }
-        bool is_radial() const
-        {
-            return m_type == _radial_gradient_ || m_type == _repeating_radial_gradient_;
-        }
-        bool is_conic() const
-        {
-            return m_type == _conic_gradient_ || m_type == _repeating_conic_gradient_;
-        }
+					color_stop(css_length length) : is_color_hint(true), length(length) {}
 
-        static gradient transparent;
-    };
+					color_stop(float angle) : is_color_hint(true), angle(angle) {}
+			};
 
-    class image
-    {
-      public:
-        enum type
-        {
-            type_none,
-            type_url,
-            type_gradient,
-        };
-        type        type = type_none;
-        std::string url;
-        gradient    m_gradient;
-        // a gradient or an image-set() as written, for computed values; null for the other images
-        std::shared_ptr<const std::string> source;
+			string_id m_type;
+			// linear gradient:       m_side default is gradient_side_none (use angle)
+			// radial,conic gradient: m_side default is gradient_side_x_center | gradient_side_y_center
+			uint32_t m_side = gradient_side_none;
+			float angle = 180.0f;
+			std::vector<color_stop> m_colors;
+			css_length position_x;
+			css_length position_y;
+			// the actual default depends on the number of radii given
+			radial_shape_t radial_shape = radial_shape_ellipse;
+			// none when a radius is given
+			radial_extent_t radial_extent = radial_extent_farthest_corner;
+			css_length radial_radius_x;
+			css_length radial_radius_y;
+			float conic_from_angle = 0;
+			color_space_t color_space = color_space_oklab;
+			hue_interpolation_t hue_interpolation = hue_interpolation_shorter;
 
-        bool is_empty() const
-        {
-            switch(type)
-            {
-            case type_none:
-                return true;
-            case type_url:
-                return url.empty();
-            case type_gradient:
-                return m_gradient.is_empty();
-            }
-            return true;
-        }
-    };
+			explicit gradient(string_id type = empty_id) : m_type(type)
+			{
+				position_x.predef(0);
+				position_y.predef(0);
 
-    bool parse_gradient(const css_token& token, gradient& gradient, document_container* container);
+				radial_radius_x.predef(0);
+				radial_radius_y.predef(0);
+			}
+
+			bool is_empty() const { return m_type == empty_id || m_colors.empty(); }
+
+			bool is_linear() const { return m_type == _linear_gradient_ || m_type == _repeating_linear_gradient_; }
+
+			bool is_radial() const { return m_type == _radial_gradient_ || m_type == _repeating_radial_gradient_; }
+
+			bool is_conic() const { return m_type == _conic_gradient_ || m_type == _repeating_conic_gradient_; }
+
+			static gradient transparent;
+	};
+
+	class image
+	{
+		public:
+			enum type
+			{
+				type_none,
+				type_url,
+				type_gradient,
+			};
+
+			type type = type_none;
+			std::string url;
+			gradient m_gradient;
+			// a gradient or an image-set() as written, for computed values; null for the other images
+			std::shared_ptr<const std::string> source;
+
+			bool is_empty() const
+			{
+				switch(type)
+				{
+				case type_none:
+					return true;
+				case type_url:
+					return url.empty();
+				case type_gradient:
+					return m_gradient.is_empty();
+				}
+
+				return true;
+			}
+	};
+
+	bool parse_gradient(const css_token& token, gradient& gradient, document_container* container);
 } // namespace yurba::html
 
 #endif // YURBA_HTML_GRADIENT_H
