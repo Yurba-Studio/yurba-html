@@ -1,34 +1,21 @@
 #include <cstdlib>
 #include <algorithm>
-#include <atomic>
-#include <cstdint>
 #include <functional>
-#include <optional>
 #include <unordered_map>
 
 #include "html.h"
 #include "document.h"
-#include "document_container.h"
-#include "el_meter.h"
-#include "el_svg.h"
 #include "unicode_tables.h"
-#include "el_before_after.h"
 #include "el_text.h"
 #include "el_break.h"
-#include "el_control.h"
 #include "element_animations.h"
-#include "html_microsyntaxes.h"
 #include "html_tag.h"
 #include "iterators.h"
 #include "line_box.h"
-#include "num_cvt.h"
 #include "render_item.h"
 #include "render_inline_context.h"
 #include "render_inline.h"
-#include "stylesheet.h"
 #include "table.h"
-#include "utf8_strings.h"
-#include "internal.h"
 #include "html_tag_internal.h"
 
 namespace yurba::html

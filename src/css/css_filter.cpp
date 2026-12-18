@@ -1,7 +1,6 @@
 #include "html.h"
 #include "css_filter.h"
 #include <algorithm>
-#include <cmath>
 
 namespace yurba::html
 {

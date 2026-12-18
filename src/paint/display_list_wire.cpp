@@ -1,7 +1,5 @@
 // The lists go to the GPU process. The reader checks everything: the bytes may come from a process a page has taken over.
-#include "html.h"
 #include "display_list.h"
-#include <cmath>
 #include <cstring>
 #include <type_traits>
 

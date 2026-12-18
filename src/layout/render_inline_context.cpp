@@ -5,7 +5,6 @@
 #include "types.h"
 #include "el_text.h"
 #include "render_inline.h"
-#include "utf8_strings.h"
 
 namespace
 {

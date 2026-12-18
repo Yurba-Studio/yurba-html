@@ -1,20 +1,11 @@
 #include "gradient.h"
 #include "html.h"
-#include "css_transform.h"
-#include "css_filter.h"
-#include "css_clip_path.h"
 #include "css_border_image.h"
 #include "css_animation.h"
 #include <cstring>
-#include <chrono>
 #include "style.h"
 #include "css_parser.h"
-#include <set>
-#include "html_tag.h"
-#include "document.h"
 #include "document_container.h"
-#include "url.h"
-#include "internal.h"
 #include "style_internal.h"
 
 // All functions here assume whitespace has been removed.

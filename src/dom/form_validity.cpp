@@ -3,10 +3,8 @@
 #include "el_control.h"
 #include "document.h"
 #include "document_container.h"
-#include "utf8_strings.h"
 #include "codec.h"
 #include <algorithm>
-#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>

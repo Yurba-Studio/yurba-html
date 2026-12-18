@@ -2,8 +2,6 @@
 #include "el_iframe.h"
 #include "render_item.h"
 #include "render_image.h"
-#include "document_container.h"
-#include <cstring>
 
 yurba::html::el_embed::el_embed(const document::ptr& doc) : html_tag(doc)
 {

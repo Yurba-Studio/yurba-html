@@ -1,5 +1,4 @@
 #include "html.h"
-#include "os_types.h"
 #include "utf8_strings.h"
 #include "encodings.h"
 #include <lexbor/encoding/encoding.h>

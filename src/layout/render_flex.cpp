@@ -2,7 +2,6 @@
 #include "render_flex.h"
 #include "html_tag.h"
 #include <cstring>
-#include <typeinfo>
 
 yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel_t x, pixel_t y, bool /*second_pass*/,
                                                                            const containing_block_context& size_arg,

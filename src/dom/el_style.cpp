@@ -1,7 +1,6 @@
 #include "el_style.h"
 #include "document.h"
 #include "document_container.h"
-#include "html.h"
 #include <cstring>
 
 yurba::html::el_style::el_style(const std::shared_ptr<document>& doc) : html_tag(doc)

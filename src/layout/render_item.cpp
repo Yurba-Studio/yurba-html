@@ -5,15 +5,12 @@
 #include "line_box.h"
 #include "html_tag.h"
 #include "el_control.h"
-#include "el_svg.h"
 #include "document.h"
 #include "document_container.h"
 #include "types.h"
 #include <algorithm>
 #include <cmath>
-#include <typeinfo>
 
-#include "render_item_util.h"
 
 const yurba::html::render_item::flow_part& yurba::html::render_item::empty_flow()
 {

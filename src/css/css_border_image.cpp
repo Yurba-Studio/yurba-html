@@ -2,7 +2,6 @@
 #include "css_border_image.h"
 #include "background.h"
 #include "document_container.h"
-#include "style.h"
 #include <algorithm>
 #include <cmath>
 

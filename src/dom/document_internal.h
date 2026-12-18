@@ -1,6 +1,9 @@
 // Included after document.cpp's own includes.
 #pragma once
 
+#include "el_control.h"
+#include "el_meter.h"
+
 namespace yurba::html
 {
 	namespace document_detail
