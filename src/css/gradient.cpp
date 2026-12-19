@@ -87,7 +87,7 @@ namespace yurba::html
 	// -webkit-gradient(linear, left top, left bottom, from(red), color-stop(0.5, green), to(blue)) and its radial
 	// form (two circles), the first syntax there was: points instead of a direction, stops as functions in any
 	// order. A point is a side or a percentage of the box, or a number of pixels.
-	static bool oldest_gradient(const css_token_vector& value, std::string& out)
+	static bool oldest_gradient(const css_token_vector& value, std::string& out, bool& corners)
 	{
 		auto list = parse_comma_separated_list(value);
 		if(list.size() < 4 || list[0].size() != 1 || list[0][0].type != IDENT) return false;
@@ -217,6 +217,7 @@ namespace yurba::html
 			if(!across && !down) return false;
 
 			out = "linear-gradient(to";
+			corners = across && down;
 			if(across) out += x1.v > x0.v ? " right" : " left";
 			if(down) out += y1.v > y0.v ? " bottom" : " top";
 
@@ -254,9 +255,9 @@ namespace yurba::html
 		return true;
 	}
 
-	static bool modern_gradient(const std::string& kind, const css_token_vector& value, std::string& out)
+	static bool modern_gradient(const std::string& kind, const css_token_vector& value, std::string& out, bool& corners)
 	{
-		if(kind == "gradient") return oldest_gradient(value, out);
+		if(kind == "gradient") return oldest_gradient(value, out, corners);
 
 		const bool linear = kind == "linear-gradient" || kind == "repeating-linear-gradient";
 		if(!linear && kind != "radial-gradient" && kind != "repeating-radial-gradient") return false;
@@ -286,6 +287,7 @@ namespace yurba::html
 			if(words(item, {"left", "right", "top", "bottom"}))
 			{
 				head = "to";
+				corners = item.size() == 2;
 				for(const auto& t : item)
 				{
 					const std::string side = lowcase(t.name());
@@ -373,10 +375,14 @@ namespace yurba::html
 		if(function.starts_with("-webkit-"))
 		{
 			std::string modern;
-			if(!modern_gradient(function.substr(8), token.value, modern)) return false;
+			bool corners = false;
+			if(!modern_gradient(function.substr(8), token.value, modern, corners)) return false;
 
 			css_token_vector tokens = normalize(modern, f_componentize | f_remove_whitespace);
-			return tokens.size() == 1 && parse_gradient(tokens[0], result, container);
+			if(tokens.size() != 1 || !parse_gradient(tokens[0], result, container)) return false;
+
+			if(corners) result.m_side |= gradient_side_corner_to_corner;
+			return true;
 		}
 
 		auto type = _id(function);

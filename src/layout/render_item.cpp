@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <cmath>
 
-
 const yurba::html::render_item::flow_part& yurba::html::render_item::empty_flow()
 {
 	static const flow_part defaults;

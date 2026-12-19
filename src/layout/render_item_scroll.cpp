@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cmath>
 
-
 bool yurba::html::render_item::update_auto_scrollbars()
 {
 	if(!fx().m_sb_v_auto && !fx().m_sb_h_auto) return false;

@@ -346,6 +346,14 @@ namespace yurba::html
 		{
 			angle = m_image[idx].m_gradient.angle;
 		}
+		else if(m_image[idx].m_gradient.m_side & gradient_side_corner_to_corner)
+		{
+			const auto w = static_cast<float>(layer.origin_box.width);
+			const auto h = static_cast<float>(layer.origin_box.height);
+			const float dx = m_image[idx].m_gradient.m_side & gradient_side_left ? -w : w;
+			const float dy = m_image[idx].m_gradient.m_side & gradient_side_top ? -h : h;
+			angle = static_cast<float>(atan2(dx, -dy) * 180 / M_PI);
+		}
 		else
 		{
 			auto rise = static_cast<float>(layer.origin_box.width);

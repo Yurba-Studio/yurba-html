@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cmath>
 
-
 namespace
 {
 	struct column_breaks

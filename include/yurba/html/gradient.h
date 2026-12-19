@@ -18,6 +18,8 @@ namespace yurba::html
 		gradient_side_y_center = 0x20,
 		gradient_side_x_length = 0x40,
 		gradient_side_y_length = 0x80,
+		// prefixed linear gradients toward a corner run corner to corner, not perpendicular to the other diagonal
+		gradient_side_corner_to_corner = 0x100,
 	};
 
 	static_assert(gradient_side_left == (1u << background_position_left),

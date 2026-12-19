@@ -4,7 +4,7 @@ project(YurbaHTML LANGUAGES C CXX)
 if(NOT COMMAND yurba_require)
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/YurbaCommon.cmake)
 endif()
-yurba_require(YurbaSVG TAG b3c436505e48e4dd3cdb68035547477dece83553)
+yurba_require(YurbaSVG TAG b32d76500e4394d12287302afe6d05fcd6dac5e1)
 
 add_library(yurba-html STATIC
     src/paint/background.cpp
