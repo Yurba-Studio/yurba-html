@@ -2,6 +2,89 @@
 #include "document.h"
 #include "types.h"
 
+namespace
+{
+	struct size_limits
+	{
+			yurba::html::pixel_t min_w;
+			yurba::html::pixel_t max_w;
+			yurba::html::pixel_t min_h;
+			yurba::html::pixel_t max_h;
+	};
+} // namespace
+
+// the natural size w x h brought within the limits, with its ratio where they allow it
+static void fit_limits(yurba::html::pixel_t& w, yurba::html::pixel_t& h, const size_limits& limits)
+{
+	using namespace yurba::html;
+	const auto& [min_w, max_w, min_h, max_h] = limits;
+
+	// CSS 2.2 §10.4 constraint table
+	const pixel_t nw = w;
+	const pixel_t nh = h;
+	const bool over_w = nw > max_w;
+	const bool under_w = nw < min_w;
+	const bool over_h = nh > max_h;
+	const bool under_h = nh < min_h;
+
+	if(over_w && over_h)
+	{
+		if(max_w / nw <= max_h / nh)
+		{
+			w = max_w;
+			h = std::max(min_h, max_w * nh / nw);
+		}
+		else
+		{
+			w = std::max(min_w, max_h * nw / nh);
+			h = max_h;
+		}
+	}
+	else if(under_w && under_h)
+	{
+		if(min_w / nw <= min_h / nh)
+		{
+			w = std::min(max_w, min_h * nw / nh);
+			h = min_h;
+		}
+		else
+		{
+			w = min_w;
+			h = std::min(max_h, min_w * nh / nw);
+		}
+	}
+	else if(under_w && over_h)
+	{
+		w = min_w;
+		h = max_h;
+	}
+	else if(over_w && under_h)
+	{
+		w = max_w;
+		h = min_h;
+	}
+	else if(over_w)
+	{
+		w = max_w;
+		h = std::max(max_w * nh / nw, min_h);
+	}
+	else if(under_w)
+	{
+		w = min_w;
+		h = std::min(min_w * nh / nw, max_h);
+	}
+	else if(over_h)
+	{
+		w = std::max(max_h * nw / nh, min_w);
+		h = max_h;
+	}
+	else if(under_h)
+	{
+		w = std::min(min_h * nw / nh, max_w);
+		h = min_h;
+	}
+}
+
 yurba::html::rendered_width yurba::html::render_item_image::_render(pixel_t x, pixel_t y,
                                                                     const containing_block_context& containing_block_size,
                                                                     formatting_context* /*fmt_ctx*/, bool /*second_pass*/)
@@ -108,70 +191,7 @@ yurba::html::rendered_width yurba::html::render_item_image::_render(pixel_t x, p
 		}
 		else
 		{
-			// CSS 2.2 §10.4 constraint table
-			const pixel_t nw = w;
-			const pixel_t nh = h;
-			const bool over_w = nw > max_w;
-			const bool under_w = nw < min_w;
-			const bool over_h = nh > max_h;
-			const bool under_h = nh < min_h;
-
-			if(over_w && over_h)
-			{
-				if(max_w / nw <= max_h / nh)
-				{
-					w = max_w;
-					h = std::max(min_h, max_w * nh / nw);
-				}
-				else
-				{
-					w = std::max(min_w, max_h * nw / nh);
-					h = max_h;
-				}
-			}
-			else if(under_w && under_h)
-			{
-				if(min_w / nw <= min_h / nh)
-				{
-					w = std::min(max_w, min_h * nw / nh);
-					h = min_h;
-				}
-				else
-				{
-					w = min_w;
-					h = std::min(max_h, min_w * nh / nw);
-				}
-			}
-			else if(under_w && over_h)
-			{
-				w = min_w;
-				h = max_h;
-			}
-			else if(over_w && under_h)
-			{
-				w = max_w;
-				h = min_h;
-			}
-			else if(over_w)
-			{
-				w = max_w;
-				h = std::max(max_w * nh / nw, min_h);
-			}
-			else if(under_w)
-			{
-				w = min_w;
-				h = std::min(min_w * nh / nw, max_h);
-			}
-			else if(over_h)
-			{
-				w = std::max(max_h * nw / nh, min_w);
-				h = max_h;
-			}
-			else if(under_h)
-			{
-				w = std::min(min_h * nw / nh, max_w);
-				h = min_h;
-			}
+			fit_limits(w, h, {min_w, max_w, min_h, max_h});
 		}
 	}
 

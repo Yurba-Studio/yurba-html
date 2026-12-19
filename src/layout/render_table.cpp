@@ -18,19 +18,8 @@ static yurba::html::rendered_width measure_cell(const std::shared_ptr<yurba::htm
 	return cell->measure(0, 0, cb, fmt_ctx);
 }
 
-yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, pixel_t y,
-                                                                    const containing_block_context& containing_block_size,
-                                                                    formatting_context* fmt_ctx, bool /*second_pass*/)
+yurba::html::pixel_t yurba::html::render_item_table::width_spacing() const
 {
-	if(!m_grid)
-	{
-		return {0_px, 0_px};
-	}
-
-	m_grid->refresh_css_widths();
-
-	containing_block_context self_size = calculate_containing_block_context(containing_block_size);
-
 	pixel_t table_width_spacing = 0_px;
 	if(src_el()->css().get_border_collapse() == border_collapse_separate)
 	{
@@ -52,12 +41,46 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 		}
 	}
 
-	// CSS 2.2 §17.5.2.2
-	if(m_grid->cols_count() == 1 && self_size.width.type != containing_block_context::cbc_value_type_auto)
+	return table_width_spacing;
+}
+
+yurba::html::pixel_t yurba::html::render_item_table::height_spacing() const
+{
+	pixel_t table_height_spacing = 0_px;
+	if(src_el()->css().get_border_collapse() == border_collapse_separate)
 	{
-		for(int row = 0; row < m_grid->rows_count(); row++)
+		table_height_spacing = m_border_spacing_y * pixel_t(m_grid->rows_count() + 1);
+	}
+	else
+	{
+		table_height_spacing = 0_px;
+
+		if(m_grid->rows_count())
 		{
-			table_cell* cell = m_grid->cell(0, row);
+			table_height_spacing -= std::min(border_top(), m_grid->row(0).border_top);
+			table_height_spacing -= std::min(border_bottom(), m_grid->row(m_grid->rows_count() - 1).border_bottom);
+		}
+
+		for(int row = 1; row < m_grid->rows_count(); row++)
+		{
+			table_height_spacing -= std::min(m_grid->row(row).border_top, m_grid->row(row - 1).border_bottom);
+		}
+	}
+
+	return table_height_spacing;
+}
+
+static void measure_cells(yurba::html::table_grid& grid, const yurba::html::containing_block_context& self_size,
+                          yurba::html::pixel_t table_width_spacing, yurba::html::formatting_context* fmt_ctx)
+{
+	using namespace yurba::html;
+
+	// CSS 2.2 §17.5.2.2
+	if(grid.cols_count() == 1 && self_size.width.type != containing_block_context::cbc_value_type_auto)
+	{
+		for(int row = 0; row < grid.rows_count(); row++)
+		{
+			table_cell* cell = grid.cell(0, row);
 			if(cell && cell->el)
 			{
 				auto rw = measure_cell(cell->el, self_size.new_width(self_size.render_width.value - table_width_spacing), fmt_ctx);
@@ -68,11 +91,11 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 	}
 	else
 	{
-		for(int row = 0; row < m_grid->rows_count(); row++)
+		for(int row = 0; row < grid.rows_count(); row++)
 		{
-			for(int col = 0; col < m_grid->cols_count(); col++)
+			for(int col = 0; col < grid.cols_count(); col++)
 			{
-				table_cell* cell = m_grid->cell(col, row);
+				table_cell* cell = grid.cell(col, row);
 				if(cell && cell->el)
 				{
 					if(!cell->own_width.is_predefined() && cell->own_width.units() != css_units_percentage &&
@@ -101,35 +124,249 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 			}
 		}
 	}
+}
 
-	for(int col = 0; col < m_grid->cols_count(); col++)
+static void set_column_widths(yurba::html::table_grid& grid, const yurba::html::containing_block_context& self_size)
+{
+	using namespace yurba::html;
+
+	for(int col = 0; col < grid.cols_count(); col++)
 	{
-		m_grid->column(col).max_width = 0;
-		m_grid->column(col).min_width = 0;
-		for(int row = 0; row < m_grid->rows_count(); row++)
+		grid.column(col).max_width = 0;
+		grid.column(col).min_width = 0;
+		for(int row = 0; row < grid.rows_count(); row++)
 		{
-			if(m_grid->cell(col, row)->colspan <= 1)
+			if(grid.cell(col, row)->colspan <= 1)
 			{
-				m_grid->column(col).max_width = std::max(m_grid->column(col).max_width, m_grid->cell(col, row)->max_width);
-				m_grid->column(col).min_width = std::max(m_grid->column(col).min_width, m_grid->cell(col, row)->min_width);
+				grid.column(col).max_width = std::max(grid.column(col).max_width, grid.cell(col, row)->max_width);
+				grid.column(col).min_width = std::max(grid.column(col).min_width, grid.cell(col, row)->min_width);
 			}
 		}
 
-		const css_length& cw = m_grid->column(col).css_width;
+		const css_length& cw = grid.column(col).css_width;
 		if(!cw.is_predefined() && cw.units() != css_units_percentage)
 		{
 			pixel_t fixed = cw.calc_percent(self_size.width);
-			for(int row = 0; row < m_grid->rows_count(); row++)
+			for(int row = 0; row < grid.rows_count(); row++)
 			{
-				table_cell* c = m_grid->cell(col, row);
+				table_cell* c = grid.cell(col, row);
 				if(c->el && c->colspan <= 1 && !c->own_width.is_predefined() && c->own_width.units() != css_units_percentage &&
 				   !(c->own_width.calc() && c->own_width.has_percentage()))
 					fixed = std::max(fixed, c->max_width);
 			}
 
-			m_grid->column(col).max_width = std::max(m_grid->column(col).min_width, fixed);
+			grid.column(col).max_width = std::max(grid.column(col).min_width, fixed);
 		}
 	}
+}
+
+// true if some cell spans rows
+static bool render_cells(yurba::html::table_grid& grid, const yurba::html::containing_block_context& self_size,
+                         yurba::html::formatting_context* fmt_ctx)
+{
+	using namespace yurba::html;
+
+	bool row_span_found = false;
+
+	for(int row = 0; row < grid.rows_count(); row++)
+	{
+		grid.row(row).height = 0;
+		for(int col = 0; col < grid.cols_count(); col++)
+		{
+			table_cell* cell = grid.cell(col, row);
+			if(cell->el)
+			{
+				int span_col = std::max(col, col + cell->colspan - 1);
+				if(span_col >= grid.cols_count())
+				{
+					span_col = grid.cols_count() - 1;
+				}
+
+				// min/max: with rtl the columns run from the right
+				pixel_t cell_left = std::min(grid.column(col).left, grid.column(span_col).left);
+				pixel_t cell_width = std::max(grid.column(span_col).right, grid.column(col).right) - cell_left;
+
+				// Laid out again even where it would hit the cache: vertical-align moved its content the last time. What is
+				// inside keeps its caches.
+				cell->el->layout_again();
+				cell->el->render(cell_left, 0_px, self_size.new_width(cell_width), fmt_ctx, true);
+				cell->el->pos().width = cell_width - cell->el->content_offset_left() - cell->el->content_offset_right();
+
+				// CSS 2.2 §17.5.3: a cell's height is a minimum for its row
+				{
+					const css_length& ch = cell->el->css().get_height();
+					if(!ch.is_predefined() && !ch.has_percentage())
+					{
+						pixel_t h = cell->el->src_el()->get_document()->to_pixels(ch, cell->el->css().get_font_metrics(), 0_px);
+						if(cell->el->css().get_box_sizing() != box_sizing_border_box)
+						{
+							h += cell->el->get_paddings().height() + cell->el->get_borders().height();
+						}
+
+						h += cell->el->get_margins().height();
+						if(h > cell->el->height())
+						{
+							cell->el->pos().height = h - cell->el->content_offset_height();
+						}
+					}
+				}
+
+				if(cell->rowspan <= 1)
+				{
+					grid.row(row).height = std::max(grid.row(row).height, cell->el->height());
+				}
+				else
+				{
+					row_span_found = true;
+				}
+			}
+		}
+	}
+
+	return row_span_found;
+}
+
+static void add_row_span_heights(yurba::html::table_grid& grid)
+{
+	using namespace yurba::html;
+
+	for(int col = 0; col < grid.cols_count(); col++)
+	{
+		for(int row = 0; row < grid.rows_count(); row++)
+		{
+			table_cell* cell = grid.cell(col, row);
+			if(cell->el)
+			{
+				int span_row = std::max(row, row + cell->rowspan - 1);
+				if(span_row >= grid.rows_count())
+				{
+					span_row = grid.rows_count() - 1;
+				}
+
+				if(span_row != row)
+				{
+					pixel_t h = 0_px;
+					for(int i = row; i <= span_row; i++)
+					{
+						h += grid.row(i).height;
+					}
+
+					if(h < cell->el->height())
+					{
+						grid.row(span_row).height += cell->el->height() - h;
+					}
+				}
+			}
+		}
+	}
+}
+
+// gives the table's height
+static yurba::html::pixel_t place_cells(yurba::html::table_grid& grid)
+{
+	using namespace yurba::html;
+
+	pixel_t table_height = 0_px;
+
+	for(int col = 0; col < grid.cols_count(); col++)
+	{
+		for(int row = 0; row < grid.rows_count(); row++)
+		{
+			table_cell* cell = grid.cell(col, row);
+			if(cell->el)
+			{
+				int span_row = std::max(row, row + cell->rowspan - 1);
+				if(span_row >= grid.rows_count())
+				{
+					span_row = grid.rows_count() - 1;
+				}
+
+				cell->el->pos().y = grid.row(row).top + cell->el->content_offset_top();
+				cell->el->pos().height =
+					grid.row(span_row).bottom - grid.row(row).top - cell->el->content_offset_top() - cell->el->content_offset_bottom();
+				table_height = std::max(table_height, grid.row(span_row).bottom);
+
+				if(cell->el->fx().m_vertical)
+				{
+					// vertical cell: text-align places the lines along the row height
+					pixel_t extra = cell->el->pos().height - cell->el->fx().m_vlog_width;
+					int ta = cell->el->src_el()->css().get_text_align();
+					float k = ta == text_align_center ? 0.5f : ta == text_align_right ? 1.0f : 0.0f;
+
+					if(extra > 0_px && k > 0)
+					{
+						for(auto& child : cell->el->children())
+							child->pos().x += extra * pixel_t(k);
+					}
+
+					cell->el->fxw().m_vlog_width = cell->el->pos().height;
+				}
+				else
+				{
+					cell->el->apply_vertical_align();
+				}
+			}
+		}
+	}
+
+	return table_height;
+}
+
+yurba::html::pixel_t yurba::html::render_item_table::place_top_captions(const containing_block_context& self_size, pixel_t table_width,
+                                                                        formatting_context* fmt_ctx)
+{
+	// the table border doesn't surround the caption
+	pixel_t top_captions = -border_top();
+
+	for(auto& caption : m_grid->captions())
+	{
+		if(caption->css().get_caption_side() == caption_side_top)
+		{
+			caption->render(-border_left(), top_captions, self_size.new_width(table_width + border_left() + border_right()), fmt_ctx);
+			top_captions += caption->height();
+		}
+	}
+
+	if(top_captions != 0_px)
+	{
+		top_captions += border_top();
+
+		m_grid->top_captions_height(top_captions);
+
+		for(int row = 0; row < m_grid->rows_count(); row++)
+		{
+			m_grid->row(row).el_row->pos().y += top_captions;
+			for(int col = 0; col < m_grid->cols_count(); col++)
+			{
+				table_cell* cell = m_grid->cell(col, row);
+				if(cell->el)
+				{
+					cell->el->pos().y += top_captions;
+				}
+			}
+		}
+	}
+
+	return top_captions;
+}
+
+yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, pixel_t y,
+                                                                    const containing_block_context& containing_block_size,
+                                                                    formatting_context* fmt_ctx, bool /*second_pass*/)
+{
+	if(!m_grid)
+	{
+		return {0_px, 0_px};
+	}
+
+	m_grid->refresh_css_widths();
+
+	containing_block_context self_size = calculate_containing_block_context(containing_block_size);
+
+	const pixel_t table_width_spacing = width_spacing();
+
+	measure_cells(*m_grid, self_size, table_width_spacing, fmt_ctx);
+	set_column_widths(*m_grid, self_size);
 
 	// border spacing between spanned columns is part of the cell
 	m_grid->distribute_spanning_cells(src_el()->css().get_border_collapse() == border_collapse_separate ? m_border_spacing_x : 0_px);
@@ -166,116 +403,9 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 	m_grid->calc_horizontal_positions(bx().m_borders, src_el()->css().get_border_collapse(), m_border_spacing_x);
 	if(css().get_direction() == direction_rtl) m_grid->mirror_columns();
 
-	bool row_span_found = false;
+	if(render_cells(*m_grid, self_size, fmt_ctx)) add_row_span_heights(*m_grid);
 
-	for(int row = 0; row < m_grid->rows_count(); row++)
-	{
-		m_grid->row(row).height = 0;
-		for(int col = 0; col < m_grid->cols_count(); col++)
-		{
-			table_cell* cell = m_grid->cell(col, row);
-			if(cell->el)
-			{
-				int span_col = std::max(col, col + cell->colspan - 1);
-				if(span_col >= m_grid->cols_count())
-				{
-					span_col = m_grid->cols_count() - 1;
-				}
-
-				// min/max: with rtl the columns run from the right
-				pixel_t cell_left = std::min(m_grid->column(col).left, m_grid->column(span_col).left);
-				pixel_t cell_width = std::max(m_grid->column(span_col).right, m_grid->column(col).right) - cell_left;
-
-				// Laid out again even where it would hit the cache: vertical-align moved its content the last time. What is
-				// inside keeps its caches.
-				cell->el->layout_again();
-				cell->el->render(cell_left, 0_px, self_size.new_width(cell_width), fmt_ctx, true);
-				cell->el->pos().width = cell_width - cell->el->content_offset_left() - cell->el->content_offset_right();
-
-				// CSS 2.2 §17.5.3: a cell's height is a minimum for its row
-				{
-					const css_length& ch = cell->el->css().get_height();
-					if(!ch.is_predefined() && !ch.has_percentage())
-					{
-						pixel_t h = cell->el->src_el()->get_document()->to_pixels(ch, cell->el->css().get_font_metrics(), 0_px);
-						if(cell->el->css().get_box_sizing() != box_sizing_border_box)
-						{
-							h += cell->el->get_paddings().height() + cell->el->get_borders().height();
-						}
-
-						h += cell->el->get_margins().height();
-						if(h > cell->el->height())
-						{
-							cell->el->pos().height = h - cell->el->content_offset_height();
-						}
-					}
-				}
-
-				if(cell->rowspan <= 1)
-				{
-					m_grid->row(row).height = std::max(m_grid->row(row).height, cell->el->height());
-				}
-				else
-				{
-					row_span_found = true;
-				}
-			}
-		}
-	}
-
-	if(row_span_found)
-	{
-		for(int col = 0; col < m_grid->cols_count(); col++)
-		{
-			for(int row = 0; row < m_grid->rows_count(); row++)
-			{
-				table_cell* cell = m_grid->cell(col, row);
-				if(cell->el)
-				{
-					int span_row = std::max(row, row + cell->rowspan - 1);
-					if(span_row >= m_grid->rows_count())
-					{
-						span_row = m_grid->rows_count() - 1;
-					}
-
-					if(span_row != row)
-					{
-						pixel_t h = 0_px;
-						for(int i = row; i <= span_row; i++)
-						{
-							h += m_grid->row(i).height;
-						}
-
-						if(h < cell->el->height())
-						{
-							m_grid->row(span_row).height += cell->el->height() - h;
-						}
-					}
-				}
-			}
-		}
-	}
-
-	pixel_t table_height_spacing = 0_px;
-	if(src_el()->css().get_border_collapse() == border_collapse_separate)
-	{
-		table_height_spacing = m_border_spacing_y * pixel_t(m_grid->rows_count() + 1);
-	}
-	else
-	{
-		table_height_spacing = 0_px;
-
-		if(m_grid->rows_count())
-		{
-			table_height_spacing -= std::min(border_top(), m_grid->row(0).border_top);
-			table_height_spacing -= std::min(border_bottom(), m_grid->row(m_grid->rows_count() - 1).border_bottom);
-		}
-
-		for(int row = 1; row < m_grid->rows_count(); row++)
-		{
-			table_height_spacing -= std::min(m_grid->row(row).border_top, m_grid->row(row - 1).border_bottom);
-		}
-	}
+	const pixel_t table_height_spacing = height_spacing();
 
 	pixel_t block_height = 0_px;
 	if(self_size.height.type != containing_block_context::cbc_value_type_auto && self_size.height.value > 0_px)
@@ -298,48 +428,7 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 	m_grid->calc_rows_height(minimum_table_height - table_height_spacing, m_border_spacing_y);
 	m_grid->calc_vertical_positions(bx().m_borders, src_el()->css().get_border_collapse(), m_border_spacing_y);
 
-	pixel_t table_height = 0_px;
-
-	for(int col = 0; col < m_grid->cols_count(); col++)
-	{
-		for(int row = 0; row < m_grid->rows_count(); row++)
-		{
-			table_cell* cell = m_grid->cell(col, row);
-			if(cell->el)
-			{
-				int span_row = std::max(row, row + cell->rowspan - 1);
-				if(span_row >= m_grid->rows_count())
-				{
-					span_row = m_grid->rows_count() - 1;
-				}
-
-				cell->el->pos().y = m_grid->row(row).top + cell->el->content_offset_top();
-				cell->el->pos().height = m_grid->row(span_row).bottom - m_grid->row(row).top - cell->el->content_offset_top() -
-				                         cell->el->content_offset_bottom();
-				table_height = std::max(table_height, m_grid->row(span_row).bottom);
-
-				if(cell->el->fx().m_vertical)
-				{
-					// vertical cell: text-align places the lines along the row height
-					pixel_t extra = cell->el->pos().height - cell->el->fx().m_vlog_width;
-					int ta = cell->el->src_el()->css().get_text_align();
-					float k = ta == text_align_center ? 0.5f : ta == text_align_right ? 1.0f : 0.0f;
-
-					if(extra > 0_px && k > 0)
-					{
-						for(auto& child : cell->el->children())
-							child->pos().x += extra * pixel_t(k);
-					}
-
-					cell->el->fxw().m_vlog_width = cell->el->pos().height;
-				}
-				else
-				{
-					cell->el->apply_vertical_align();
-				}
-			}
-		}
-	}
+	pixel_t table_height = place_cells(*m_grid);
 
 	if(src_el()->css().get_border_collapse() == border_collapse_collapse)
 	{
@@ -353,37 +442,7 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 		table_height += m_border_spacing_y;
 	}
 
-	// the table border doesn't surround the caption
-	pixel_t top_captions = -border_top();
-
-	for(auto& caption : m_grid->captions())
-	{
-		if(caption->css().get_caption_side() == caption_side_top)
-		{
-			caption->render(-border_left(), top_captions, self_size.new_width(table_width + border_left() + border_right()), fmt_ctx);
-			top_captions += caption->height();
-		}
-	}
-
-	if(top_captions != 0_px)
-	{
-		top_captions += border_top();
-
-		m_grid->top_captions_height(top_captions);
-
-		for(int row = 0; row < m_grid->rows_count(); row++)
-		{
-			m_grid->row(row).el_row->pos().y += top_captions;
-			for(int col = 0; col < m_grid->cols_count(); col++)
-			{
-				table_cell* cell = m_grid->cell(col, row);
-				if(cell->el)
-				{
-					cell->el->pos().y += top_captions;
-				}
-			}
-		}
-	}
+	const pixel_t top_captions = place_top_captions(self_size, table_width, fmt_ctx);
 
 	pixel_t bottom_captions = 0_px;
 

@@ -477,5 +477,24 @@ namespace yurba::html
 			static const css_selector::ptr marker = std::make_shared<css_selector>();
 			return marker;
 		}
+
+		// YURBA_HTML_SHEET_JOURNAL=<file>: the sheet journal's lines, for tests and diagnostics
+		inline void journal_line(const char* line)
+		{
+			static const char* journal_file = getenv("YURBA_HTML_SHEET_JOURNAL");
+			if(!journal_file || !*journal_file) return;
+
+			if(FILE* f = fopen(journal_file, "ab"))
+			{
+				fprintf(f, "%s\n", line);
+				fclose(f);
+			}
+		}
+
+		// document_render_tree.cpp
+		bool block_in_inline_context(const element::ptr& el);
+
+		// document_xhtml.cpp
+		std::string xml_to_html(const std::string& s);
 	} // namespace document_detail
 } // namespace yurba::html

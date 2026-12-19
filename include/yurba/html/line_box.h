@@ -266,6 +266,11 @@ namespace yurba::html
 			bool is_break_only() const;
 			// standards mode, horizontal writing: a vertical line's central baseline isn't modeled
 			bool has_strut() const;
+			// what finish() does: what stays at the line's end, then the items' places and the line's height
+			struct finisher;
+			void drop_line_end(std::list<std::unique_ptr<line_box_item>>& next_line);
+			void drop_last_line_end();
+			void show_hyphen(bool last_box);
 			static pixel_t calc_va_baseline(const va_context& current, vertical_align va, const font_metrics& new_font, pixel_t top,
 			                                pixel_t bottom, pixel_t raise = 0);
 	};

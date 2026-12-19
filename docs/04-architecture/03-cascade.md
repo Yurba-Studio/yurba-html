@@ -39,7 +39,8 @@ comparison per property and transition.
 
 The animatable properties are an enum in `element_animations.h`: those from `ap_width` on affect layout
 (`ap_layout_mask`), those before it only painting. A new CSS property gets its name in `string_id.h`, its declared
-value in `style.cpp` (a shorthand in `style_shorthands.cpp`) and its computed value in `css_properties.cpp`.
+value in the `style_*.cpp` of its group (see [Declared values](#declared-values)) and its computed value in the
+`css_properties_*.cpp` of its group (`_layout`, `_paint`, `_font`, `_animation`).
 
 An element that hits the style cache also takes the entry's matched-rule list (`used_list`) and declaration maps
 (`style::share_props`) instead of keeping its own. They are copy-on-write, so change them only through
@@ -58,9 +59,28 @@ marker's whole cascade and copy it out. Reads that only need to know whether the
 (`save_vars`, `subst_vars`, `custom_properties_text`) look at the queued sources without building
 (`style::has_custom`, `has_var_declarations`). `YURBA_HTML_NO_STYLE_QUEUE=1` combines at once, as before.
 
+## Declared values
+
+`style::add_property_impl` (`style.cpp`) turns logical names into physical ones, keeps a value with var() unparsed and
+handles the CSS-wide keywords. Then it offers the declaration to one function per group of properties until one takes
+it:
+
+| File | Properties |
+| --- | --- |
+| `style.cpp` | properties whose value is one keyword of a list (`m_valid_values`) |
+| `style_box.cpp` | sizes, margins, padding, insets, overflow, columns, containment, scroll margins and snapping |
+| `style_flex.cpp`, `style_grid.cpp` | flex, alignment, gaps; grid |
+| `style_border.cpp`, `style_background.cpp` | borders, radii, outlines, `border-image`; backgrounds and masks |
+| `style_text.cpp`, `style_font.cpp` | text, lists, counters; fonts |
+| `style_effects.cpp` | colors, transforms, filters, shadows, animations, SVG properties |
+| `style_logical.cpp` | logical properties and their physical counterparts |
+
+A shorthand is next to its longhands. `style_declarations.cpp` splits a block into declarations, and
+`style_cascade.cpp` combines styles and substitutes var().
+
 ## Style groups
 
-The computed values themselves are split into copy-on-write groups (`style_group` in `css_properties.h`). After
+The computed values themselves are split into copy-on-write groups (`style_group` in `style_groups.h`). After
 `compute_styles`, `share_groups` switches each group back to the parent's or a recently computed one whenever the
 values are the same (`style_same.h`), so most elements own few. A false "different" only loses sharing, a false "same"
 is a bug. Token lists compare token by token (`same_repr`): tokens that share their children block or are equal

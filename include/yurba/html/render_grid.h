@@ -9,6 +9,8 @@ namespace yurba::html
 
 	class render_item_grid : public render_item_block
 	{
+			struct layout_pass;
+
 			rendered_width _render_content(pixel_t x, pixel_t y, bool second_pass, const containing_block_context& self_size,
 			                               formatting_context* fmt_ctx) override;
 			void compute_intrinsic(const containing_block_context& cb, formatting_context* fmt_ctx, pixel_t& min_content,

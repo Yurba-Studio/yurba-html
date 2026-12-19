@@ -715,6 +715,127 @@ namespace yurba::html
 		return decl;
 	}
 
+	// a nested rule has a {} block before any ';'
+	static bool starts_nested_rule(const css_token_vector& tokens, int index)
+	{
+		bool block = false;
+		for(int k = index; k < static_cast<int>(tokens.size()); k++)
+		{
+			int t = tokens[k].type;
+			if(t == ';') break;
+			if(t == CURLY_BLOCK)
+			{
+				block = true;
+				break;
+			}
+		}
+
+		// "a: { ... }" is a declaration, "a:hover { }" is a rule
+		if(block)
+		{
+			int k = index;
+			while(k < static_cast<int>(tokens.size()) && tokens[k].type == WHITESPACE)
+				k++;
+			if(k < static_cast<int>(tokens.size()) && tokens[k].type == ':')
+			{
+				int others = 0;
+				int blocks = 0;
+				for(k++; k < static_cast<int>(tokens.size()) && tokens[k].type != ';'; k++)
+				{
+					int t = tokens[k].type;
+					if(t == CURLY_BLOCK)
+						blocks++;
+					else if(t != WHITESPACE && t != '!' && !(t == IDENT && tokens[k].ident() == "important"))
+						others++;
+				}
+
+				if(blocks == 1 && others == 0) block = false;
+			}
+		}
+
+		return block;
+	}
+
+	// declarations after a nested rule go into an "& { ... }" rule after it
+	void css_parser::consume_nested_declaration(const css_token& token, raw_rule::vector& rules)
+	{
+		css_token_vector temp;
+		temp.push_back(take_token(token));
+		while(!is_one_of(peek_token().type, ';', EOF))
+		{
+			temp.push_back(consume_component_value());
+		}
+
+		raw_rule::ptr nd = rules.back();
+		if(nd->type != raw_rule::qualified || nd->name != "&nested-declarations")
+		{
+			nd = std::make_shared<raw_rule>(raw_rule::qualified, "&nested-declarations");
+			nd->prelude.push_back(css_token((css_token_type) '&'));
+			nd->block = css_token(CURLY_BLOCK);
+			rules.push_back(nd);
+		}
+
+		for(auto& t : temp)
+			nd->block.value.push_back(std::move(t));
+		nd->block.value.push_back(css_token((css_token_type) ';'));
+	}
+
+	// consume_declaration() of the tokens up to the ';', read in place
+	void css_parser::consume_declaration_in_place(raw_declaration::vector& decls, std::string* packed)
+	{
+		raw_declaration decl;
+		decl.name = std::move(m_tokens[m_index - 1].name());
+		while(peek_token().type == ' ')
+		{
+			next_token();
+		}
+
+		bool colon = peek_token().ch == ':';
+		if(colon)
+		{
+			next_token();
+			while(peek_token().type == ' ')
+			{
+				next_token();
+			}
+		}
+		else
+		{
+			css_parse_error("consume_declaration: ':' not found");
+		}
+
+		{
+			size_t end = m_index;
+			while(end < m_tokens.size() && m_tokens[end].type != ';')
+				end++;
+			if(colon) decl.value.reserve(end - m_index);
+		}
+
+		while(!is_one_of(peek_token().type, ';', EOF))
+		{
+			if(colon)
+				decl.value.push_back(consume_component_value());
+			else
+				consume_component_value();
+		}
+
+		if(!colon || decl.name.empty()) return;
+
+		auto& value = decl.value;
+		trim_whitespace(value); // the spec trims only trailing whitespace here
+		if(at(value, -1).ident() == "important" && at(value, -2).ch == '!')
+		{
+			remove(value, -2, 2);
+			decl.important = true;
+		}
+
+		trim_whitespace(value);
+		if(packed)
+			append_packed(*packed, decl.name, value.data(), value.data() + value.size(), decl.important);
+		else
+			decls.push_back(std::move(decl));
+	}
+
 	void css_parser::consume_style_block_contents(/*out*/ raw_declaration::vector& decls,
 	                                              /*out*/ raw_rule::vector& rules, std::string* packed)
 	{
@@ -752,132 +873,23 @@ namespace yurba::html
 
 			case IDENT:
 			{
-				// a nested rule has a {} block before any ';'
-				if(!token.name().starts_with("--"))
+				if(!token.name().starts_with("--") && starts_nested_rule(m_tokens, m_index))
 				{
-					bool block = false;
-					for(int k = m_index; k < static_cast<int>(m_tokens.size()); k++)
-					{
-						int t = m_tokens[k].type;
-						if(t == ';') break;
-						if(t == CURLY_BLOCK)
-						{
-							block = true;
-							break;
-						}
-					}
-
-					// "a: { ... }" is a declaration, "a:hover { }" is a rule
-					if(block)
-					{
-						int k = m_index;
-						while(k < static_cast<int>(m_tokens.size()) && m_tokens[k].type == WHITESPACE)
-							k++;
-						if(k < static_cast<int>(m_tokens.size()) && m_tokens[k].type == ':')
-						{
-							int others = 0;
-							int blocks = 0;
-							for(k++; k < static_cast<int>(m_tokens.size()) && m_tokens[k].type != ';'; k++)
-							{
-								int t = m_tokens[k].type;
-								if(t == CURLY_BLOCK)
-									blocks++;
-								else if(t != WHITESPACE && t != '!' && !(t == IDENT && m_tokens[k].ident() == "important"))
-									others++;
-							}
-
-							if(blocks == 1 && others == 0) block = false;
-						}
-					}
-
-					if(block)
-					{
-						m_index--;
-						auto rule = consume_qualified_rule(true);
-						if(rule) rules.push_back(rule);
-						break;
-					}
+					m_index--;
+					auto rule = consume_qualified_rule(true);
+					if(rule) rules.push_back(rule);
+					break;
 				}
 
-				// declarations after a nested rule go into an "& { ... }" rule after it
 				if(!rules.empty())
 				{
-					css_token_vector temp;
-					temp.push_back(take_token(token));
-					while(!is_one_of(peek_token().type, ';', EOF))
-					{
-						temp.push_back(consume_component_value());
-					}
-
-					raw_rule::ptr nd = rules.back();
-					if(nd->type != raw_rule::qualified || nd->name != "&nested-declarations")
-					{
-						nd = std::make_shared<raw_rule>(raw_rule::qualified, "&nested-declarations");
-						nd->prelude.push_back(css_token((css_token_type) '&'));
-						nd->block = css_token(CURLY_BLOCK);
-						rules.push_back(nd);
-					}
-
-					for(auto& t : temp)
-						nd->block.value.push_back(std::move(t));
-					nd->block.value.push_back(css_token((css_token_type) ';'));
+					consume_nested_declaration(token, rules);
 					break;
 				}
 
 				if(packed && pack_declaration(*packed)) break;
 
-				// consume_declaration() of the tokens up to the ';', read in place
-				raw_declaration decl;
-				decl.name = std::move(m_tokens[m_index - 1].name());
-				while(peek_token().type == ' ')
-				{
-					next_token();
-				}
-
-				bool colon = peek_token().ch == ':';
-				if(colon)
-				{
-					next_token();
-					while(peek_token().type == ' ')
-					{
-						next_token();
-					}
-				}
-				else
-				{
-					css_parse_error("consume_declaration: ':' not found");
-				}
-
-				{
-					size_t end = m_index;
-					while(end < m_tokens.size() && m_tokens[end].type != ';')
-						end++;
-					if(colon) decl.value.reserve(end - m_index);
-				}
-
-				while(!is_one_of(peek_token().type, ';', EOF))
-				{
-					if(colon)
-						decl.value.push_back(consume_component_value());
-					else
-						consume_component_value();
-				}
-
-				if(!colon || decl.name.empty()) break;
-
-				auto& value = decl.value;
-				trim_whitespace(value); // the spec trims only trailing whitespace here
-				if(at(value, -1).ident() == "important" && at(value, -2).ch == '!')
-				{
-					remove(value, -2, 2);
-					decl.important = true;
-				}
-
-				trim_whitespace(value);
-				if(packed)
-					append_packed(*packed, decl.name, value.data(), value.data() + value.size(), decl.important);
-				else
-					decls.push_back(std::move(decl));
+				consume_declaration_in_place(decls, packed);
 				break;
 			}
 
@@ -987,5 +999,4 @@ namespace yurba::html
 
 		return index != start;
 	}
-
 } // namespace yurba::html

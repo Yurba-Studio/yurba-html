@@ -20,20 +20,44 @@ add_library(yurba-html STATIC
     src/css/css_property_registry.cpp
     src/css/css_animation.cpp
     src/dom/element_animations.cpp
+    src/dom/element_animations_written.cpp
+    src/dom/element_animations_values.cpp
+    src/dom/element_animations_scroll.cpp
     src/css/css_length.cpp
     src/css/css_parser.cpp
     src/css/css_properties.cpp
+    src/css/css_properties_signature.cpp
+    src/css/css_properties_paint.cpp
+    src/css/css_properties_layout.cpp
+    src/css/css_properties_groups.cpp
+    src/css/css_properties_font.cpp
+    src/css/css_properties_animation.cpp
     src/css/css_selector.cpp
+    src/css/css_selector_parser.cpp
     src/css/css_tokenizer.cpp
+    src/css/color_functions.cpp
     src/dom/document.cpp
     src/dom/document_render_tree.cpp
+    src/dom/document_render_blocks.cpp
     src/dom/document_restyle.cpp
     src/dom/document_layout.cpp
     src/dom/document_parse.cpp
     src/dom/document_changes.cpp
     src/dom/document_focus.cpp
+    src/dom/document_finalize.cpp
+    src/dom/document_fields.cpp
     src/dom/document_input.cpp
     src/dom/document_sheets.cpp
+    src/dom/document_sheet_repair.cpp
+    src/dom/document_sheet_preparse.cpp
+    src/dom/document_sheet_groups.cpp
+    src/dom/document_style_sharing.cpp
+    src/dom/document_states.cpp
+    src/dom/document_xhtml.cpp
+    src/dom/document_tables.cpp
+    src/dom/document_overlay.cpp
+    src/dom/document_new_rules.cpp
+    src/dom/document_animations.cpp
     src/paint/document_container.cpp
     src/dom/element.cpp
     src/dom/el_anchor.cpp
@@ -44,13 +68,20 @@ add_library(yurba-html STATIC
     src/dom/el_cdata.cpp
     src/dom/el_comment.cpp
     src/dom/el_control.cpp
+    src/dom/el_control_edit.cpp
+    src/dom/el_control_caret.cpp
     src/dom/el_meter.cpp
     src/dom/form_validity.cpp
     src/dom/text_selection.cpp
+    src/dom/text_selection_runs.cpp
+    src/dom/text_selection_paint.cpp
     src/dom/el_div.cpp
     src/dom/el_font.cpp
     src/dom/el_image.cpp
     src/dom/el_svg.cpp
+    src/dom/el_svg_pictures.cpp
+    src/dom/el_svg_markup.cpp
+    src/dom/el_svg_foreign.cpp
     src/dom/el_canvas.cpp
     src/dom/el_media.cpp
     src/dom/el_iframe.cpp
@@ -63,6 +94,8 @@ add_library(yurba-html STATIC
     src/dom/el_table.cpp
     src/dom/el_td.cpp
     src/dom/el_text.cpp
+    src/dom/el_text_draw.cpp
+    src/dom/el_text_breaks.cpp
     src/dom/el_title.cpp
     src/dom/el_tr.cpp
     src/text/encodings.cpp
@@ -77,8 +110,14 @@ add_library(yurba-html STATIC
     src/dom/html_tag_select.cpp
     src/dom/html_tag_paint.cpp
     src/dom/html_tag_pseudo.cpp
+    src/dom/html_tag_pseudo_classes.cpp
+    src/dom/html_tag_rules.cpp
+    src/dom/html_tag_events.cpp
     src/dom/iterators.cpp
     src/layout/line_box.cpp
+    src/layout/line_box_finish.cpp
+    src/layout/line_box_breaks.cpp
+    src/layout/line_box_bidi.cpp
     src/text/line_break.cpp
     src/text/unicode.cpp
     src/css/media_query.cpp
@@ -93,24 +132,45 @@ add_library(yurba-html STATIC
     src/layout/render_item.cpp
     src/layout/render_item_scroll.cpp
     src/layout/render_item_positioned.cpp
+    src/layout/render_item_abspos.cpp
+    src/layout/render_item_anchor.cpp
     src/layout/render_item_damage.cpp
     src/layout/render_item_draw.cpp
     src/layout/render_item_hit.cpp
     src/layout/render_item_multicol.cpp
+    src/layout/render_item_intrinsic.cpp
+    src/layout/render_item_ink.cpp
+    src/layout/render_item_context.cpp
     src/layout/render_table.cpp
     src/dom/string_id.cpp
     src/text/strtod.cpp
     src/css/style.cpp
-    src/css/style_shorthands.cpp
+    src/css/style_declarations.cpp
+    src/css/style_logical.cpp
+    src/css/style_box.cpp
+    src/css/style_flex.cpp
+    src/css/style_border.cpp
+    src/css/style_background.cpp
+    src/css/style_text.cpp
+    src/css/style_font.cpp
+    src/css/style_effects.cpp
     src/css/style_cascade.cpp
     src/css/style_grid.cpp
     src/css/stylesheet.cpp
+    src/css/stylesheet_selectors.cpp
+    src/css/stylesheet_index.cpp
+    src/css/stylesheet_at_rules.cpp
     src/layout/table.cpp
+    src/layout/inline_intrinsic.cpp
+    src/layout/grid_tracks.cpp
+    src/layout/grid_template.cpp
+    src/layout/grid_setup.cpp
     src/html/url.cpp
     src/text/utf8_strings.cpp
     src/css/web_color.cpp
     src/text/font_decoder.cpp
     src/text/sfnt.cpp
+    src/text/sfnt_instance.cpp
 )
 target_include_directories(yurba-html PUBLIC include PRIVATE include/yurba/html src src/html src/dom src/css src/layout src/paint src/text)
 target_compile_definitions(yurba-html PRIVATE WIN32 _LIB)

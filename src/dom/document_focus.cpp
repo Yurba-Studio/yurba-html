@@ -637,92 +637,129 @@ namespace yurba::html
 		return out;
 	}
 
+	// what a control adds to the form data
+	static void add_field(const element::ptr& el, const char* name, el_control* ctl, const element::ptr& submitter,
+	                      std::vector<std::pair<std::string, std::string>>& data)
+	{
+		string_id tag = el->tag();
+		if(tag == _button_)
+		{
+			if(el == submitter) data.emplace_back(name, el->get_attr("value", ""));
+		}
+		else if(tag == _select_ && ctl)
+		{
+			bool multiple = el->get_attr("multiple") != nullptr;
+			int index = 0;
+			int selected = ctl->selected_index();
+			for(const auto& option : ctl->options())
+			{
+				bool on = multiple ? option->get_attr("selected") != nullptr : index == selected;
+				if(on && !option->get_attr("disabled"))
+				{
+					const char* value = option->get_attr("value");
+					data.emplace_back(name, value ? std::string(value) : el_control::option_label(option));
+				}
+
+				index++;
+			}
+		}
+		else if(tag == _textarea_ && ctl)
+		{
+			data.emplace_back(name, crlf(ctl->value()));
+		}
+		else if(ctl)
+		{
+			std::string type = ctl->type();
+			if(type == "checkbox" || type == "radio")
+			{
+				if(ctl->checked()) data.emplace_back(name, el->get_attr("value", "on"));
+			}
+			else if(type == "submit" || type == "image" || type == "reset" || type == "button")
+			{
+				if(el == submitter && type != "reset" && type != "button")
+				{
+					if(type == "image")
+					{
+						data.emplace_back(std::string(name) + ".x", "0");
+						data.emplace_back(std::string(name) + ".y", "0");
+					}
+					else
+					{
+						data.emplace_back(name, el->get_attr("value", ""));
+					}
+				}
+			}
+			else if(type == "file")
+			{
+				// files can't be chosen: empty part
+				data.emplace_back(name, "");
+			}
+			else if(type == "hidden" && !strcmp(name, "_charset_"))
+			{
+				data.emplace_back(name, "UTF-8");
+			}
+			else
+			{
+				data.emplace_back(name, ctl->value());
+			}
+		}
+	}
+
+	static void collect_fields(const element::ptr& el, const element::ptr& submitter,
+	                           std::vector<std::pair<std::string, std::string>>& data)
+	{
+		if(el->is_text() || el->is_comment()) return;
+
+		string_id tag = el->tag();
+		if(tag == _input_ || tag == _textarea_ || tag == _select_ || tag == _button_)
+		{
+			const char* name = el->get_attr("name");
+			auto ctl = as_control(el);
+			bool disabled = ctl ? ctl->disabled() : el->get_attr("disabled") != nullptr;
+			if(name && *name && !disabled) add_field(el, name, ctl, submitter, data);
+		}
+
+		for(const auto& child : el->children())
+			collect_fields(child, submitter, data);
+	}
+
+	static std::string multipart_body(const std::vector<std::pair<std::string, std::string>>& data, const std::string& boundary)
+	{
+		auto escape = [](const std::string& s)
+		{
+			std::string out;
+			for(char c : s)
+			{
+				if(c == '"')
+					out += "%22";
+				else if(c == '\r')
+					out += "%0D";
+				else if(c == '\n')
+					out += "%0A";
+				else
+					out += c;
+			}
+
+			return out;
+		};
+
+		std::string body;
+		for(const auto& item : data)
+		{
+			body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + escape(item.first) + "\"\r\n\r\n";
+			body += crlf(item.second) + "\r\n";
+		}
+
+		body += "--" + boundary + "--\r\n";
+		return body;
+	}
+
 	void document::submit_form(const element::ptr& form, const element::ptr& submitter)
 	{
 		if(!form || form->tag() != _form_) return;
 
 		std::vector<std::pair<std::string, std::string>> data;
-		std::function<void(const element::ptr&)> walk = [&](const element::ptr& el)
-		{
-			if(el->is_text() || el->is_comment()) return;
-
-			string_id tag = el->tag();
-			if(tag == _input_ || tag == _textarea_ || tag == _select_ || tag == _button_)
-			{
-				const char* name = el->get_attr("name");
-				auto ctl = as_control(el);
-				bool disabled = ctl ? ctl->disabled() : el->get_attr("disabled") != nullptr;
-				if(name && *name && !disabled)
-				{
-					if(tag == _button_)
-					{
-						if(el == submitter) data.emplace_back(name, el->get_attr("value", ""));
-					}
-					else if(tag == _select_ && ctl)
-					{
-						bool multiple = el->get_attr("multiple") != nullptr;
-						int index = 0;
-						int selected = ctl->selected_index();
-						for(const auto& option : ctl->options())
-						{
-							bool on = multiple ? option->get_attr("selected") != nullptr : index == selected;
-							if(on && !option->get_attr("disabled"))
-							{
-								const char* value = option->get_attr("value");
-								data.emplace_back(name, value ? std::string(value) : el_control::option_label(option));
-							}
-
-							index++;
-						}
-					}
-					else if(tag == _textarea_ && ctl)
-					{
-						data.emplace_back(name, crlf(ctl->value()));
-					}
-					else if(ctl)
-					{
-						std::string type = ctl->type();
-						if(type == "checkbox" || type == "radio")
-						{
-							if(ctl->checked()) data.emplace_back(name, el->get_attr("value", "on"));
-						}
-						else if(type == "submit" || type == "image" || type == "reset" || type == "button")
-						{
-							if(el == submitter && type != "reset" && type != "button")
-							{
-								if(type == "image")
-								{
-									data.emplace_back(std::string(name) + ".x", "0");
-									data.emplace_back(std::string(name) + ".y", "0");
-								}
-								else
-								{
-									data.emplace_back(name, el->get_attr("value", ""));
-								}
-							}
-						}
-						else if(type == "file")
-						{
-							// files can't be chosen: empty part
-							data.emplace_back(name, "");
-						}
-						else if(type == "hidden" && !strcmp(name, "_charset_"))
-						{
-							data.emplace_back(name, "UTF-8");
-						}
-						else
-						{
-							data.emplace_back(name, ctl->value());
-						}
-					}
-				}
-			}
-
-			for(const auto& child : el->children())
-				walk(child);
-		};
-
-		walk(form);
+		collect_fields(form, submitter, data);
 		if(submitter && submitter->get_attr("name") && !submitter->is_ancestor(form))
 		{
 			if(!as_control(submitter) || !as_control(submitter)->disabled())
@@ -762,32 +799,7 @@ namespace yurba::html
 		{
 			std::string boundary = "----yurbahtmlFormBoundary";
 			boundary += codec::random_hex(8); // unpredictable, so a field value can't contain it on purpose
-
-			auto escape = [](const std::string& s)
-			{
-				std::string out;
-				for(char c : s)
-				{
-					if(c == '"')
-						out += "%22";
-					else if(c == '\r')
-						out += "%0D";
-					else if(c == '\n')
-						out += "%0A";
-					else
-						out += c;
-				}
-
-				return out;
-			};
-
-			for(const auto& item : data)
-			{
-				body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + escape(item.first) + "\"\r\n\r\n";
-				body += crlf(item.second) + "\r\n";
-			}
-
-			body += "--" + boundary + "--\r\n";
+			body = multipart_body(data, boundary);
 			content_type = "multipart/form-data; boundary=" + boundary;
 		}
 		else

@@ -85,162 +85,191 @@ namespace yurba::html
 			if(a == '?') return !one_of(b, "!\"'),./:;?]}");
 			return one_of(b, "(<[{") && !alnum(a) && !one_of(a, "$'(/<@^_`[{");
 		}
-	} // namespace
 
-	void line_breaks(const std::u32string& text, std::vector<uint8_t>& out, const line_break_options& opt)
-	{
-		const size_t n = text.size();
-		out.assign(n + 1, lb_no_break);
-		if(!n) return;
-
-		out[n] = lb_mandatory;
-
-		std::vector<uint8_t> cls(n);
-		std::vector<uint16_t> flags(n);
-		const bool strict = opt.css && opt.line_break == line_break_strict;
-
-		for(size_t i = 0; i < n; i++)
+		// Mn and Mc of class SA, which become CM; the table has no general category, so they go by range
+		bool south_east_asian_mark(char32_t ch)
 		{
-			uint16_t v = lb_value(text[i]);
-			int c = v & 0x3F;
-			flags[i] = v;
+			return (ch >= 0x0E31 && ch <= 0x0E3A && ch != 0x0E32 && ch != 0x0E33) || (ch >= 0x0E47 && ch <= 0x0E4E) ||
+			       (ch >= 0x0EB1 && ch <= 0x0EBC && ch != 0x0EB2 && ch != 0x0EB3) || (ch >= 0x0EC8 && ch <= 0x0ECE) ||
+			       (ch >= 0x102B && ch <= 0x103E) || (ch >= 0x1056 && ch <= 0x1059) || (ch >= 0x105E && ch <= 0x1060) ||
+			       (ch >= 0x1062 && ch <= 0x1064) || (ch >= 0x1067 && ch <= 0x106D) || (ch >= 0x1071 && ch <= 0x1074) ||
+			       (ch >= 0x1082 && ch <= 0x108D) || ch == 0x108F || (ch >= 0x109A && ch <= 0x109D) || (ch >= 0x17B4 && ch <= 0x17D3) ||
+			       ch == 0x17DD || (ch >= 0x1A55 && ch <= 0x1A7F) || (ch >= 0xAA7B && ch <= 0xAA7D) ||
+			       (ch >= 0xAAB0 && ch <= 0xAAC2 && ch != 0xAAB5 && ch != 0xAAB6 && ch != 0xAAB9 && ch != 0xAABA && ch != 0xAABB &&
+			        ch != 0xAABC && ch != 0xAABD && ch != 0xAAC0 && ch != 0xAAC2) ||
+			       (ch >= 0xAAEB && ch <= 0xAAEF) || ch == 0xAAF5 || ch == 0xAAF6;
+		}
 
-			// LB1
-			switch(c)
+		class line_breaker
+		{
+			public:
+				line_breaker(const std::u32string& t, const line_break_options& o)
+					: text(t), opt(o), n(t.size()), cls(n), flags(n), eff(n), base(n), attached(n, false)
+				{
+				}
+
+				void classify();
+				void attach_marks();
+				uint8_t break_before(size_t i) const;
+
+			private:
+				// the characters around a possible break; a and the rest are units: a character with the marks on it
+				struct place
+				{
+						size_t i;
+						long a;
+						int A;
+						int B;
+						char32_t ca;
+						char32_t cb;
+						long nx; // the unit after i, its class
+						int N;
+						long pa; // the unit before a, its class
+						int PA;
+				};
+
+				const std::u32string& text;
+				const line_break_options& opt;
+				const size_t n;
+				std::vector<uint8_t> cls;
+				std::vector<uint16_t> flags;
+
+				// LB9, LB10: base[i] is the unit whose class (eff) and flags count for i
+				std::vector<uint8_t> eff;
+				std::vector<size_t> base;
+				std::vector<bool> attached;
+
+				static constexpr int undecided = -1;
+				int tailored(const place& p) const;
+				int spaces_and_closings(const place& p) const;
+				int quotes_and_hyphens(const place& p) const;
+				bool in_number(const place& p) const;
+				uint8_t words_and_scripts(const place& p) const;
+
+				long prev_unit(size_t j) const
+				{
+					if(j == 0) return -1;
+					return (long) base[j - 1];
+				}
+
+				long next_unit(size_t j) const
+				{
+					size_t k = j + 1;
+					while(k < n && attached[k])
+						k++;
+					return k < n ? (long) k : -1;
+				}
+
+				bool ea(long j) const { return j >= 0 && (flags[base[j]] & f_east_asian); }
+
+				long before_spaces(long j) const
+				{
+					while(j >= 0 && eff[j] == lb_SP)
+						j = prev_unit(j);
+					return j;
+				}
+		};
+
+		void line_breaker::classify()
+		{
+			const bool strict = opt.css && opt.line_break == line_break_strict;
+
+			for(size_t i = 0; i < n; i++)
 			{
-			case lb_AI:
-			case lb_SG:
-			case lb_XX:
-				c = lb_AL;
-				break;
+				uint16_t v = lb_value(text[i]);
+				int c = v & 0x3F;
+				flags[i] = v;
 
-			case lb_SA:
-			{
-				// Mn and Mc become CM; the table has no general category, so they go by range
-				char32_t ch = text[i];
-				bool mark = (ch >= 0x0E31 && ch <= 0x0E3A && ch != 0x0E32 && ch != 0x0E33) || (ch >= 0x0E47 && ch <= 0x0E4E) ||
-				            (ch >= 0x0EB1 && ch <= 0x0EBC && ch != 0x0EB2 && ch != 0x0EB3) || (ch >= 0x0EC8 && ch <= 0x0ECE) ||
-				            (ch >= 0x102B && ch <= 0x103E) || (ch >= 0x1056 && ch <= 0x1059) || (ch >= 0x105E && ch <= 0x1060) ||
-				            (ch >= 0x1062 && ch <= 0x1064) || (ch >= 0x1067 && ch <= 0x106D) || (ch >= 0x1071 && ch <= 0x1074) ||
-				            (ch >= 0x1082 && ch <= 0x108D) || ch == 0x108F || (ch >= 0x109A && ch <= 0x109D) ||
-				            (ch >= 0x17B4 && ch <= 0x17D3) || ch == 0x17DD || (ch >= 0x1A55 && ch <= 0x1A7F) ||
-				            (ch >= 0xAA7B && ch <= 0xAA7D) ||
-				            (ch >= 0xAAB0 && ch <= 0xAAC2 && ch != 0xAAB5 && ch != 0xAAB6 && ch != 0xAAB9 && ch != 0xAABA && ch != 0xAABB &&
-				             ch != 0xAABC && ch != 0xAABD && ch != 0xAAC0 && ch != 0xAAC2) ||
-				            (ch >= 0xAAEB && ch <= 0xAAEF) || ch == 0xAAF5 || ch == 0xAAF6;
-				c = mark ? lb_CM : lb_AL;
-			}
-			break;
-
-			case lb_CJ:
-				c = strict || !opt.css ? lb_NS : lb_ID;
-				break;
-
-			default:
-				break;
-			}
-
-			if(opt.css)
-			{
-				if(opt.word_break == word_break_break_all && any_of(c, {lb_AL, lb_HL, lb_NU}))
-					c = lb_ID;
-				else if(opt.word_break == word_break_keep_all && any_of(c, {lb_ID, lb_H2, lb_H3, lb_JL, lb_JV, lb_JT}))
+				// LB1
+				switch(c)
+				{
+				case lb_AI:
+				case lb_SG:
+				case lb_XX:
 					c = lb_AL;
-			}
+					break;
 
-			cls[i] = (uint8_t) c;
+				case lb_SA:
+					c = south_east_asian_mark(text[i]) ? lb_CM : lb_AL;
+					break;
+
+				case lb_CJ:
+					c = strict || !opt.css ? lb_NS : lb_ID;
+					break;
+
+				default:
+					break;
+				}
+
+				if(opt.css)
+				{
+					if(opt.word_break == word_break_break_all && any_of(c, {lb_AL, lb_HL, lb_NU}))
+						c = lb_ID;
+					else if(opt.word_break == word_break_keep_all && any_of(c, {lb_ID, lb_H2, lb_H3, lb_JL, lb_JV, lb_JT}))
+						c = lb_AL;
+				}
+
+				cls[i] = (uint8_t) c;
+			}
 		}
 
-		// LB9, LB10: base[i] is the unit whose class (eff) and flags count for i
-		std::vector<uint8_t> eff(n);
-		std::vector<size_t> base(n);
-		std::vector<bool> attached(n, false);
-		for(size_t i = 0; i < n; i++)
+		void line_breaker::attach_marks()
 		{
-			int c = cls[i];
-			if((c == lb_CM || c == lb_ZWJ) && i > 0 && !any_of(cls[i - 1], {lb_BK, lb_CR, lb_LF, lb_NL, lb_SP, lb_ZW}))
+			for(size_t i = 0; i < n; i++)
 			{
-				attached[i] = true;
-				base[i] = base[i - 1];
-				eff[i] = eff[i - 1];
-			}
-			else
-			{
-				base[i] = i;
-				eff[i] = (uint8_t) ((c == lb_CM || c == lb_ZWJ) ? lb_AL : c);
+				int c = cls[i];
+				if((c == lb_CM || c == lb_ZWJ) && i > 0 && !any_of(cls[i - 1], {lb_BK, lb_CR, lb_LF, lb_NL, lb_SP, lb_ZW}))
+				{
+					attached[i] = true;
+					base[i] = base[i - 1];
+					eff[i] = eff[i - 1];
+				}
+				else
+				{
+					base[i] = i;
+					eff[i] = (uint8_t) ((c == lb_CM || c == lb_ZWJ) ? lb_AL : c);
+				}
 			}
 		}
 
-		auto prev_unit = [&](size_t j) -> long
-		{
-			if(j == 0) return -1;
-			return (long) base[j - 1];
-		};
-		auto next_unit = [&](size_t j) -> long
-		{
-			size_t k = j + 1;
-			while(k < n && attached[k])
-				k++;
-			return k < n ? (long) k : -1;
-		};
-		auto ea = [&](long j)
-		{
-			return j >= 0 && (flags[base[j]] & f_east_asian);
-		};
-		auto before_spaces = [&](long j)
-		{
-			while(j >= 0 && eff[j] == lb_SP)
-				j = prev_unit(j);
-			return j;
-		};
-
-		for(size_t i = 1; i < n; i++)
+		uint8_t line_breaker::break_before(size_t i) const
 		{
 			const long a = (long) base[i - 1];
 			const int A0 = cls[i - 1];
 			const int B0 = cls[i];
 
-			auto set = [&](uint8_t v)
-			{
-				out[i] = v;
-			};
-
 			// LB4, LB5
 			if(A0 == lb_BK)
 			{
-				set(lb_mandatory);
-				continue;
+				return lb_mandatory;
 			}
-			if(A0 == lb_CR && B0 == lb_LF) continue;
+			if(A0 == lb_CR && B0 == lb_LF) return lb_no_break;
 			if(A0 == lb_CR || A0 == lb_LF || A0 == lb_NL)
 			{
-				set(lb_mandatory);
-				continue;
+				return lb_mandatory;
 			}
 
 			// LB6, LB7
-			if(any_of(B0, {lb_BK, lb_CR, lb_LF, lb_NL, lb_SP, lb_ZW})) continue;
+			if(any_of(B0, {lb_BK, lb_CR, lb_LF, lb_NL, lb_SP, lb_ZW})) return lb_no_break;
 
 			// LB8
 			{
 				long j = before_spaces(a);
 				if(j >= 0 && cls[j] == lb_ZW)
 				{
-					set(lb_allowed);
-					continue;
+					return lb_allowed;
 				}
 			}
 
 			// LB8a
-			if(A0 == lb_ZWJ) continue;
+			if(A0 == lb_ZWJ) return lb_no_break;
 
 			// LB9
-			if(attached[i]) continue;
+			if(attached[i]) return lb_no_break;
 
 			if(opt.css && opt.line_break == line_break_anywhere)
 			{
-				set(lb_allowed);
-				continue;
+				return lb_allowed;
 			}
 
 			const int A = eff[a];
@@ -252,17 +281,26 @@ namespace yurba::html
 			const long pa = prev_unit((size_t) a);
 			const int PA = pa >= 0 ? eff[pa] : -1;
 
+			const place p{i, a, A, B, ca, cb, nx, N, pa, PA};
 			if(opt.css && ascii_visible(text[i - 1]) && ascii_visible(cb))
 			{
 				if(ascii_break(i > 1 ? text[i - 2] : 0, text[i - 1], cb))
 				{
-					set(lb_allowed);
-					continue;
+					return lb_allowed;
 				}
-				if(opt.word_break != word_break_break_all) continue;
+				if(opt.word_break != word_break_break_all) return lb_no_break;
 			}
 
-			// css-text-3 line-break
+			if(int r = tailored(p); r != undecided) return (uint8_t) r;
+			if(int r = spaces_and_closings(p); r != undecided) return (uint8_t) r;
+			if(int r = quotes_and_hyphens(p); r != undecided) return (uint8_t) r;
+			return words_and_scripts(p);
+		}
+
+		// css-text-3 line-break
+		int line_breaker::tailored(const place& p) const
+		{
+			const auto& [i, a, A, B, ca, cb, nx, N, pa, PA] = p;
 
 			if(opt.css && A != lb_SP)
 			{
@@ -271,173 +309,194 @@ namespace yurba::html
 
 				if(loose && (iteration_mark(cb) || B == lb_IN))
 				{
-					set(lb_allowed);
-					continue;
+					return lb_allowed;
 				}
 
 				if(opt.cjk)
 				{
 					if(opt.line_break != line_break_strict && cjk_hyphen(cb))
 					{
-						set(lb_allowed);
-						continue;
+						return lb_allowed;
 					}
 					if(loose && (centered_punct(cb) || centered_punct(ca)))
 					{
-						set(lb_allowed);
-						continue;
+						return lb_allowed;
 					}
 					if(loose && (B == lb_PO || B == lb_PR) && wide)
 					{
-						set(lb_allowed);
-						continue;
+						return lb_allowed;
 					}
-					if(!loose && B == lb_PR && wide) continue;
+					if(!loose && B == lb_PR && wide) return lb_no_break;
 				}
 			}
 
+			return undecided;
+		}
+
+		int line_breaker::spaces_and_closings(const place& p) const
+		{
+			const auto& [i, a, A, B, ca, cb, nx, N, pa, PA] = p;
+
 			// LB11
-			if(A == lb_WJ || B == lb_WJ) continue;
+			if(A == lb_WJ || B == lb_WJ) return lb_no_break;
 
 			// LB12, LB12a
-			if(A == lb_GL) continue;
-			if(B == lb_GL && !any_of(A, {lb_SP, lb_BA, lb_HY, lb_HH})) continue;
+			if(A == lb_GL) return lb_no_break;
+			if(B == lb_GL && !any_of(A, {lb_SP, lb_BA, lb_HY, lb_HH})) return lb_no_break;
 
 			// LB13
-			if(any_of(B, {lb_CL, lb_CP, lb_EX, lb_SY})) continue;
+			if(any_of(B, {lb_CL, lb_CP, lb_EX, lb_SY})) return lb_no_break;
 
 			const long sp = before_spaces(a);
 			// LB14
-			if(sp >= 0 && eff[sp] == lb_OP) continue;
+			if(sp >= 0 && eff[sp] == lb_OP) return lb_no_break;
 
 			// LB15a
 			if(sp >= 0 && eff[sp] == lb_QU && (flags[sp] & f_pi))
 			{
-				long p = prev_unit((size_t) sp);
-				if(p < 0 || any_of(eff[p], {lb_BK, lb_CR, lb_LF, lb_NL, lb_OP, lb_QU, lb_GL, lb_SP, lb_ZW})) continue;
+				long q = prev_unit((size_t) sp);
+				if(q < 0 || any_of(eff[q], {lb_BK, lb_CR, lb_LF, lb_NL, lb_OP, lb_QU, lb_GL, lb_SP, lb_ZW})) return lb_no_break;
 			}
 
 			// LB15b
 			if(B == lb_QU && (flags[i] & f_pf) &&
 			   (N < 0 || any_of(N, {lb_SP, lb_GL, lb_WJ, lb_CL, lb_QU, lb_CP, lb_EX, lb_IS, lb_SY, lb_BK, lb_CR, lb_LF, lb_NL, lb_ZW})))
-				continue;
+				return lb_no_break;
 
 			// LB15c
 			if(A == lb_SP && B == lb_IS && N == lb_NU)
 			{
-				set(lb_allowed);
-				continue;
+				return lb_allowed;
 			}
 
 			// LB15d
-			if(B == lb_IS) continue;
+			if(B == lb_IS) return lb_no_break;
 
 			// LB16
-			if(B == lb_NS && sp >= 0 && any_of(eff[sp], {lb_CL, lb_CP})) continue;
+			if(B == lb_NS && sp >= 0 && any_of(eff[sp], {lb_CL, lb_CP})) return lb_no_break;
 
 			// LB17
-			if(B == lb_B2 && sp >= 0 && eff[sp] == lb_B2) continue;
+			if(B == lb_B2 && sp >= 0 && eff[sp] == lb_B2) return lb_no_break;
 
 			// LB18
 			if(A == lb_SP)
 			{
-				set(lb_allowed);
-				continue;
+				return lb_allowed;
 			}
 
+			return undecided;
+		}
+
+		int line_breaker::quotes_and_hyphens(const place& p) const
+		{
+			const auto& [i, a, A, B, ca, cb, nx, N, pa, PA] = p;
+
 			// LB19
-			if(B == lb_QU && !(flags[i] & f_pi)) continue;
-			if(A == lb_QU && !(flags[a] & f_pf)) continue;
+			if(B == lb_QU && !(flags[i] & f_pi)) return lb_no_break;
+			if(A == lb_QU && !(flags[a] & f_pf)) return lb_no_break;
 
 			// LB19a
 			if(B == lb_QU)
 			{
-				if(!ea(a)) continue;
-				if(nx < 0 || !ea(nx)) continue;
+				if(!ea(a)) return lb_no_break;
+				if(nx < 0 || !ea(nx)) return lb_no_break;
 			}
 			if(A == lb_QU)
 			{
-				if(!ea((long) i)) continue;
-				if(pa < 0 || !ea(pa)) continue;
+				if(!ea((long) i)) return lb_no_break;
+				if(pa < 0 || !ea(pa)) return lb_no_break;
 			}
 
 			// LB20
 			if(A == lb_CB || B == lb_CB)
 			{
-				set(lb_allowed);
-				continue;
+				return lb_allowed;
 			}
 
 			// LB20a
 			if(any_of(A, {lb_HY, lb_HH}) && any_of(B, {lb_AL, lb_HL}) &&
 			   (pa < 0 || any_of(PA, {lb_BK, lb_CR, lb_LF, lb_NL, lb_SP, lb_ZW, lb_CB, lb_GL})))
-				continue;
+				return lb_no_break;
 
 			// LB21
-			if(any_of(B, {lb_BA, lb_HH, lb_HY, lb_NS}) || A == lb_BB) continue;
+			if(any_of(B, {lb_BA, lb_HH, lb_HY, lb_NS}) || A == lb_BB) return lb_no_break;
 
 			// LB21a
-			if(PA == lb_HL && any_of(A, {lb_HY, lb_HH}) && B != lb_HL) continue;
+			if(PA == lb_HL && any_of(A, {lb_HY, lb_HH}) && B != lb_HL) return lb_no_break;
 
 			// LB21b
-			if(A == lb_SY && B == lb_HL) continue;
+			if(A == lb_SY && B == lb_HL) return lb_no_break;
+
+			return undecided;
+		}
+
+		// LB25
+		bool line_breaker::in_number(const place& p) const
+		{
+			const auto& [i, a, A, B, ca, cb, nx, N, pa, PA] = p;
+
+			const long nn = nx >= 0 ? next_unit((size_t) nx) : -1;
+			const int NN = nn >= 0 ? eff[nn] : -1;
+			const bool isn = B == lb_NU || (B == lb_IS && N == lb_NU);
+
+			if(any_of(A, {lb_PR, lb_PO}) && (isn || (any_of(B, {lb_OP, lb_HY}) && (N == lb_NU || (N == lb_IS && NN == lb_NU)))))
+				return true;
+			if(any_of(A, {lb_OP, lb_HY}) && isn) return true;
+			if(A == lb_IS && B == lb_NU) return true;
+			if(A == lb_NU && any_of(B, {lb_NU, lb_SY, lb_IS})) return true;
+
+			auto number_before = [&](long j)
+			{
+				bool nu = false;
+				while(j >= 0 && any_of(eff[j], {lb_NU, lb_SY, lb_IS}))
+				{
+					if(eff[j] == lb_NU) nu = true;
+					j = prev_unit((size_t) j);
+				}
+				return nu;
+			};
+
+			if(any_of(B, {lb_NU, lb_SY, lb_IS, lb_CL, lb_CP}) && number_before(a)) return true;
+			if(any_of(B, {lb_PO, lb_PR}))
+			{
+				long j = a;
+				if(any_of(eff[j], {lb_CL, lb_CP})) j = prev_unit((size_t) j);
+				if(number_before(j)) return true;
+			}
+
+			return false;
+		}
+
+		uint8_t line_breaker::words_and_scripts(const place& p) const
+		{
+			const auto& [i, a, A, B, ca, cb, nx, N, pa, PA] = p;
 
 			// LB22
-			if(B == lb_IN) continue;
+			if(B == lb_IN) return lb_no_break;
 
 			// LB23
-			if((any_of(A, {lb_AL, lb_HL}) && B == lb_NU) || (A == lb_NU && any_of(B, {lb_AL, lb_HL}))) continue;
+			if((any_of(A, {lb_AL, lb_HL}) && B == lb_NU) || (A == lb_NU && any_of(B, {lb_AL, lb_HL}))) return lb_no_break;
 
 			// LB23a
-			if((A == lb_PR && any_of(B, {lb_ID, lb_EB, lb_EM})) || (any_of(A, {lb_ID, lb_EB, lb_EM}) && B == lb_PO)) continue;
+			if((A == lb_PR && any_of(B, {lb_ID, lb_EB, lb_EM})) || (any_of(A, {lb_ID, lb_EB, lb_EM}) && B == lb_PO)) return lb_no_break;
 
 			// LB24
 			if((any_of(A, {lb_PR, lb_PO}) && any_of(B, {lb_AL, lb_HL})) || (any_of(A, {lb_AL, lb_HL}) && any_of(B, {lb_PR, lb_PO})))
-				continue;
+				return lb_no_break;
 
-			// LB25
-			{
-				const long nn = nx >= 0 ? next_unit((size_t) nx) : -1;
-				const int NN = nn >= 0 ? eff[nn] : -1;
-				const bool isn = B == lb_NU || (B == lb_IS && N == lb_NU);
-
-				if(any_of(A, {lb_PR, lb_PO}) && (isn || (any_of(B, {lb_OP, lb_HY}) && (N == lb_NU || (N == lb_IS && NN == lb_NU)))))
-					continue;
-				if(any_of(A, {lb_OP, lb_HY}) && isn) continue;
-				if(A == lb_IS && B == lb_NU) continue;
-				if(A == lb_NU && any_of(B, {lb_NU, lb_SY, lb_IS})) continue;
-
-				auto number_before = [&](long j)
-				{
-					bool nu = false;
-					while(j >= 0 && any_of(eff[j], {lb_NU, lb_SY, lb_IS}))
-					{
-						if(eff[j] == lb_NU) nu = true;
-						j = prev_unit((size_t) j);
-					}
-					return nu;
-				};
-
-				if(any_of(B, {lb_NU, lb_SY, lb_IS, lb_CL, lb_CP}) && number_before(a)) continue;
-				if(any_of(B, {lb_PO, lb_PR}))
-				{
-					long j = a;
-					if(any_of(eff[j], {lb_CL, lb_CP})) j = prev_unit((size_t) j);
-					if(number_before(j)) continue;
-				}
-			}
+			if(in_number(p)) return lb_no_break;
 
 			// LB26
-			if(A == lb_JL && any_of(B, {lb_JL, lb_JV, lb_H2, lb_H3})) continue;
-			if(any_of(A, {lb_JV, lb_H2}) && any_of(B, {lb_JV, lb_JT})) continue;
-			if(any_of(A, {lb_JT, lb_H3}) && B == lb_JT) continue;
+			if(A == lb_JL && any_of(B, {lb_JL, lb_JV, lb_H2, lb_H3})) return lb_no_break;
+			if(any_of(A, {lb_JV, lb_H2}) && any_of(B, {lb_JV, lb_JT})) return lb_no_break;
+			if(any_of(A, {lb_JT, lb_H3}) && B == lb_JT) return lb_no_break;
 
 			// LB27
-			if(any_of(A, {lb_JL, lb_JV, lb_JT, lb_H2, lb_H3}) && B == lb_PO) continue;
-			if(A == lb_PR && any_of(B, {lb_JL, lb_JV, lb_JT, lb_H2, lb_H3})) continue;
+			if(any_of(A, {lb_JL, lb_JV, lb_JT, lb_H2, lb_H3}) && B == lb_PO) return lb_no_break;
+			if(A == lb_PR && any_of(B, {lb_JL, lb_JV, lb_JT, lb_H2, lb_H3})) return lb_no_break;
 
 			// LB28
-			if(any_of(A, {lb_AL, lb_HL}) && any_of(B, {lb_AL, lb_HL})) continue;
+			if(any_of(A, {lb_AL, lb_HL}) && any_of(B, {lb_AL, lb_HL})) return lb_no_break;
 
 			// LB28a
 			{
@@ -446,18 +505,18 @@ namespace yurba::html
 					return j >= 0 && (any_of(eff[j], {lb_AK, lb_AS}) || text[j] == 0x25CC);
 				};
 
-				if(A == lb_AP && aksara((long) i)) continue;
-				if(aksara(a) && any_of(B, {lb_VF, lb_VI})) continue;
-				if(aksara(pa) && A == lb_VI && (B == lb_AK || cb == 0x25CC)) continue;
-				if(aksara(a) && aksara((long) i) && N == lb_VF) continue;
+				if(A == lb_AP && aksara((long) i)) return lb_no_break;
+				if(aksara(a) && any_of(B, {lb_VF, lb_VI})) return lb_no_break;
+				if(aksara(pa) && A == lb_VI && (B == lb_AK || cb == 0x25CC)) return lb_no_break;
+				if(aksara(a) && aksara((long) i) && N == lb_VF) return lb_no_break;
 			}
 
 			// LB29
-			if(A == lb_IS && any_of(B, {lb_AL, lb_HL})) continue;
+			if(A == lb_IS && any_of(B, {lb_AL, lb_HL})) return lb_no_break;
 
 			// LB30
-			if(any_of(A, {lb_AL, lb_HL, lb_NU}) && B == lb_OP && !(flags[i] & f_east_asian)) continue;
-			if(A == lb_CP && !(flags[a] & f_east_asian) && any_of(B, {lb_AL, lb_HL, lb_NU})) continue;
+			if(any_of(A, {lb_AL, lb_HL, lb_NU}) && B == lb_OP && !(flags[i] & f_east_asian)) return lb_no_break;
+			if(A == lb_CP && !(flags[a] & f_east_asian) && any_of(B, {lb_AL, lb_HL, lb_NU})) return lb_no_break;
 
 			// LB30a
 			if(A == lb_RI && B == lb_RI)
@@ -470,15 +529,31 @@ namespace yurba::html
 					j = prev_unit((size_t) j);
 				}
 
-				if(count % 2 == 1) continue;
+				if(count % 2 == 1) return lb_no_break;
 			}
 
 			// LB30b
-			if(B == lb_EM && (A == lb_EB || ((flags[a] & f_ext_pict) && (flags[a] & f_unassigned)))) continue;
+			if(B == lb_EM && (A == lb_EB || ((flags[a] & f_ext_pict) && (flags[a] & f_unassigned)))) return lb_no_break;
 
 			// LB31
-			set(lb_allowed);
+			return lb_allowed;
 		}
+	} // namespace
+
+	void line_breaks(const std::u32string& text, std::vector<uint8_t>& out, const line_break_options& opt)
+	{
+		const size_t n = text.size();
+		out.assign(n + 1, lb_no_break);
+		if(!n) return;
+
+		out[n] = lb_mandatory;
+
+		line_breaker breaker(text, opt);
+		breaker.classify();
+		breaker.attach_marks();
+
+		for(size_t i = 1; i < n; i++)
+			out[i] = breaker.break_before(i);
 	}
 
 	int line_break_test(const char* path)

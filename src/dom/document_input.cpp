@@ -119,98 +119,138 @@ namespace yurba::html
 		m_container->set_cursor(cursor.c_str());
 	}
 
-	// proximity snaps only within a third of the box
-	pixel_t document::snap_scroll(const std::shared_ptr<element>& el, bool vertical) const
+	namespace
 	{
-		if(!el)
+		// where a box with scroll-snap-align lies in the scrolled content, and the scroll position that shows it
+		struct snap_area
 		{
-			return 0_px;
-		}
+				float target;
+				float start;
+				float length;
+		};
 
-		auto box = el->get_render_item();
-		if(!box)
+		// origin: the content's start in document coordinates
+		void collect_snap_areas(render_item& ri, bool vertical, float origin, float viewport, float max_scroll, std::vector<snap_area>& out)
 		{
-			return 0_px;
-		}
-
-		const int type = box->css().get_scroll_snap_type();
-		const int axis = vertical ? scroll_snap_y : scroll_snap_x;
-		const auto sv = box->get_scroll_view();
-		if(!(type & axis) || !sv)
-		{
-			return 0_px;
-		}
-
-		const bool mandatory = (type & scroll_snap_mandatory) != 0;
-		const int shift = vertical ? 0 : 2; // block align in bits 0-1, inline align in bits 2-3
-		const float viewport = vertical ? sv->get_viewport().height.value() : sv->get_viewport().width.value();
-		const float max_scroll = vertical ? sv->get_max_v_scroll().value() : sv->get_max_h_scroll().value();
-		const float current = vertical ? box->get_scroll_top().value() : box->get_scroll_left().value();
-		const position origin = box->get_placement();
-		const float origin_pos = vertical ? origin.y.value() : origin.x.value();
-
-		std::vector<float> targets;
-		std::function<void(render_item&)> collect = [&](render_item& ri)
-		{
+			const int shift = vertical ? 0 : 2; // block align in bits 0-1, inline align in bits 2-3
 			for(const auto& child : ri.children())
 			{
 				const int align = (child->css().get_scroll_snap_align() >> shift) & 3;
 				if(align != 0)
 				{
-					// unscrolled scroll coordinates
 					const position area = child->get_placement();
 					const margins pad = child->get_paddings();
 					const margins bor = child->get_borders();
 
-					const float start = vertical ? area.y.value() - pad.top.value() - bor.top.value() - origin_pos + current
-					                             : area.x.value() - pad.left.value() - bor.left.value() - origin_pos + current;
-					const float length = vertical ? (area.height + pad.top + pad.bottom + bor.top + bor.bottom).value()
-					                              : (area.width + pad.left + pad.right + bor.left + bor.right).value();
+					const float start = (vertical ? area.y - pad.top - bor.top : area.x - pad.left - bor.left).value() - origin;
+					const float length =
+						(vertical ? area.height + pad.height() + bor.height() : area.width + pad.width() + bor.width()).value();
 
 					float target = start;
 					if(align == 2) // end
-					{
 						target = start + length - viewport;
-					}
 					else if(align == 3) // center
-					{
 						target = start + length / 2 - viewport / 2;
-					}
 
-					targets.push_back(std::clamp(target, 0.0f, max_scroll));
+					out.push_back({std::clamp(target, 0.0f, max_scroll), start, length});
 				}
 
-				collect(*child);
+				collect_snap_areas(*child, vertical, origin, viewport, max_scroll, out);
 			}
-		};
-
-		collect(*box);
-		if(targets.empty())
-		{
-			return 0_px;
 		}
+	} // namespace
 
+	// css-scroll-snap-1 §5.2, "intended direction and end position": a wheel notch is shorter than most areas, the
+	// nearest position is the one it came from
+	float document::snap_position(const element* box, const std::vector<float>& targets, float from, float to, bool mandatory,
+	                              float viewport) const
+	{
 		float best = targets[0];
 		for(float t : targets)
 		{
-			if(std::abs(t - current) < std::abs(best - current))
-			{
-				best = t;
-			}
+			if(std::abs(t - to) < std::abs(best - to)) best = t;
 		}
 
-		if(!mandatory && std::abs(best - current) > viewport / 3)
+		if(to == from) return best;
+
+		const float dir = to > from ? 1.0f : -1.0f;
+		const bool ahead = (best - from) * dir > 0.5f;
+		if(!mandatory) return ahead && std::abs(best - to) <= viewport / 3 ? best : to;
+		if(ahead) return best;
+
+		bool found = false;
+		float next = best;
+		for(float t : targets)
 		{
-			return 0_px;
+			if((t - from) * dir <= 0.5f || (found && (t - next) * dir >= 0)) continue;
+			next = t;
+			found = true;
 		}
 
-		const pixel_t delta = pixel_t(best - current);
-		if(delta == 0_px)
-		{
-			return 0_px;
-		}
+		if(!found) return best;
+
+		// the small steps of a touchpad add up to a notch, and one swing of the wheel goes one area on
+		constexpr float k_notch = 40;
+		constexpr auto k_gesture = std::chrono::milliseconds(300);
+		const auto now = std::chrono::steady_clock::now();
+		auto& w = m_snap_wheel;
+		if(w.box != box || w.dir != dir)
+			w = {box, dir};
+		else if(now - w.stepped < k_gesture)
+			return from;
+		else if(now - w.last >= k_gesture)
+			w.pending = 0;
+
+		w.last = now;
+		w.pending += std::abs(to - from);
+		if(w.pending < k_notch) return from;
+
+		w.pending = 0;
+		w.stepped = now;
+		return next;
+	}
+
+	// moved: what the wheel has just scrolled the box by
+	pixel_t document::snap_scroll(const std::shared_ptr<element>& el, bool vertical, pixel_t moved) const
+	{
+		if(!el) return 0_px;
+
+		auto box = el->get_render_item();
+		if(!box) return 0_px;
+
+		const int type = box->css().get_scroll_snap_type();
+		const auto sv = box->get_scroll_view();
+		if(!(type & (vertical ? scroll_snap_y : scroll_snap_x)) || !sv) return 0_px;
+
+		const float viewport = vertical ? sv->get_viewport().height.value() : sv->get_viewport().width.value();
+		const float max_scroll = vertical ? sv->get_max_v_scroll().value() : sv->get_max_h_scroll().value();
+		const float current = vertical ? box->get_scroll_top().value() : box->get_scroll_left().value();
+		const position placed = box->get_placement();
+		const float origin = (vertical ? placed.y.value() : placed.x.value()) - current;
+
+		const float to = snap_to(el.get(), *box, type, vertical, origin, current - moved.value(), current, viewport, max_scroll);
+		const pixel_t delta = pixel_t(to - current);
+		if(delta == 0_px) return 0_px;
 
 		return vertical ? box->v_scroll(delta) : box->h_scroll(delta);
+	}
+
+	float document::snap_to(const element* el, render_item& box, int type, bool vertical, float origin, float from, float to,
+	                        float viewport, float max_scroll) const
+	{
+		std::vector<snap_area> areas;
+		collect_snap_areas(box, vertical, origin, viewport, max_scroll, areas);
+		if(areas.empty()) return to;
+
+		std::vector<float> targets;
+		for(const auto& a : areas)
+		{
+			// an area larger than the box scrolls freely while it fills the box
+			if(a.length > viewport + 1 && a.start <= to && to + viewport <= a.start + a.length) return to;
+			targets.push_back(a.target);
+		}
+
+		return snap_position(el, targets, from, to, (type & scroll_snap_mandatory) != 0, viewport);
 	}
 
 	void document::elements_in_area(const position& area, const std::function<void(const std::shared_ptr<element>&)>& cb)
@@ -220,76 +260,14 @@ namespace yurba::html
 		m_root_render->visit_area(area, [&](const std::shared_ptr<render_item>& ri) { cb(ri->src_el()); });
 	}
 
-	pixel_t document::snap_viewport_top(pixel_t top, pixel_t viewport, pixel_t max_top) const
+	pixel_t document::snap_viewport_top(pixel_t from, pixel_t top, pixel_t viewport, pixel_t max_top) const
 	{
-		if(!m_root || !m_root_render)
-		{
-			return top;
-		}
+		if(!m_root || !m_root_render) return top;
 
 		const int type = m_root->css().get_scroll_snap_type();
-		if(!(type & scroll_snap_y))
-		{
-			return top;
-		}
+		if(!(type & scroll_snap_y)) return top;
 
-		const bool mandatory = (type & scroll_snap_mandatory) != 0;
-		const float view = viewport.value();
-		const float current = top.value();
-
-		std::vector<float> targets;
-		std::function<void(render_item&)> collect = [&](render_item& ri)
-		{
-			for(const auto& child : ri.children())
-			{
-				const int align = child->css().get_scroll_snap_align() & 3;
-				if(align != 0)
-				{
-					const position area = child->get_placement();
-					const margins pad = child->get_paddings();
-					const margins bor = child->get_borders();
-
-					const float start = area.y.value() - pad.top.value() - bor.top.value();
-					const float length = (area.height + pad.top + pad.bottom + bor.top + bor.bottom).value();
-
-					float target = start;
-					if(align == 2)
-					{
-						target = start + length - view;
-					}
-					else if(align == 3)
-					{
-						target = start + length / 2 - view / 2;
-					}
-
-					targets.push_back(std::clamp(target, 0.0f, max_top.value()));
-				}
-
-				collect(*child);
-			}
-		};
-
-		collect(*m_root_render);
-		if(targets.empty())
-		{
-			return top;
-		}
-
-		float best = targets[0];
-		for(float t : targets)
-		{
-			if(std::abs(t - current) < std::abs(best - current))
-			{
-				best = t;
-			}
-		}
-
-		if(!mandatory && std::abs(best - current) > view / 3)
-		{
-			return top;
-		}
-
-		return pixel_t(best);
+		return pixel_t(snap_to(m_root.get(), *m_root_render, type, true, 0, from.value(), top.value(), viewport.value(), max_top.value()));
 	}
 
 	std::vector<scroll_values> document::on_scroll(pixel_t dx, pixel_t dy, pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y) const
@@ -341,8 +319,10 @@ namespace yurba::html
 		if(vscroll_el == hscroll_el)
 		{
 			scroll_values sv;
-			sv.dx = hscroll_el->h_scroll(dx) + snap_scroll(hscroll_el, false);
-			sv.dy = vscroll_el->v_scroll(dy) + snap_scroll(vscroll_el, true);
+			sv.dx = hscroll_el->h_scroll(dx);
+			sv.dx += snap_scroll(hscroll_el, false, sv.dx);
+			sv.dy = vscroll_el->v_scroll(dy);
+			sv.dy += snap_scroll(vscroll_el, true, sv.dy);
 			sv.scroll_box = padding_box(hscroll_el);
 			return {sv};
 		}
@@ -353,7 +333,8 @@ namespace yurba::html
 		if(vscroll_el)
 		{
 			scroll_values sv;
-			sv.dy = vscroll_el->v_scroll(dy) + snap_scroll(vscroll_el, true);
+			sv.dy = vscroll_el->v_scroll(dy);
+			sv.dy += snap_scroll(vscroll_el, true, sv.dy);
 			sv.scroll_box = padding_box(vscroll_el);
 			ret.push_back(sv);
 		}
@@ -361,7 +342,8 @@ namespace yurba::html
 		if(hscroll_el)
 		{
 			scroll_values sv;
-			sv.dx = hscroll_el->h_scroll(dx) + snap_scroll(hscroll_el, false);
+			sv.dx = hscroll_el->h_scroll(dx);
+			sv.dx += snap_scroll(hscroll_el, false, sv.dx);
 			sv.scroll_box = padding_box(hscroll_el);
 			ret.push_back(sv);
 		}
@@ -848,6 +830,121 @@ namespace yurba::html
 		return el;
 	}
 
+	// a press in the focused editing host, outside its form controls
+	void document::place_caret(pixel_t x, pixel_t y, const std::function<void(const position&)>& redraw_box)
+	{
+		element::ptr el;
+		size_t offset;
+		if(!text_position_at(x, y, el, offset, m_focused))
+		{
+			// ::before and ::after aren't content
+			el = m_focused;
+			const auto& kids = m_focused->children();
+			offset = kids.size();
+			auto before = kids.end();
+			while(offset > 0)
+			{
+				--before;
+				if((*before)->tag() != __tag_before_ && (*before)->tag() != __tag_after_) break;
+
+				offset--;
+			}
+		}
+
+		text_range range;
+		range.start_el = range.end_el = el;
+		range.start = range.end = offset;
+
+		position before = caret_box();
+		m_selection = range;
+		m_selection_version++;
+		m_text_selecting = true;
+		m_caret_visible = true;
+
+		if(!before.empty()) redraw_box(before);
+		position after = caret_box();
+		if(!after.empty()) redraw_box(after);
+	}
+
+	void document::start_selection(const element::ptr& over_el, pixel_t x, pixel_t y)
+	{
+		element::ptr el;
+		size_t offset;
+
+		// A press on user-select: none starts no selection (a map's tiles), not even of the nearest text;
+		// auto takes the parent's, as the used value does in Chrome
+		bool selectable = true;
+		for(auto p = over_el; p; p = p->parent())
+		{
+			if(p->is_text()) continue;
+
+			int us = p->css().get_user_select();
+			if(us == user_select_auto) continue;
+
+			selectable = us != user_select_none;
+			break;
+		}
+
+		// Leaflet cancels selectstart while the map is dragged; a selection that stayed made every
+		// repaint walk the page's text for its highlight
+		bool started = selectable && text_position_at(x, y, el, offset) && !m_container->on_select_start(el);
+
+		// the event's listeners may have taken the node out
+		for(auto p = started ? el : nullptr; p; p = p->parent())
+		{
+			if(p == m_root) break;
+
+			if(!p->parent()) started = false;
+		}
+
+		if(started)
+		{
+			m_selection.start_el = m_selection.end_el = el;
+			m_selection.start = m_selection.end = offset;
+			m_text_selecting = true;
+			m_selection_version++;
+		}
+	}
+
+	// true when the focus, the caret or the selection changed
+	bool document::press_focus(const element::ptr& over_el, pixel_t x, pixel_t y, const std::function<void(const position&)>& redraw_box)
+	{
+		bool focus_changed = false;
+		element::ptr target = focus_target(over_el);
+		m_focus_start = over_el;
+
+		// a <label> focuses its control on click, not on button down
+		if(target != m_focused) focus_changed = set_focus(target, false, redraw_box);
+
+		bool in_field = false;
+		if(auto ctl = as_control(m_focused))
+		{
+			if(ctl->is_text_field() && target == m_focused)
+			{
+				position before = caret_box();
+				ctl->set_caret_from_point(x, y, false);
+				ctl->begin_selecting();
+				m_caret_visible = true;
+				if(!before.empty()) redraw_box(before);
+
+				focus_changed = true;
+				in_field = true;
+			}
+		}
+
+		if(clear_selection(redraw_box)) focus_changed = true;
+
+		if(!in_field && editing() && target == m_focused)
+		{
+			place_caret(x, y, redraw_box);
+			focus_changed = true;
+			in_field = true;
+		}
+
+		if(!in_field) start_selection(over_el, x, y);
+		return focus_changed;
+	}
+
 	bool document::on_lbutton_down(pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y,
 	                               const std::function<void(const position&)>& redraw_box)
 	{
@@ -911,110 +1008,7 @@ namespace yurba::html
 		bool focus_changed = false;
 		bool keep_focus = m_keep_focus;
 		m_keep_focus = false;
-		if(!keep_focus)
-		{
-			element::ptr target = focus_target(over_el);
-			m_focus_start = over_el;
-
-			// a <label> focuses its control on click, not on button down
-			if(target != m_focused) focus_changed = set_focus(target, false, redraw_box);
-
-			bool in_field = false;
-			if(auto ctl = as_control(m_focused))
-			{
-				if(ctl->is_text_field() && target == m_focused)
-				{
-					position before = caret_box();
-					ctl->set_caret_from_point(x, y, false);
-					ctl->begin_selecting();
-					m_caret_visible = true;
-					if(!before.empty()) redraw_box(before);
-
-					focus_changed = true;
-					in_field = true;
-				}
-			}
-
-			if(clear_selection(redraw_box)) focus_changed = true;
-
-			if(!in_field && editing() && target == m_focused)
-			{
-				element::ptr el;
-				size_t offset;
-				if(!text_position_at(x, y, el, offset, m_focused))
-				{
-					// ::before and ::after aren't content
-					el = m_focused;
-					const auto& kids = m_focused->children();
-					offset = kids.size();
-					auto before = kids.end();
-					while(offset > 0)
-					{
-						--before;
-						if((*before)->tag() != __tag_before_ && (*before)->tag() != __tag_after_) break;
-
-						offset--;
-					}
-				}
-
-				text_range range;
-				range.start_el = range.end_el = el;
-				range.start = range.end = offset;
-
-				position before = caret_box();
-				m_selection = range;
-				m_selection_version++;
-				m_text_selecting = true;
-				m_caret_visible = true;
-
-				if(!before.empty()) redraw_box(before);
-				position after = caret_box();
-				if(!after.empty()) redraw_box(after);
-
-				focus_changed = true;
-				in_field = true;
-			}
-
-			if(!in_field)
-			{
-				element::ptr el;
-				size_t offset;
-
-				// A press on user-select: none starts no selection (a map's tiles), not even of the nearest text;
-				// auto takes the parent's, as the used value does in Chrome
-				bool selectable = true;
-				for(auto p = over_el; p; p = p->parent())
-				{
-					if(p->is_text()) continue;
-
-					int us = p->css().get_user_select();
-					if(us == user_select_auto) continue;
-
-					selectable = us != user_select_none;
-					break;
-				}
-
-				// Leaflet cancels selectstart while the map is dragged; a selection that stayed made every
-				// repaint walk the page's text for its highlight
-				bool started = selectable && text_position_at(x, y, el, offset) && !m_container->on_select_start(el);
-
-				// the event's listeners may have taken the node out
-				for(auto p = started ? el : nullptr; p; p = p->parent())
-				{
-					if(p == m_root) break;
-
-					if(!p->parent()) started = false;
-				}
-
-				if(started)
-				{
-					m_selection.start_el = m_selection.end_el = el;
-					m_selection.start = m_selection.end = offset;
-					m_text_selecting = true;
-					m_selection_version++;
-				}
-			}
-		}
+		if(!keep_focus) focus_changed = press_focus(over_el, x, y, redraw_box);
 
 		if(state_was_changed)
 		{

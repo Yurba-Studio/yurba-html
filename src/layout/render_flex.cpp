@@ -3,30 +3,40 @@
 #include "html_tag.h"
 #include <cstring>
 
-yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel_t x, pixel_t y, bool /*second_pass*/,
-                                                                           const containing_block_context& size_arg,
-                                                                           formatting_context* fmt_ctx)
+struct yurba::html::render_item_flex::layout_pass
 {
-	// the context may hold the border-box height; min/max-height are content-box already
-	containing_block_context self_size = size_arg;
-	if(self_size.height.type != containing_block_context::cbc_value_type_auto)
-	{
-		self_size.height.value = std::max(0_px, self_size.height.value - box_sizing_height());
-	}
+		render_item_flex& flex;
+		const containing_block_context& self_size;
+		formatting_context* fmt_ctx;
 
-	// and the border-box width: items' percentages are of the content box. In a box-sizing: border-box column with
-	// padding, a width: 100% item that isn't stretched was as wide as the border box (skyscanner.net's date fields
-	// lost their left padding).
-	if(self_size.width.type != containing_block_context::cbc_value_type_auto)
-	{
-		self_size.width.value = self_size.render_width.value;
-	}
+		bool is_row_direction = true;
+		bool reverse = false;
+		pixel_t container_main_size = self_size.render_width;
 
-	bool is_row_direction = true;
-	bool reverse = false;
-	pixel_t container_main_size = self_size.render_width;
+		bool single_line = flex.css().get_flex_wrap() == flex_wrap_nowrap;
+		bool fit_container = false;
 
-	switch(css().get_flex_direction())
+		pixel_t main_gap = 0_px;
+		pixel_t cross_gap = 0_px;
+
+		pixel_t sum_cross_size = 0_px;
+		pixel_t sum_main_size = 0_px;
+		pixel_t ret_width = 0_px;
+		pixel_t free_cross_size = 0_px;
+
+		void set_direction();
+		void set_column_size();
+		void set_gaps();
+		pixel_t measure_min_content() const;
+		void init_lines();
+		void set_main_size();
+		void set_cross_size();
+		void place_lines();
+};
+
+void yurba::html::render_item_flex::layout_pass::set_direction()
+{
+	switch(flex.css().get_flex_direction())
 	{
 	case flex_direction_column:
 		is_row_direction = false;
@@ -48,97 +58,92 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 		reverse = true;
 		break;
 	}
+}
 
-	bool single_line = css().get_flex_wrap() == flex_wrap_nowrap;
-	bool fit_container = false;
-
-	if(!is_row_direction)
+// a column's main size is its height, if it has one
+void yurba::html::render_item_flex::layout_pass::set_column_size()
+{
+	if(self_size.height.type != containing_block_context::cbc_value_type_auto)
 	{
-		if(self_size.height.type != containing_block_context::cbc_value_type_auto)
-		{
-			container_main_size = self_size.height.value;
-		}
-		else
-		{
-			container_main_size = 0;
-			single_line = true;
-			fit_container = true;
-		}
+		container_main_size = self_size.height.value;
+	}
+	else
+	{
+		container_main_size = 0;
+		single_line = true;
+		fit_container = true;
+	}
 
-		if(self_size.min_height.type != containing_block_context::cbc_value_type_auto && self_size.min_height.value > container_main_size)
+	if(self_size.min_height.type != containing_block_context::cbc_value_type_auto && self_size.min_height.value > container_main_size)
+	{
+		container_main_size = self_size.min_height;
+	}
+
+	bool has_max = self_size.max_height.type != containing_block_context::cbc_value_type_auto &&
+	               self_size.max_height.type != containing_block_context::cbc_value_type_none;
+	if(has_max && self_size.height.type != containing_block_context::cbc_value_type_auto)
+	{
+		if(container_main_size > self_size.max_height.value) container_main_size = self_size.max_height;
+		if(self_size.min_height.type != containing_block_context::cbc_value_type_auto &&
+		   self_size.min_height.type != containing_block_context::cbc_value_type_none && self_size.min_height.value > container_main_size)
 		{
 			container_main_size = self_size.min_height;
 		}
-
-		bool has_max = self_size.max_height.type != containing_block_context::cbc_value_type_auto &&
-		               self_size.max_height.type != containing_block_context::cbc_value_type_none;
-		if(has_max && self_size.height.type != containing_block_context::cbc_value_type_auto)
-		{
-			if(container_main_size > self_size.max_height.value) container_main_size = self_size.max_height;
-			if(self_size.min_height.type != containing_block_context::cbc_value_type_auto &&
-			   self_size.min_height.type != containing_block_context::cbc_value_type_none &&
-			   self_size.min_height.value > container_main_size)
-			{
-				container_main_size = self_size.min_height;
-			}
-		}
-		else if(self_size.max_height.type != containing_block_context::cbc_value_type_auto &&
-		        self_size.max_height.value > container_main_size)
-		{
-			// a wrapping column breaks at max-height; nowrap overflows
-			container_main_size = self_size.max_height;
-			single_line = css().get_flex_wrap() == flex_wrap_nowrap;
-		}
 	}
-
-	pixel_t column_gap = css().get_column_gap().calc_percent(self_size.render_width);
-	pixel_t row_gap = 0_px;
-	if(!css().get_row_gap().has_percentage())
+	else if(self_size.max_height.type != containing_block_context::cbc_value_type_auto && self_size.max_height.value > container_main_size)
 	{
-		row_gap = css().get_row_gap().calc_percent(0_px);
+		// a wrapping column breaks at max-height; nowrap overflows
+		container_main_size = self_size.max_height;
+		single_line = flex.css().get_flex_wrap() == flex_wrap_nowrap;
+	}
+}
+
+void yurba::html::render_item_flex::layout_pass::set_gaps()
+{
+	pixel_t column_gap = flex.css().get_column_gap().calc_percent(self_size.render_width);
+	pixel_t row_gap = 0_px;
+	if(!flex.css().get_row_gap().has_percentage())
+	{
+		row_gap = flex.css().get_row_gap().calc_percent(0_px);
 	}
 	else if(self_size.height.type != containing_block_context::cbc_value_type_auto)
 	{
-		row_gap = css().get_row_gap().calc_percent(self_size.height.value);
+		row_gap = flex.css().get_row_gap().calc_percent(self_size.height.value);
 	}
 
-	pixel_t main_gap = is_row_direction ? column_gap : row_gap;
-	pixel_t cross_gap = is_row_direction ? row_gap : column_gap;
+	main_gap = is_row_direction ? column_gap : row_gap;
+	cross_gap = is_row_direction ? row_gap : column_gap;
+}
 
-	// measured before layout, so layout leaves the items in their final state
-	pixel_t min_content = -1_px;
-	if((self_size.size_mode & containing_block_context::size_mode_content) != 0 || self_size.render_width.value <= 0_px)
+yurba::html::pixel_t yurba::html::render_item_flex::layout_pass::measure_min_content() const
+{
+	bool side_by_side = is_row_direction && flex.css().get_flex_wrap() == flex_wrap_nowrap;
+	int count = 0;
+	pixel_t min_content = 0_px;
+	for(const auto& child : flex.m_children)
 	{
-		bool side_by_side = is_row_direction && css().get_flex_wrap() == flex_wrap_nowrap;
-		int count = 0;
-		min_content = 0_px;
-		for(const auto& child : m_children)
+		auto position = child->src_el()->css().get_position();
+		if(position == element_position_absolute || position == element_position_fixed ||
+		   child->src_el()->css().get_display() == display_none)
 		{
-			auto position = child->src_el()->css().get_position();
-			if(position == element_position_absolute || position == element_position_fixed ||
-			   child->src_el()->css().get_display() == display_none)
-			{
-				continue;
-			}
-
-			auto rw = child->measure(0_px, 0_px, self_size.new_width(self_size.render_width, containing_block_context::size_mode_content),
-			                         fmt_ctx);
-			pixel_t w = rw.min_width;
-			min_content = side_by_side ? min_content + w : std::max(min_content, w);
-			count++;
+			continue;
 		}
 
-		if(side_by_side && count > 1) min_content += main_gap * pixel_t(count - 1);
+		auto rw =
+			child->measure(0_px, 0_px, self_size.new_width(self_size.render_width, containing_block_context::size_mode_content), fmt_ctx);
+		pixel_t w = rw.min_width;
+		min_content = side_by_side ? min_content + w : std::max(min_content, w);
+		count++;
 	}
 
-	m_lines = get_lines(self_size, fmt_ctx, is_row_direction, container_main_size,
-	                    single_line || (!is_row_direction && self_size.height_indefinite), main_gap);
+	if(side_by_side && count > 1) min_content += main_gap * pixel_t(count - 1);
 
-	pixel_t sum_cross_size = 0_px;
-	pixel_t sum_main_size = 0_px;
-	pixel_t ret_width = 0_px;
+	return min_content;
+}
 
-	for(auto& ln : m_lines)
+void yurba::html::render_item_flex::layout_pass::init_lines()
+{
+	for(auto& ln : flex.m_lines)
 	{
 		if(is_row_direction)
 		{
@@ -170,9 +175,9 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 			                         : 0_px);
 		}
 
-		ln.stretch_cross = !is_row_direction && css().get_flex_wrap() == flex_wrap_nowrap &&
+		ln.stretch_cross = !is_row_direction && flex.css().get_flex_wrap() == flex_wrap_nowrap &&
 		                   (self_size.size_mode & containing_block_context::size_mode_content) == 0 && self_size.render_width.value > 0_px;
-		ln.multi_line = css().get_flex_wrap() != flex_wrap_nowrap;
+		ln.multi_line = flex.css().get_flex_wrap() != flex_wrap_nowrap;
 		ln.init(line_size - ln.gaps(), fit, is_row_direction, self_size, fmt_ctx);
 
 		sum_cross_size += ln.cross_size;
@@ -184,14 +189,14 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 		}
 	}
 
-	if(m_lines.size() > 1)
+	if(flex.m_lines.size() > 1)
 	{
-		sum_cross_size += cross_gap * pixel_t(static_cast<int>(m_lines.size() - 1));
+		sum_cross_size += cross_gap * pixel_t(static_cast<int>(flex.m_lines.size() - 1));
 	}
+}
 
-	pixel_t free_cross_size = 0_px;
-	bool is_wrap_reverse = css().get_flex_wrap() == flex_wrap_wrap_reverse;
-
+void yurba::html::render_item_flex::layout_pass::set_main_size()
+{
 	// 0 means unknown for a column's auto height, but a specified zero row width is real
 	if(fit_container)
 	{
@@ -212,7 +217,10 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 	{
 		container_main_size = sum_main_size;
 	}
+}
 
+void yurba::html::render_item_flex::layout_pass::set_cross_size()
+{
 	if(is_row_direction)
 	{
 		if(self_size.height.type != containing_block_context::cbc_value_type_auto)
@@ -225,9 +233,10 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 			   self_size.min_height.type != containing_block_context::cbc_value_type_none && height < self_size.min_height.value)
 				height = self_size.min_height.value;
 			// css-flexbox-1 §9.4 step 15
-			if(m_lines.size() == 1 && css().get_flex_wrap() == flex_wrap_nowrap && m_lines.front().cross_size > height && height >= 0_px)
+			if(flex.m_lines.size() == 1 && flex.css().get_flex_wrap() == flex_wrap_nowrap && flex.m_lines.front().cross_size > height &&
+			   height >= 0_px)
 			{
-				m_lines.front().cross_size = height;
+				flex.m_lines.front().cross_size = height;
 				sum_cross_size = height;
 			}
 
@@ -240,20 +249,25 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 	}
 	else
 	{
-		if(m_lines.size() == 1 && css().get_flex_wrap() == flex_wrap_nowrap &&
+		if(flex.m_lines.size() == 1 && flex.css().get_flex_wrap() == flex_wrap_nowrap &&
 		   (self_size.size_mode & containing_block_context::size_mode_content) == 0 &&
-		   m_lines.front().cross_size > self_size.render_width.value)
+		   flex.m_lines.front().cross_size > self_size.render_width.value)
 		{
-			m_lines.front().cross_size = self_size.render_width.value;
-			sum_cross_size = m_lines.front().cross_size;
+			flex.m_lines.front().cross_size = self_size.render_width.value;
+			sum_cross_size = flex.m_lines.front().cross_size;
 		}
 
 		free_cross_size = self_size.render_width.value - sum_cross_size;
 		ret_width = sum_cross_size;
 	}
+}
 
-	flex_align_content align_content = css().get_flex_align_content();
-	if(m_lines.size() == 1 || free_cross_size < 0_px)
+void yurba::html::render_item_flex::layout_pass::place_lines()
+{
+	bool is_wrap_reverse = flex.css().get_flex_wrap() == flex_wrap_wrap_reverse;
+
+	flex_align_content align_content = flex.css().get_flex_align_content();
+	if(flex.m_lines.size() == 1 || free_cross_size < 0_px)
 	{
 		if(align_content == flex_align_content_space_between)
 		{
@@ -265,27 +279,27 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 		}
 	}
 
-	if(css().align_content_safe() && free_cross_size < 0_px) align_content = flex_align_content_flex_start;
+	if(flex.css().align_content_safe() && free_cross_size < 0_px) align_content = flex_align_content_flex_start;
 
-	if(css().get_flex_align_content() == flex_align_content_stretch && free_cross_size > 0_px)
+	if(flex.css().get_flex_align_content() == flex_align_content_stretch && free_cross_size > 0_px)
 	{
-		pixel_t add = free_cross_size / pixel_t(static_cast<int>(m_lines.size()));
+		pixel_t add = free_cross_size / pixel_t(static_cast<int>(flex.m_lines.size()));
 		if(add > 0_px)
 		{
-			for(auto& ln : m_lines)
+			for(auto& ln : flex.m_lines)
 			{
 				ln.cross_size += add;
 				free_cross_size -= add;
 			}
 		}
 
-		if(!m_lines.empty())
+		if(!flex.m_lines.empty())
 		{
 			while(free_cross_size > 0_px)
 			{
 				// the leftover is rounding error, not a pixel per line
-				pixel_t distributeStep = std::min(1_px, free_cross_size / pixel_t(static_cast<int>(m_lines.size())));
-				for(auto& ln : m_lines)
+				pixel_t distributeStep = std::min(1_px, free_cross_size / pixel_t(static_cast<int>(flex.m_lines.size())));
+				for(auto& ln : flex.m_lines)
 				{
 					ln.cross_size += distributeStep;
 					free_cross_size -= distributeStep;
@@ -294,9 +308,9 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 		}
 	}
 
-	if(css().get_flex_wrap() == flex_wrap_wrap_reverse)
+	if(flex.css().get_flex_wrap() == flex_wrap_wrap_reverse)
 	{
-		m_lines.reverse();
+		flex.m_lines.reverse();
 	}
 
 	pixel_t line_pos = 0_px;
@@ -327,15 +341,15 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 		break;
 
 	case flex_align_content_space_between:
-		add_after_line = free_cross_size / pixel_t(static_cast<int>(m_lines.size() - 1));
+		add_after_line = free_cross_size / pixel_t(static_cast<int>(flex.m_lines.size() - 1));
 		break;
 
 	case flex_align_content_space_around:
-		add_before_line = add_after_line = free_cross_size / pixel_t(static_cast<int>(m_lines.size() * 2));
+		add_before_line = add_after_line = free_cross_size / pixel_t(static_cast<int>(flex.m_lines.size() * 2));
 		break;
 
 	case flex_align_content_space_evenly:
-		add_before_line = free_cross_size / pixel_t(static_cast<int>(m_lines.size() + 1));
+		add_before_line = free_cross_size / pixel_t(static_cast<int>(flex.m_lines.size() + 1));
 		break;
 
 	default:
@@ -346,15 +360,55 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 		break;
 	}
 
-	for(auto& ln : m_lines)
+	for(auto& ln : flex.m_lines)
 	{
 		line_pos += add_before_line;
 		ln.cross_start = line_pos;
 		line_pos += ln.cross_size + add_after_line + cross_gap;
 	}
+}
+
+yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel_t x, pixel_t y, bool /*second_pass*/,
+                                                                           const containing_block_context& size_arg,
+                                                                           formatting_context* fmt_ctx)
+{
+	// the context may hold the border-box height; min/max-height are content-box already
+	containing_block_context self_size = size_arg;
+	if(self_size.height.type != containing_block_context::cbc_value_type_auto)
+	{
+		self_size.height.value = std::max(0_px, self_size.height.value - box_sizing_height());
+	}
+
+	// and the border-box width: items' percentages are of the content box. In a box-sizing: border-box column with
+	// padding, a width: 100% item that isn't stretched was as wide as the border box (skyscanner.net's date fields
+	// lost their left padding).
+	if(self_size.width.type != containing_block_context::cbc_value_type_auto)
+	{
+		self_size.width.value = self_size.render_width.value;
+	}
+
+	layout_pass p{*this, self_size, fmt_ctx};
+	p.set_direction();
+	if(!p.is_row_direction) p.set_column_size();
+	p.set_gaps();
+
+	// measured before layout, so layout leaves the items in their final state
+	pixel_t min_content = -1_px;
+	if((self_size.size_mode & containing_block_context::size_mode_content) != 0 || self_size.render_width.value <= 0_px)
+	{
+		min_content = p.measure_min_content();
+	}
+
+	m_lines = get_lines(self_size, fmt_ctx, p.is_row_direction, p.container_main_size,
+	                    p.single_line || (!p.is_row_direction && self_size.height_indefinite), p.main_gap);
+
+	p.init_lines();
+	p.set_main_size();
+	p.set_cross_size();
+	p.place_lines();
 
 	flex_justify_content justify_content = css().get_flex_justify_content();
-	if((justify_content == flex_justify_content_right || justify_content == flex_justify_content_left) && !is_row_direction)
+	if((justify_content == flex_justify_content_right || justify_content == flex_justify_content_left) && !p.is_row_direction)
 	{
 		justify_content = flex_justify_content_start;
 	}
@@ -363,7 +417,7 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 	{
 		ln.safe_main = css().justify_content_safe();
 		pixel_t height =
-			ln.calculate_items_position(container_main_size - ln.gaps(), justify_content, is_row_direction, self_size, fmt_ctx);
+			ln.calculate_items_position(p.container_main_size - ln.gaps(), justify_content, p.is_row_direction, self_size, fmt_ctx);
 		m_pos.height = std::max(m_pos.height, height);
 	}
 
@@ -374,10 +428,10 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 	// a zero-width probe gets the min-content width as the natural width
 	if(min_content >= 0_px && self_size.render_width.value <= 0_px)
 	{
-		ret_width = std::min(min_content, ret_width);
+		p.ret_width = std::min(min_content, p.ret_width);
 	}
 
-	return {ret_width, min_content >= 0_px ? std::min(min_content, ret_width) : ret_width};
+	return {p.ret_width, min_content >= 0_px ? std::min(min_content, p.ret_width) : p.ret_width};
 }
 
 std::list<yurba::html::flex_line> yurba::html::render_item_flex::get_lines(const yurba::html::containing_block_context& self_size,

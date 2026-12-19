@@ -1,15 +1,12 @@
 #include <atomic>
-#include <set>
 #include <chrono>
 #include "html.h"
 #include "document.h"
 #include "document_container.h"
 #include "element_animations.h"
 #include "html_tag.h"
-#include "render_block.h"
 #include "render_inline_context.h"
 #include "render_item.h"
-#include "render_table.h"
 #include "stylesheet.h"
 #include "types.h"
 #include "document_internal.h"
@@ -443,7 +440,136 @@ namespace yurba::html
 			check_render_tree(child, root, out);
 	}
 
-	static bool join_at_once();
+	namespace
+	{
+		// YURBA_HTML_LAYOUTLOG: where a pass of 2 ms or more went
+		struct pass_times
+		{
+				using clock = std::chrono::steady_clock;
+
+				const bool log = render_item::layout_log_on();
+				clock::time_point start = log ? clock::now() : clock::time_point();
+				clock::time_point styled;
+				clock::time_point tree;
+				clock::time_point laid;
+				clock::time_point fetched;
+				clock::time_point placed;
+
+				void stamp(clock::time_point& t) const
+				{
+					if(log) t = clock::now();
+				}
+
+				void report(unsigned pass) const
+				{
+					if(!log || laid == clock::time_point()) return;
+
+					auto ms = [](clock::time_point a, clock::time_point b)
+					{
+						return std::chrono::duration<double, std::milli>(b - a).count();
+					};
+
+					const auto end = clock::now();
+					if(ms(start, end) >= 2)
+					{
+						char buf[256];
+						snprintf(buf, sizeof(buf),
+						         "pass %d %.1f ms: restyle %.1f, tree %.1f, layout %.1f, positioned %.1f (found in %.1f; %d boxes, "
+						         "%d solved, %d subtrees kept), size %.1f",
+						         pass, ms(start, end), ms(start, styled), ms(styled, tree), ms(tree, laid), ms(laid, placed),
+						         ms(laid, fetched), render_item::s_place_stats[0], render_item::s_place_stats[1],
+						         render_item::s_place_stats[2], ms(placed, end));
+						log_rebuild(buf, nullptr);
+					}
+				}
+		};
+	} // namespace
+
+	// container sizes come from layout; restyle and relayout until they settle
+	void document::settle_container_sizes(pixel_t max_width, pixel_t& ret)
+	{
+		std::vector<element::ptr> changed;
+		for(int pass = 0; pass < 3 && (m_container_queries || m_container_units) && m_finalized && update_container_sizes(&changed); pass++)
+		{
+			static const bool full = getenv("YURBA_HTML_CQ_FULL") != nullptr;
+			if(full || !m_root_render)
+			{
+				restyle_all();
+			}
+			else
+			{
+				// query rules and container units only affect the containers' subtrees: restyle the outermost changed
+				// containers, not the whole document
+				std::unordered_set<const element*> set;
+				for(const auto& c : changed)
+					set.insert(c.get());
+
+				for(const auto& c : changed)
+				{
+					bool nested = false;
+					for(auto p = c->parent_ptr(); p && !nested; p = p->parent_ptr())
+						nested = set.contains(p);
+
+					if(!nested && c->initialized())
+					{
+						style_source_scope src("container");
+						restyle_container_rules(c);
+					}
+				}
+			}
+
+			changed.clear();
+			ret = render_pass(max_width, render_all);
+		}
+	}
+
+	// only layout knows where ::first-line ends; rebuild if it moved
+	void document::settle_first_lines(pixel_t max_width, pixel_t& ret)
+	{
+		for(int pass = 0; pass < 3 && !m_first_line_owners.empty() && m_root_render; pass++)
+		{
+			bool rebuilt = false;
+			for(auto it = m_first_line_owners.begin(); it != m_first_line_owners.end();)
+			{
+				auto el = it->lock();
+				if(!el)
+				{
+					it = m_first_line_owners.erase(it);
+					continue;
+				}
+
+				auto tag = std::dynamic_pointer_cast<html_tag>(el);
+				if(tag && tag->has_first_line_rules() && tag->first_line_outdated())
+				{
+					children_changed(el);
+
+					std::vector<element::ptr> blocks;
+					tag->first_line_blocks(blocks);
+					for(const auto& b : blocks)
+						children_changed(b);
+
+					rebuilt = true;
+				}
+
+				++it;
+			}
+
+			if(!rebuilt) break;
+
+			ret = render_pass(max_width, render_all);
+		}
+	}
+
+	// YURBA_HTML_JOIN_TEXT=now: at every layout, for tests
+	static bool join_at_once()
+	{
+		static const bool now = []
+		{
+			const char* v = getenv("YURBA_HTML_JOIN_TEXT");
+			return v && !strcmp(v, "now");
+		}();
+		return now;
+	}
 
 	pixel_t document::render(pixel_t max_width, render_type rt)
 	{
@@ -485,75 +611,10 @@ namespace yurba::html
 		static FILE* tree_log = getenv("YURBA_HTML_TREECHECK") ? fopen(getenv("YURBA_HTML_TREECHECK"), "a") : nullptr;
 		if(tree_log && m_root_render) check_render_tree(m_root_render, m_root.get(), tree_log);
 
-		// container sizes come from layout; restyle and relayout until they settle
-		std::vector<element::ptr> changed;
-		for(int pass = 0;
-		    pass < 3 && rt == render_all && (m_container_queries || m_container_units) && m_finalized && update_container_sizes(&changed);
-		    pass++)
+		if(rt == render_all)
 		{
-			static const bool full = getenv("YURBA_HTML_CQ_FULL") != nullptr;
-			if(full || !m_root_render)
-			{
-				restyle_all();
-			}
-			else
-			{
-				// query rules and container units only affect the containers' subtrees: restyle the outermost changed
-				// containers, not the whole document
-				std::unordered_set<const element*> set;
-				for(const auto& c : changed)
-					set.insert(c.get());
-
-				for(const auto& c : changed)
-				{
-					bool nested = false;
-					for(auto p = c->parent_ptr(); p && !nested; p = p->parent_ptr())
-						nested = set.contains(p);
-
-					if(!nested && c->initialized())
-					{
-						style_source_scope src("container");
-						restyle_container_rules(c);
-					}
-				}
-			}
-
-			changed.clear();
-			ret = render_pass(max_width, render_all);
-		}
-
-		// only layout knows where ::first-line ends; rebuild if it moved
-		for(int pass = 0; pass < 3 && rt == render_all && !m_first_line_owners.empty() && m_root_render; pass++)
-		{
-			bool rebuilt = false;
-			for(auto it = m_first_line_owners.begin(); it != m_first_line_owners.end();)
-			{
-				auto el = it->lock();
-				if(!el)
-				{
-					it = m_first_line_owners.erase(it);
-					continue;
-				}
-
-				auto tag = std::dynamic_pointer_cast<html_tag>(el);
-				if(tag && tag->has_first_line_rules() && tag->first_line_outdated())
-				{
-					children_changed(el);
-
-					std::vector<element::ptr> blocks;
-					tag->first_line_blocks(blocks);
-					for(const auto& b : blocks)
-						children_changed(b);
-
-					rebuilt = true;
-				}
-
-				++it;
-			}
-
-			if(!rebuilt) break;
-
-			ret = render_pass(max_width, render_all);
+			settle_container_sizes(max_width, ret);
+			settle_first_lines(max_width, ret);
 		}
 
 		// an auto scrollbar widens content-sized boxes; measure once more
@@ -597,17 +658,6 @@ namespace yurba::html
 		}
 
 		return ret;
-	}
-
-	// YURBA_HTML_JOIN_TEXT=now: at every layout, for tests
-	static bool join_at_once()
-	{
-		static const bool now = []
-		{
-			const char* v = getenv("YURBA_HTML_JOIN_TEXT");
-			return v && !strcmp(v, "now");
-		}();
-		return now;
 	}
 
 	uint32_t document::join_clock_ms()
@@ -664,19 +714,11 @@ namespace yurba::html
 		pixel_t ret = 0_px;
 		if(!m_root) return ret;
 
-		// YURBA_HTML_LAYOUTLOG: where a pass of 2 ms or more went
-		using clock = std::chrono::steady_clock;
-		const bool log = render_item::layout_log_on();
-		if(log) std::fill(std::begin(render_item::s_place_stats), std::end(render_item::s_place_stats), 0);
-		clock::time_point t_start = log ? clock::now() : clock::time_point();
-		clock::time_point t_styled;
-		clock::time_point t_tree;
-		clock::time_point t_laid;
-		clock::time_point t_fetched;
-		clock::time_point t_placed;
+		pass_times times;
+		if(times.log) std::fill(std::begin(render_item::s_place_stats), std::end(render_item::s_place_stats), 0);
 
 		flush_restyles();
-		if(log) t_styled = clock::now();
+		times.stamp(times.styled);
 
 		bool tree_updated = false;
 		bool tree_rebuilt = false;
@@ -689,7 +731,7 @@ namespace yurba::html
 			tree_updated = true;
 		}
 
-		if(log) t_tree = clock::now();
+		times.stamp(times.tree);
 
 		m_layout_dirty = false;
 		m_rendered = true;
@@ -720,7 +762,7 @@ namespace yurba::html
 			{
 				// nothing to lay out: the boxes, placements and document size stay; only scroll extents are measured
 				ret = m_pass_key.ret;
-				if(log) log_rebuild("pass kept", nullptr);
+				if(times.log) log_rebuild("pass kept", nullptr);
 				for(const auto& w : m_scroll_extents)
 				{
 					if(auto ri = w.lock()) ri->update_scroll_extent();
@@ -738,12 +780,12 @@ namespace yurba::html
 			else
 			{
 				ret = m_root_render->render(0_px, 0_px, cb_context, nullptr).natural_width;
-				if(log) t_laid = clock::now();
+				times.stamp(times.laid);
 
 				// A tree update that changes boxes says so (children_changed, a rebuilt block, new items): the positioned
 				// lists are walked again for those, and for a whole new tree. YouTube updates its tree on most passes.
 				const bool has_positioned = fetch_positioned_cached(tree_rebuilt);
-				if(log) t_fetched = clock::now();
+				times.stamp(times.fetched);
 				if(has_positioned)
 				{
 					m_fixed_boxes.clear();
@@ -752,7 +794,7 @@ namespace yurba::html
 					m_root_render->render_positioned(rt);
 				}
 
-				if(log) t_placed = clock::now();
+				times.stamp(times.placed);
 
 				m_size.width = 0;
 				m_size.height = 0;
@@ -771,27 +813,7 @@ namespace yurba::html
 			}
 		}
 
-		if(log && t_laid != clock::time_point())
-		{
-			auto ms = [](clock::time_point a, clock::time_point b)
-			{
-				return std::chrono::duration<double, std::milli>(b - a).count();
-			};
-
-			const auto t_end = clock::now();
-			if(ms(t_start, t_end) >= 2)
-			{
-				char buf[256];
-				snprintf(buf, sizeof(buf),
-				         "pass %d %.1f ms: restyle %.1f, tree %.1f, layout %.1f, positioned %.1f (found in %.1f; %d boxes, %d solved, %d "
-				         "subtrees kept), size %.1f",
-				         m_layout_pass, ms(t_start, t_end), ms(t_start, t_styled), ms(t_styled, t_tree), ms(t_tree, t_laid),
-				         ms(t_laid, t_placed), ms(t_laid, t_fetched), render_item::s_place_stats[0], render_item::s_place_stats[1],
-				         render_item::s_place_stats[2], ms(t_placed, t_end));
-				log_rebuild(buf, nullptr);
-			}
-		}
-
+		times.report(m_layout_pass);
 		return ret;
 	}
 
@@ -854,318 +876,6 @@ namespace yurba::html
 		}
 	}
 
-	bool document::overlay_boxes(std::vector<std::shared_ptr<render_item>>& boxes)
-	{
-		boxes.clear();
-		std::vector<render_item*> old_promoted;
-		for(const auto& w : m_promoted)
-		{
-			if(auto ri = w.lock())
-			{
-				ri->set_promoted(false);
-				old_promoted.push_back(ri.get());
-			}
-		}
-
-		m_promoted.clear();
-		m_promoted_clip.clear();
-
-		std::vector<render_item*> old_blocked;
-		for(const auto& w : m_overlay_blocked)
-		{
-			if(auto ri = w.lock())
-			{
-				ri->set_overlay_blocked(false);
-				old_blocked.push_back(ri.get());
-			}
-		}
-
-		m_overlay_blocked.clear();
-		if(!m_root || !m_root_render) return !old_promoted.empty() || !old_blocked.empty();
-
-		// painting order: per stacking context from the root's down, z-index, then the order of the render tree
-		struct entry
-		{
-				std::shared_ptr<render_item> ri;
-				std::vector<std::pair<int, size_t>> path; // the box and its stacking contexts: z-index, preorder
-		};
-
-		// Sticky, fixed and promoted boxes of one z-index are painted in tree order: Google's AI mode has a fixed
-		// rail after a relative top bar, both z-index 150, and the bar was drawn over the rail.
-		std::unordered_map<render_item*, size_t> tree_order;
-		auto order_of = [&](const std::shared_ptr<render_item>& ri) -> size_t
-		{
-			if(tree_order.empty())
-			{
-				size_t next = 0;
-				std::function<void(const std::shared_ptr<render_item>&)> number = [&](const std::shared_ptr<render_item>& r)
-				{
-					tree_order.emplace(r.get(), next++);
-					for(const auto& ch : r->children())
-						number(ch);
-				};
-
-				number(m_root_render);
-			}
-
-			auto it = tree_order.find(ri.get());
-			return it == tree_order.end() ? tree_order.size() : it->second;
-		};
-
-		// Google Maps' menu is a z-index 1 drawer next to a fixed scrim, both in a z-index 10 box, and its rail is a
-		// z-index 1 box beside that one: keyed by the outermost context and their own z-index, the rail's buttons
-		// were made layers over the scrim, and the drawer stayed in the content under both
-		auto path_of = [&](const std::shared_ptr<render_item>& ri)
-		{
-			std::vector<std::pair<int, size_t>> path{{ri->paint_z_index(), order_of(ri)}};
-			for(auto a = ri->parent(); a && !a->is_root(); a = a->parent())
-			{
-				if(a->creates_stacking_context()) path.emplace_back(a->paint_z_index(), order_of(a));
-			}
-
-			std::reverse(path.begin(), path.end());
-			return path;
-		};
-
-		std::vector<entry> found;
-		std::unordered_set<render_item*> seen;
-		auto consider = [&](const std::shared_ptr<render_item>& ri)
-		{
-			if(!ri || ri->src_el()->get_render_item() != ri || !ri->is_visible()) return;
-
-			auto pos = ri->css().get_position();
-			if(pos != element_position_fixed && pos != element_position_sticky) return;
-			if(!seen.insert(ri.get()).second || !ri->is_overlay_box()) return;
-
-			// nested viewport-attached boxes are drawn with their outer box
-			for(auto a = ri->parent(); a && !a->is_root(); a = a->parent())
-			{
-				auto ap = a->css().get_position();
-				if(ap == element_position_fixed || ap == element_position_sticky) return;
-			}
-
-			found.push_back({ri, path_of(ri)});
-		};
-
-		for(auto it = m_sticky.begin(); it != m_sticky.end(); ++it)
-			consider(it->lock());
-		for(const auto& w : m_fixed_items)
-			consider(w.lock());
-
-		auto before = [](const entry& a, const entry& b)
-		{
-			const size_t n = std::min(a.path.size(), b.path.size());
-			for(size_t i = 0; i < n; i++)
-			{
-				if(a.path[i] != b.path[i]) return a.path[i] < b.path[i];
-			}
-
-			return a.path.size() < b.path.size();
-		};
-
-		std::stable_sort(found.begin(), found.end(), before);
-
-		// Positioned boxes above an overlay box become layers too, since content draws under layers. One too tall for
-		// a layer stays in the content, and so do the overlay boxes under it: uaserials.my's whole page is a z-index
-		// 561 box over a fixed z-index 560 advert backdrop, and as a layer the backdrop covered the page.
-		while(!found.empty())
-		{
-			const entry lowest = found.front();
-			std::vector<std::pair<entry, std::optional<position>>> lifted;
-			std::optional<entry> blocker;
-
-			std::unordered_set<render_item*> holds_overlay;
-			for(const auto& e : found)
-			{
-				for(auto a = e.ri->parent(); a; a = a->parent())
-				{
-					if(!holds_overlay.insert(a.get()).second) break;
-				}
-			}
-
-			position vp;
-			m_container->get_viewport(vp);
-
-			// in document coordinates
-			std::function<void(const std::shared_ptr<render_item>&, const position*)> walk =
-				[&](const std::shared_ptr<render_item>& ri, const position* clip)
-			{
-				for(const auto& ch : ri->children())
-				{
-					if(found.size() + lifted.size() > 64) return;
-					if(!ch->is_visible() || ch->css().get_display() == display_none) continue;
-
-					auto pos = ch->css().get_position();
-					if(pos == element_position_fixed || pos == element_position_sticky) continue;
-
-					bool sc = ch->creates_stacking_context();
-					if(sc && ch->is_painted_positioned())
-					{
-						entry e{ch, path_of(ch)};
-						bool holds = holds_overlay.contains(ch.get());
-						if(!holds && before(lowest, e))
-						{
-							position p = ch->get_placement(true);
-							position b;
-							bool any = false;
-							ch->painted_bounds(b, any, p.x - ch->pos().x, p.y - ch->pos().y);
-
-							if(any && b.height <= vp.height * 3_px)
-							{
-								lifted.push_back({e, clip ? std::optional<position>(*clip) : std::nullopt});
-							}
-							else if(any && (!blocker || before(*blocker, e)))
-							{
-								blocker = e;
-							}
-						}
-						else if(holds && ch->composites_transparently())
-						{
-							walk(ch, clip);
-						}
-
-						continue;
-					}
-
-					if(sc || ch->css().skips_contents()) continue;
-
-					// A box that clips has no scroll view while nothing overflows it by layout, and a transform is
-					// not layout: the icons of bing.com's related searches are a sprite scaled inside a 20 px
-					// box with overflow: hidden, and as layers of their own they were drawn whole.
-					const auto& sv = ch->get_scroll_view();
-					const auto& ccss = ch->css();
-
-					// overflow: clip keeps overflow-x/y visible and sets flags of its own; Google's collapsed AI
-					// overview (max-height, overflow-y: clip) let its source cards out as layers of their own
-					const bool clip_x = ccss.overflow_clip_x() || ccss.overflow_clip_both();
-					const bool clip_y = ccss.overflow_clip_y() || ccss.overflow_clip_both();
-					const bool clips = ccss.overflow_x() != overflow_visible || ccss.overflow_y() != overflow_visible || clip_x || clip_y;
-
-					if(sv || clips)
-					{
-						const bool hidden = ccss.overflow_x() == overflow_hidden && ccss.overflow_y() == overflow_hidden;
-						const bool clip_only = ccss.overflow_x() == overflow_visible && ccss.overflow_y() == overflow_visible;
-
-						// an overflow: hidden or clip box at its origin clips but doesn't move content
-						if(!holds_overlay.contains(ch.get()) || !(hidden || clip_only) ||
-						   (sv && (sv->get_left() != 0_px || sv->get_top() != 0_px)))
-						{
-							continue;
-						}
-
-						position c = ch->get_placement(true);
-						c += ch->get_paddings();
-
-						// overflow: clip on one axis leaves the other open
-						if(clip_only && !clip_x)
-						{
-							c.x = -1000000_px;
-							c.width = 2000000_px;
-						}
-
-						if(clip_only && !clip_y)
-						{
-							c.y = -1000000_px;
-							c.height = 2000000_px;
-						}
-
-						if(clip) c = c.intersect(*clip);
-						walk(ch, &c);
-						continue;
-					}
-
-					walk(ch, clip);
-				}
-			};
-
-			walk(m_root_render, nullptr);
-
-			if(blocker)
-			{
-				// the lowest is always under the blocker, so each round takes at least one
-				std::erase_if(found,
-				              [&](const entry& f)
-				              {
-								  if(!before(f, *blocker)) return false;
-
-								  f.ri->set_overlay_blocked(true);
-								  m_overlay_blocked.push_back(f.ri);
-								  return true;
-							  });
-				continue;
-			}
-
-			for(auto& [e, clip] : lifted)
-			{
-				e.ri->set_promoted(true);
-				m_promoted.push_back(e.ri);
-				if(clip) m_promoted_clip[e.ri.get()] = *clip;
-				found.push_back(std::move(e));
-			}
-
-			std::stable_sort(found.begin(), found.end(), before);
-			break;
-		}
-
-		for(auto& e : found)
-			boxes.push_back(std::move(e.ri));
-
-		if(old_blocked.size() != m_overlay_blocked.size()) return true;
-
-		for(size_t i = 0; i < old_blocked.size(); i++)
-		{
-			if(old_blocked[i] != m_overlay_blocked[i].lock().get()) return true;
-		}
-
-		if(old_promoted.size() != m_promoted.size()) return true;
-
-		for(size_t i = 0; i < old_promoted.size(); i++)
-		{
-			if(old_promoted[i] != m_promoted[i].lock().get()) return true;
-		}
-
-		return false;
-	}
-
-	void document::draw_overlay_box(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const render_item* box)
-	{
-		if(!box || !m_root_render) return;
-
-		// overlay boxes have no transform or effect around them
-		int saved_mode = m_draw_mode;
-		m_draw_mode = draw_overlay;
-		m_drawn = true;
-		{
-			overlay_scope inside(*this, true);
-			auto ri = const_cast<render_item*>(box)->shared_from_this();
-			if(ri->css().get_position() == element_position_fixed)
-			{
-				ri->draw_layer(hdc, m_fixed_x, m_fixed_y, clip);
-			}
-			else
-			{
-				position p = ri->get_placement(true);
-
-				// Google Maps' menu is at left: -340px, moved in by translateX(340px) inside an overflow: hidden box:
-				// clipped before the host's transform, nothing of it was left
-				auto it = m_host_effects == box ? m_promoted_clip.end() : m_promoted_clip.find(box);
-				if(it != m_promoted_clip.end())
-				{
-					position c = it->second;
-					c.x += x;
-					c.y += y;
-
-					m_container->set_clip(c, border_radiuses());
-				}
-
-				ri->draw_layer(hdc, x + p.x - ri->pos().x, y + p.y - ri->pos().y, clip);
-				if(it != m_promoted_clip.end()) m_container->del_clip();
-			}
-		}
-
-		m_draw_mode = saved_mode;
-	}
-
 	void document::push_drawn_clip(const position& box, const border_radiuses& radius, bool keep)
 	{
 		m_container->set_clip(box, radius);
@@ -1207,36 +917,6 @@ namespace yurba::html
 		m_root_render->collect_scroll_boxes(found, false);
 		for(const auto& f : found)
 			out.push_back({f.first, f.second});
-	}
-
-	void document::get_fixed_boxes(position::vector& fixed_boxes, bool without_overlay)
-	{
-		if(!without_overlay)
-		{
-			fixed_boxes = m_fixed_boxes;
-			return;
-		}
-
-		fixed_boxes.clear();
-		for(size_t i = 0; i < m_fixed_boxes.size(); i++)
-		{
-			bool overlay = i < m_fixed_overlay.size() && m_fixed_overlay[i];
-
-			// kept out of the layers since this layout (overlay_boxes)
-			if(overlay && i < m_fixed_items.size())
-			{
-				if(auto ri = m_fixed_items[i].lock()) overlay = ri->is_overlay_box();
-			}
-
-			if(!overlay) fixed_boxes.push_back(m_fixed_boxes[i]);
-		}
-	}
-
-	void document::add_fixed_box(const position& pos, bool overlay, const std::shared_ptr<render_item>& ri)
-	{
-		m_fixed_boxes.push_back(pos);
-		m_fixed_overlay.push_back(overlay);
-		m_fixed_items.push_back(ri);
 	}
 
 	// includes scrollbars, minus always-present ones
@@ -1342,257 +1022,5 @@ namespace yurba::html
 	int document::viewport_overflow_y() const
 	{
 		return viewport_overflow_axis(m_root, false);
-	}
-
-	void document::add_sticky(const std::shared_ptr<render_item>& ri)
-	{
-		for(const auto& w : m_sticky)
-		{
-			if(w.lock() == ri) return;
-		}
-
-		m_sticky.push_back(ri);
-	}
-
-	void document::get_sticky_boxes(position::vector& boxes, bool without_overlay, bool viewport_only)
-	{
-		boxes.clear();
-		position vp;
-		m_container->get_viewport(vp);
-
-		// persists across layouts: a cached subtree doesn't re-render its sticky boxes
-		for(auto it = m_sticky.begin(); it != m_sticky.end();)
-		{
-			auto ri = it->lock();
-			if(!ri || ri->src_el()->get_render_item() != ri || ri->css().get_position() != element_position_sticky)
-			{
-				it = m_sticky.erase(it);
-				continue;
-			}
-
-			++it;
-		}
-
-		for(const auto& w : m_sticky)
-		{
-			auto ri = w.lock();
-			if(!ri || (without_overlay && ri->is_overlay_box())) continue;
-			if(viewport_only && !ri->sticks_to_viewport()) continue;
-
-			position p = ri->get_placement();
-			const pixel_t extra = 16_px;
-			p.x -= ri->get_paddings().left + ri->get_borders().left + extra + vp.left();
-			p.y -= ri->get_paddings().top + ri->get_borders().top + extra + vp.top();
-			p.width += ri->get_paddings().width() + ri->get_borders().width() + extra * 2_px;
-			p.height += ri->get_paddings().height() + ri->get_borders().height() + extra * 2_px;
-
-			boxes.push_back(p);
-		}
-	}
-
-	void document::fix_tables_layout()
-	{
-		for(const auto& el_ptr : m_tabular_elements)
-		{
-			switch(el_ptr->src_el()->css().get_display())
-			{
-			case display_inline_table:
-			case display_table:
-				fix_table_children(el_ptr, display_table_row_group, "table-row-group");
-				break;
-
-			case display_table_footer_group:
-			case display_table_row_group:
-			case display_table_header_group:
-			{
-				auto parent = el_ptr->parent();
-				if(parent)
-				{
-					if(parent->src_el()->css().get_display() != display_inline_table)
-					{
-						fix_table_parent(el_ptr, display_table, "table");
-					}
-				}
-
-				fix_table_children(el_ptr, display_table_row, "table-row");
-			}
-			break;
-
-			case display_table_row:
-				fix_table_parent(el_ptr, display_table_row_group, "table-row-group");
-				fix_table_children(el_ptr, display_table_cell, "table-cell");
-				break;
-
-			case display_table_cell:
-				fix_table_parent(el_ptr, display_table_row, "table-row");
-				break;
-
-			// TODO: make table layout fix for table-caption, table-column etc. elements
-			case display_table_caption:
-			case display_table_column:
-			case display_table_column_group:
-			default:
-				break;
-			}
-		}
-	}
-
-	void document::fix_table_children(const std::shared_ptr<render_item>& el_ptr, style_display disp, const char* disp_str)
-	{
-		std::list<std::shared_ptr<render_item>> tmp;
-		auto first_iter = el_ptr->children().begin();
-		auto cur_iter = el_ptr->children().begin();
-
-		auto flush_elements = [&]()
-		{
-			element::ptr annon_tag = std::make_shared<html_tag>(el_ptr->src_el(), std::string("display:") + disp_str);
-			std::shared_ptr<render_item> annon_ri;
-			if(annon_tag->css().get_display() == display_table_cell)
-			{
-				annon_tag->set_tagName("table_cell");
-				annon_ri = new_render<render_item_block>(annon_tag);
-			}
-			else if(annon_tag->css().get_display() == display_table_row)
-			{
-				annon_ri = new_render<render_item_table_row>(annon_tag);
-			}
-			else
-			{
-				annon_ri = new_render<render_item_table_part>(annon_tag);
-			}
-
-			for(const auto& el : tmp)
-			{
-				annon_ri->add_child(el);
-			}
-
-			add_tabular(annon_ri);
-			annon_ri->parent(el_ptr);
-			first_iter = el_ptr->children().insert(first_iter, annon_ri);
-			cur_iter = std::next(first_iter);
-
-			while(cur_iter != el_ptr->children().end() && (*cur_iter)->parent() != el_ptr)
-			{
-				cur_iter = el_ptr->children().erase(cur_iter);
-			}
-
-			first_iter = cur_iter;
-			tmp.clear();
-		};
-
-		while(cur_iter != el_ptr->children().end())
-		{
-			if((*cur_iter)->src_el()->css().get_display() != disp)
-			{
-				if(!(*cur_iter)->src_el()->is_table_skip() || !tmp.empty())
-				{
-					auto child_disp = (*cur_iter)->src_el()->css().get_display();
-					if(disp != display_table_row_group ||
-					   !is_one_of(child_disp, display_table_caption, display_table_column, display_table_column_group,
-					              display_table_header_group, display_table_footer_group))
-					{
-						if(tmp.empty())
-						{
-							first_iter = cur_iter;
-						}
-
-						tmp.push_back((*cur_iter));
-					}
-				}
-
-				cur_iter++;
-			}
-			else if(!tmp.empty())
-			{
-				flush_elements();
-			}
-			else
-			{
-				cur_iter++;
-			}
-		}
-
-		if(!tmp.empty())
-		{
-			flush_elements();
-		}
-	}
-
-	void document::fix_table_parent(const std::shared_ptr<render_item>& el_ptr, style_display disp, const char* disp_str)
-	{
-		auto parent = el_ptr->parent();
-		if(!parent) return;
-
-		if(parent->src_el()->css().get_display() != disp)
-		{
-			auto this_element = std::find_if(parent->children().begin(), parent->children().end(),
-			                                 [&](const std::shared_ptr<render_item>& el) { return el == el_ptr; });
-			if(this_element != parent->children().end())
-			{
-				style_display el_disp = el_ptr->src_el()->css().get_display();
-				auto first = this_element;
-				auto last = this_element;
-				auto cur = this_element;
-
-				while(true)
-				{
-					if(cur == parent->children().begin())
-					{
-						break;
-					}
-
-					cur--;
-					if((*cur)->src_el()->is_table_skip() || (*cur)->src_el()->css().get_display() == el_disp)
-					{
-						first = cur;
-					}
-					else
-					{
-						break;
-					}
-				}
-
-				cur = this_element;
-				while(true)
-				{
-					cur++;
-					if(cur == parent->children().end())
-					{
-						break;
-					}
-
-					if((*cur)->src_el()->is_table_skip() || (*cur)->src_el()->css().get_display() == el_disp)
-					{
-						last = cur;
-					}
-					else
-					{
-						break;
-					}
-				}
-
-				element::ptr annon_tag = std::make_shared<html_tag>(parent->src_el(), std::string("display:") + disp_str);
-				std::shared_ptr<render_item> annon_ri;
-				if(annon_tag->css().get_display() == display_table || annon_tag->css().get_display() == display_inline_table)
-				{
-					annon_ri = new_render<render_item_table>(annon_tag);
-				}
-				else if(annon_tag->css().get_display() == display_table_row)
-				{
-					annon_ri = new_render<render_item_table_row>(annon_tag);
-				}
-				else
-				{
-					annon_ri = new_render<render_item_table_part>(annon_tag);
-				}
-
-				std::for_each(first, std::next(last, 1), [&annon_ri](std::shared_ptr<render_item>& el) { annon_ri->add_child(el); });
-				first = parent->children().erase(first, std::next(last));
-				parent->children().insert(first, annon_ri);
-
-				add_tabular(annon_ri);
-				annon_ri->parent(parent);
-			}
-		}
 	}
 } // namespace yurba::html

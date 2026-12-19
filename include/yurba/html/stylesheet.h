@@ -168,6 +168,8 @@ namespace yurba::html
 			void build_index() const;
 			void ensure_index() const;
 			void index_selector(css_selector* sel) const;
+			void index_cross_scope(css_selector* sel, const css_element_selector& right, string_id cross) const;
+			void drop_from_index(const css_selector::vector& removed, size_t first_removed);
 			void index_compound(const css_element_selector& compound, bool self, const invalidation_target& target) const;
 
 			// Keyed by full name ("a.b", anonymous "#n"); a layer goes away with the last removable sheet declaring it.
@@ -310,6 +312,16 @@ namespace yurba::html
 			                      const media_query_list_list::ptr& media);
 			void parse_import_rule(const raw_rule::ptr& rule, const std::string& baseurl, const std::shared_ptr<document>& doc,
 			                       const media_query_list_list::ptr& media);
+			void parse_scope_rule(const raw_rule::ptr& rule, const std::string& baseurl, const std::shared_ptr<document>& doc,
+			                      const media_query_list_list::ptr& media);
+			void parse_media_rule(const raw_rule::ptr& rule, const std::string& baseurl, const std::shared_ptr<document>& doc,
+			                      const media_query_list_list::ptr& media);
+			void parse_supports_rule(const raw_rule::ptr& rule, const std::string& baseurl, const std::shared_ptr<document>& doc,
+			                         const media_query_list_list::ptr& media);
+			bool parse_container_rule(const raw_rule::ptr& rule, const std::string& baseurl, const std::shared_ptr<document>& doc,
+			                          const media_query_list_list::ptr& media);
+			void parse_layer_rule(const raw_rule::ptr& rule, const std::string& baseurl, const std::shared_ptr<document>& doc,
+			                      const media_query_list_list::ptr& media);
 			void parse_font_face_rule(const raw_rule::ptr& rule, const std::string& baseurl, const std::shared_ptr<document>& doc);
 			void add_selector(const css_selector::ptr& selector);
 	};

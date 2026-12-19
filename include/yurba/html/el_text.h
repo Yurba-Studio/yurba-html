@@ -4,6 +4,7 @@
 #include "element.h"
 #include "document.h"
 #include "line_break.h"
+#include <map>
 
 namespace yurba::html
 {
@@ -38,6 +39,10 @@ namespace yurba::html
 			mutable std::vector<uint8_t> m_breaks;
 			mutable std::string m_breaks_key;
 
+			void share_parent_style(const element::ptr& el_parent);
+			void apply_text_transform();
+			bool word_breaks(const element::ptr& par, const std::shared_ptr<render_item>& parent_ri, size_t begin, size_t end,
+			                 std::map<size_t, int>& points) const;
 			void add_word_items(const std::shared_ptr<render_item>& parent_ri, std::shared_ptr<render_item> ri, size_t begin, size_t end,
 			                    bool scratch = false);
 
@@ -137,6 +142,7 @@ namespace yurba::html
 			void get_content_size(size& sz, pixel_t max_width) override;
 
 		private:
+			struct marked_text;
 			// doc_pos: the item's box in document coordinates
 			bool get_ellipsis_limit(const position& doc_pos, const position& draw_pos, pixel_t& limit) const;
 			// one item's text, or one piece of a line item

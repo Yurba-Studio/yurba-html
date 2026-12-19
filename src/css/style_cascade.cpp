@@ -634,15 +634,12 @@ namespace yurba::html
 
 	// Copied tokens are budgeted per element, since chained var()s grow exponentially; past the budget or
 	// css_max_nesting the property is invalid at computed-value time.
-	namespace
+	struct var_subst
 	{
-		struct var_subst
-		{
-				std::vector<string_id> stack; // custom properties being substituted
-				size_t budget = 1u << 17;     // tokens that can still be copied for the element
-				bool failed = false;          // a limit was exceeded
-		};
-	} // namespace
+			std::vector<string_id> stack; // custom properties being substituted
+			size_t budget = 1u << 17;     // tokens that can still be copied for the element
+			bool failed = false;          // a limit was exceeded
+	};
 
 	// a length that depends on the element's own font (em, ex, ch, cap, ic, lh)
 	static bool has_font_relative_unit(const css_token_vector& tokens)
@@ -840,6 +837,155 @@ namespace yurba::html
 		ctx.failed = false; // the budget stays used
 	}
 
+	// custom properties in place: each writes only itself, so substitute and move the value back instead of
+	// re-adding through add_property (theme rules give elements a thousand var()-using custom properties).
+	// The pointers stay valid: a keyword value is re-added under its own name, which inserts nothing.
+	void style::subst_custom_vars(const html_tag* el, var_subst& ctx)
+	{
+		std::vector<props_map::value_type*> list;
+		for(auto& prop : props())
+		{
+			if(!prop.second.m_has_var) continue;
+			const std::string& name = _s(prop.first);
+			if(name.size() >= 2 && name[0] == '-' && name[1] == '-') list.push_back(&prop);
+		}
+
+		std::sort(list.begin(), list.end(), [](const auto* a, const auto* b) { return a->second.m_order < b->second.m_order; });
+
+		std::vector<string_id> invalid;
+		for(auto* prop : list)
+		{
+			css_token_vector value = prop->second.get<css_token_vector>();
+			subst_vars_(prop->first, value, el, ctx);
+			if(has_var(value))
+			{
+				invalid.push_back(prop->first);
+				continue;
+			}
+
+			const bool keyword = value.size() == 1 && value[0].type == IDENT &&
+			                     is_one_of(lowcase(value[0].ident()), "inherit", "initial", "unset", "revert", "revert-layer");
+			if(keyword)
+			{
+				const int order = prop->second.m_order;
+				int rank = m_cascade_rank;
+				m_cascade_rank = prop->second.m_cascade;
+				add_property(prop->first, value, "", prop->second.m_important, el->get_document()->container());
+				m_cascade_rank = rank;
+
+				auto it = props().find(prop->first);
+				if(it != props().end()) it->second.m_order = order;
+				continue;
+			}
+
+			// only what add_property would keep: a declaration value
+			if(!value.empty() && !is_declaration_value(value)) continue;
+
+			prop->second.get<css_token_vector>() = std::move(value);
+			prop->second.m_has_var = false;
+			m_add_calls++;
+			if(s_touched) s_touched->push_back(prop->first);
+		}
+
+		for(auto name : invalid)
+		{
+			if(s_touched) s_touched->push_back(name);
+			props().erase(name);
+		}
+	}
+
+	// the longhands of an invalid shorthand declared before it
+	void style::drop_longhands(string_id shorthand, int order)
+	{
+		std::vector<string_id> longhands;
+		std::vector<string_id> todo = {shorthand};
+		while(!todo.empty())
+		{
+			string_id name = todo.back();
+			todo.pop_back();
+			auto sh = shorthands.find(name);
+			if(sh == shorthands.end()) continue;
+
+			for(auto l : sh->second)
+			{
+				longhands.push_back(l);
+				todo.push_back(l);
+			}
+		}
+
+		for(auto l : longhands)
+		{
+			auto it = props().find(l);
+			if(it != props().end() && !it->second.m_has_var && it->second.m_order < order)
+			{
+				if(s_touched) s_touched->push_back(l);
+				props().erase(it);
+			}
+		}
+	}
+
+	void style::subst_property_vars(const html_tag* el, var_subst& ctx)
+	{
+		std::vector<std::pair<string_id, property_value>> vars;
+		for(auto& prop : props())
+		{
+			if(!prop.second.m_has_var) continue;
+			const std::string& name = _s(prop.first);
+			if(!(name.size() >= 2 && name[0] == '-' && name[1] == '-')) vars.push_back(prop);
+		}
+
+		std::sort(vars.begin(), vars.end(), [](const auto& a, const auto& b) { return a.second.m_order < b.second.m_order; });
+
+		for(auto& prop : vars)
+		{
+			auto& value = prop.second.get<css_token_vector>();
+			subst_vars_(prop.first, value, el, ctx);
+			remove_whitespace(value);
+
+			// old values of what the re-add overwrites: ones declared later than this one are restored
+			std::vector<std::pair<string_id, property_value>> before;
+			const int counter_before = m_order_counter;
+			int rank = m_cascade_rank;
+			m_cascade_rank = prop.second.m_cascade;
+			{
+				auto* saved_old = s_old_values;
+				s_old_values = &before;
+				add_property(prop.first, value, "", prop.second.m_important, el->get_document()->container());
+				s_old_values = saved_old;
+			}
+
+			m_cascade_rank = rank;
+			std::erase_if(before, [&](const auto& b) { return b.first == prop.first || b.second.m_order <= prop.second.m_order; });
+
+			// invalid at computed-value time: drop longhands left from an earlier substitution
+			if(has_var(value) || value.empty()) drop_longhands(prop.first, prop.second.m_order);
+
+			for(auto& p : props())
+			{
+				if(p.second.m_order <= counter_before) continue; // not written now
+
+				auto kept = std::find_if(before.begin(), before.end(), [&](const auto& b) { return b.first == p.first; });
+				if(kept != before.end())
+				{
+					const property_value& old = kept->second;
+					bool old_wins = true;
+					if(old.m_important != p.second.m_important)
+						old_wins = old.m_important;
+					else if(old.m_cascade != p.second.m_cascade)
+						old_wins = old.m_important ? old.m_cascade < p.second.m_cascade : old.m_cascade > p.second.m_cascade;
+					if(old_wins)
+					{
+						p.second = old;
+						continue;
+					}
+				}
+
+				// so the next substitution doesn't mistake them for later declarations
+				p.second.m_order = prop.second.m_order;
+			}
+		}
+	}
+
 	void style::subst_vars(const html_tag* el)
 	{
 		// custom properties first: ones in a cycle are removed, so var()s on them use the fallback
@@ -850,149 +996,9 @@ namespace yurba::html
 		}
 
 		var_subst ctx; // limits apply to the whole element
-		{
-			// custom properties in place: each writes only itself, so substitute and move the value back instead of
-			// re-adding through add_property (theme rules give elements a thousand var()-using custom properties).
-			// The pointers stay valid: a keyword value is re-added under its own name, which inserts nothing.
-			std::vector<props_map::value_type*> list;
-			for(auto& prop : props())
-			{
-				if(!prop.second.m_has_var) continue;
-				const std::string& name = _s(prop.first);
-				if(name.size() >= 2 && name[0] == '-' && name[1] == '-') list.push_back(&prop);
-			}
-
-			std::sort(list.begin(), list.end(), [](const auto* a, const auto* b) { return a->second.m_order < b->second.m_order; });
-
-			std::vector<string_id> invalid;
-			for(auto* prop : list)
-			{
-				css_token_vector value = prop->second.get<css_token_vector>();
-				subst_vars_(prop->first, value, el, ctx);
-				if(has_var(value))
-				{
-					invalid.push_back(prop->first);
-					continue;
-				}
-
-				const bool keyword = value.size() == 1 && value[0].type == IDENT &&
-				                     is_one_of(lowcase(value[0].ident()), "inherit", "initial", "unset", "revert", "revert-layer");
-				if(keyword)
-				{
-					const int order = prop->second.m_order;
-					int rank = m_cascade_rank;
-					m_cascade_rank = prop->second.m_cascade;
-					add_property(prop->first, value, "", prop->second.m_important, el->get_document()->container());
-					m_cascade_rank = rank;
-
-					auto it = props().find(prop->first);
-					if(it != props().end()) it->second.m_order = order;
-					continue;
-				}
-
-				// only what add_property would keep: a declaration value
-				if(!value.empty() && !is_declaration_value(value)) continue;
-
-				prop->second.get<css_token_vector>() = std::move(value);
-				prop->second.m_has_var = false;
-				m_add_calls++;
-				if(s_touched) s_touched->push_back(prop->first);
-			}
-
-			for(auto name : invalid)
-			{
-				if(s_touched) s_touched->push_back(name);
-				props().erase(name);
-			}
-		}
+		subst_custom_vars(el, ctx);
 
 		// then the other properties in cascade order: re-adding a shorthand replaces its longhands
-		{
-			std::vector<std::pair<string_id, property_value>> vars;
-			for(auto& prop : props())
-			{
-				if(!prop.second.m_has_var) continue;
-				const std::string& name = _s(prop.first);
-				if(!(name.size() >= 2 && name[0] == '-' && name[1] == '-')) vars.push_back(prop);
-			}
-
-			std::sort(vars.begin(), vars.end(), [](const auto& a, const auto& b) { return a.second.m_order < b.second.m_order; });
-
-			for(auto& prop : vars)
-			{
-				auto& value = prop.second.get<css_token_vector>();
-				subst_vars_(prop.first, value, el, ctx);
-				remove_whitespace(value);
-
-				// old values of what the re-add overwrites: ones declared later than this one are restored
-				std::vector<std::pair<string_id, property_value>> before;
-				const int counter_before = m_order_counter;
-				int rank = m_cascade_rank;
-				m_cascade_rank = prop.second.m_cascade;
-				{
-					auto* saved_old = s_old_values;
-					s_old_values = &before;
-					add_property(prop.first, value, "", prop.second.m_important, el->get_document()->container());
-					s_old_values = saved_old;
-				}
-
-				m_cascade_rank = rank;
-				std::erase_if(before, [&](const auto& b) { return b.first == prop.first || b.second.m_order <= prop.second.m_order; });
-
-				// invalid at computed-value time: drop longhands left from an earlier substitution
-				if(has_var(value) || value.empty())
-				{
-					std::vector<string_id> longhands;
-					std::vector<string_id> todo = {prop.first};
-					while(!todo.empty())
-					{
-						string_id name = todo.back();
-						todo.pop_back();
-						auto sh = shorthands.find(name);
-						if(sh == shorthands.end()) continue;
-
-						for(auto l : sh->second)
-						{
-							longhands.push_back(l);
-							todo.push_back(l);
-						}
-					}
-
-					for(auto l : longhands)
-					{
-						auto it = props().find(l);
-						if(it != props().end() && !it->second.m_has_var && it->second.m_order < prop.second.m_order)
-						{
-							if(s_touched) s_touched->push_back(l);
-							props().erase(it);
-						}
-					}
-				}
-
-				for(auto& p : props())
-				{
-					if(p.second.m_order <= counter_before) continue; // not written now
-
-					auto kept = std::find_if(before.begin(), before.end(), [&](const auto& b) { return b.first == p.first; });
-					if(kept != before.end())
-					{
-						const property_value& old = kept->second;
-						bool old_wins = true;
-						if(old.m_important != p.second.m_important)
-							old_wins = old.m_important;
-						else if(old.m_cascade != p.second.m_cascade)
-							old_wins = old.m_important ? old.m_cascade < p.second.m_cascade : old.m_cascade > p.second.m_cascade;
-						if(old_wins)
-						{
-							p.second = old;
-							continue;
-						}
-					}
-
-					// so the next substitution doesn't mistake them for later declarations
-					p.second.m_order = prop.second.m_order;
-				}
-			}
-		}
+		subst_property_vars(el, ctx);
 	}
 } // namespace yurba::html

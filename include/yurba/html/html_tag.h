@@ -329,6 +329,8 @@ namespace yurba::html
 			const char* get_attr(const char* name, const char* def = nullptr) const override;
 			void apply_stylesheet(const html::css& stylesheet) override;
 			void apply_stylesheet_self(const html::css& stylesheet);
+			void apply_matched_rule(const css_selector::ptr& sel, uint32_t apply);
+			bool apply_before_after_rule(const css_selector& sel, uint32_t apply);
 			// how many rules of the sheet match it now without being among those it was styled with (document::check_styles);
 			// the first of them in first
 			size_t missing_rules(const html::css& stylesheet, const css_selector** first);
@@ -403,7 +405,9 @@ namespace yurba::html
 			int select(const css_selector& selector, bool apply_pseudo = true) override;
 			int select_chain(css_compound_ref selector, bool apply_pseudo = true) override;
 			int select(const css_element_selector& selector, bool apply_pseudo = true) override;
+			int pseudo_element_flags(const css_attribute_selector& attr, const css_element_selector& selector) const;
 			int select_pseudoclass(const css_attribute_selector& sel);
+			bool select_sibling_position(const css_attribute_selector& sel, const element::ptr& el_parent);
 			int select_state_pseudoclass(string_id name) const;
 			// Constraint validation: 1 the control is invalid, 0 valid, -1 not validated at all (disabled, read-only,
 			// a button that submits nothing, any element that is no control). A form and a fieldset are invalid
@@ -485,6 +489,10 @@ namespace yurba::html
 			void map_to_dimension_property_ignoring_zero(string_id prop_name, const std::string& attr_value);
 
 		private:
+			struct background_painter;
+			struct style_pass;
+			std::shared_ptr<html_tag> scrollbar_part_style(const std::shared_ptr<document>& doc, string_id part, int state = 0);
+			void custom_scrollbars(const std::shared_ptr<document>& doc, scrollbar_style& s);
 			void handle_counter_properties(const style& added);
 
 		private:

@@ -221,6 +221,7 @@ namespace yurba::html
 			void range_limits(double& min, double& max, double& step) const;
 			bool set_range(double value, bool user);
 			void update_thumb();
+			bool on_range_key(control_key key);
 			void value_changed(bool user);
 			// field-sizing: content
 			void fit_field_width();

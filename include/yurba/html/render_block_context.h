@@ -7,6 +7,8 @@ namespace yurba::html
 {
 	class render_item_block_context : public render_item_block
 	{
+			struct block_flow;
+
 		protected:
 			rendered_width _render_content(pixel_t x, pixel_t y, bool second_pass, const containing_block_context& self_size,
 			                               formatting_context* fmt_ctx) override;

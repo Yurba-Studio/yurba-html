@@ -57,6 +57,129 @@ namespace yurba::html
 		return true;
 	}
 
+	// the style of a ::-webkit-scrollbar part, null without rules; state: bits as in t_scrollbar_state
+	std::shared_ptr<html_tag> html_tag::scrollbar_part_style(const document::ptr& doc, string_id part, int state)
+	{
+		style st;
+		bool any = false;
+		for(const auto& sel : doc->scrollbar_selectors())
+		{
+			const css_attr_span attrs = sel->right().m_attrs;
+			bool has = std::any_of(attrs.begin(), attrs.end(),
+			                       [part](const css_attribute_selector& a) { return a.type == select_pseudo_element && a.name == part; });
+			if(!has || !sel->is_media_valid()) continue;
+
+			int saved = t_matching_scrollbar;
+			int saved_state = t_scrollbar_state;
+			t_matching_scrollbar = (int) part;
+			t_scrollbar_state = state;
+			int r = select(*sel, true);
+			t_matching_scrollbar = saved;
+			t_scrollbar_state = saved_state;
+			if(r == select_no_match) continue;
+
+			st.combine(*sel->rule_style());
+			any = true;
+		}
+
+		if(!any) return nullptr;
+
+		auto el = std::make_shared<html_tag>(doc);
+		el->parent(shared_from_this());
+		el->add_style(st);
+		el->compute_styles(false);
+		return el;
+	}
+
+	// the sizes and colours of the ::-webkit-scrollbar rules, if there are any
+	void html_tag::custom_scrollbars(const document::ptr& doc, scrollbar_style& s)
+	{
+		if(doc->scrollbar_selectors().empty()) return;
+
+		auto bar = scrollbar_part_style(doc, __webkit_scrollbar_);
+		if(!bar) return;
+
+		s.custom = true;
+		s.buttons = false;
+
+		const auto& bc = bar->css();
+		if(bc.get_display() == display_none)
+		{
+			s.vertical = s.horizontal = 0;
+			return;
+		}
+
+		auto px = [&](const css_length& l, pixel_t def)
+		{
+			if(l.is_predefined()) return def;
+			return std::max(0_px, doc->to_pixels(l, bc.get_font_metrics(), 0_px));
+		};
+
+		s.vertical = px(bc.get_width(), s.vertical);
+		s.horizontal = px(bc.get_height(), s.horizontal);
+		s.bar = bc.get_bg().m_color;
+		s.track = web_color::transparent;
+
+		// the corner shows the box's background unless a rule paints it
+		s.corner = web_color::transparent;
+		s.thumb = s.thumb_hover = s.thumb_active = web_color::transparent;
+
+		for(string_id part : {__webkit_scrollbar_track_piece_, __webkit_scrollbar_track_})
+		{
+			auto track = scrollbar_part_style(doc, part);
+			if(!track) continue;
+
+			const auto& tc = track->css();
+			if(tc.get_bg().m_color != web_color::transparent) s.track = tc.get_bg().m_color;
+			s.track_radius = px(tc.get_borders().radius.top_left_x, s.track_radius);
+			if(part != __webkit_scrollbar_track_) continue;
+
+			const auto& m = tc.get_margins();
+			s.track_margin.left = px(m.left, 0_px);
+			s.track_margin.right = px(m.right, 0_px);
+			s.track_margin.top = px(m.top, 0_px);
+			s.track_margin.bottom = px(m.bottom, 0_px);
+		}
+
+		if(auto thumb = scrollbar_part_style(doc, __webkit_scrollbar_thumb_))
+		{
+			const auto& tc = thumb->css();
+			s.thumb = s.thumb_hover = s.thumb_active = tc.get_bg().m_color;
+			s.thumb_radius = px(tc.get_borders().radius.top_left_x, 0_px);
+			s.thumb_min_v = px(tc.get_min_height(), 0_px);
+			s.thumb_min_h = px(tc.get_min_width(), 0_px);
+
+			const auto& b = tc.get_borders();
+			s.thumb_inset.left = px(b.left.width, 0_px);
+			s.thumb_inset.right = px(b.right.width, 0_px);
+			s.thumb_inset.top = px(b.top.width, 0_px);
+			s.thumb_inset.bottom = px(b.bottom.width, 0_px);
+
+			if(b.left.style <= border_style_hidden) s.thumb_inset.left = 0;
+			if(b.right.style <= border_style_hidden) s.thumb_inset.right = 0;
+			if(b.top.style <= border_style_hidden) s.thumb_inset.top = 0;
+			if(b.bottom.style <= border_style_hidden) s.thumb_inset.bottom = 0;
+
+			if(!tc.get_bg().m_image.empty()) rare_w().m_scrollbar_thumb = thumb;
+
+			// state rules change only the color
+			if(auto hover = scrollbar_part_style(doc, __webkit_scrollbar_thumb_, 1))
+				s.thumb_hover = s.thumb_active = hover->css().get_bg().m_color;
+			if(auto active = scrollbar_part_style(doc, __webkit_scrollbar_thumb_, 3)) s.thumb_active = active->css().get_bg().m_color;
+		}
+
+		if(auto corner = scrollbar_part_style(doc, __webkit_scrollbar_corner_)) s.corner = corner->css().get_bg().m_color;
+
+		if(auto button = scrollbar_part_style(doc, __webkit_scrollbar_button_))
+		{
+			const auto& tc = button->css();
+			s.button = tc.get_bg().m_color;
+			s.button_v = px(tc.get_height(), s.vertical);
+			s.button_h = px(tc.get_width(), s.horizontal);
+			s.buttons = tc.get_display() != display_none && (s.button_v > 0_px || s.button_h > 0_px);
+		}
+	}
+
 	const html::html_tag::scrollbar_style& html::html_tag::scrollbars()
 	{
 		auto doc = get_document();
@@ -103,124 +226,7 @@ namespace yurba::html
 		// scrollbar-width and scrollbar-color win over ::-webkit-scrollbar rules
 		if(c.get_scrollbar_width() != scrollbar_width_auto || c.get_scrollbar_thumb() != scrollbar_color_auto || !doc) return s;
 
-		// state: bits as in t_scrollbar_state
-		auto part_style = [&](string_id part, int state = 0) -> std::shared_ptr<html_tag>
-		{
-			style st;
-			bool any = false;
-			for(const auto& sel : doc->scrollbar_selectors())
-			{
-				const css_attr_span attrs = sel->right().m_attrs;
-				bool has = std::any_of(attrs.begin(), attrs.end(), [part](const css_attribute_selector& a)
-				                       { return a.type == select_pseudo_element && a.name == part; });
-				if(!has || !sel->is_media_valid()) continue;
-
-				int saved = t_matching_scrollbar;
-				int saved_state = t_scrollbar_state;
-				t_matching_scrollbar = (int) part;
-				t_scrollbar_state = state;
-				int r = select(*sel, true);
-				t_matching_scrollbar = saved;
-				t_scrollbar_state = saved_state;
-				if(r == select_no_match) continue;
-
-				st.combine(*sel->rule_style());
-				any = true;
-			}
-
-			if(!any) return nullptr;
-
-			auto el = std::make_shared<html_tag>(doc);
-			el->parent(shared_from_this());
-			el->add_style(st);
-			el->compute_styles(false);
-			return el;
-		};
-
-		if(doc->scrollbar_selectors().empty()) return s;
-
-		auto bar = part_style(__webkit_scrollbar_);
-		if(!bar) return s;
-
-		s.custom = true;
-		s.buttons = false;
-
-		const auto& bc = bar->css();
-		if(bc.get_display() == display_none)
-		{
-			s.vertical = s.horizontal = 0;
-			return s;
-		}
-
-		auto px = [&](const css_length& l, pixel_t def)
-		{
-			if(l.is_predefined()) return def;
-			return std::max(0_px, doc->to_pixels(l, bc.get_font_metrics(), 0_px));
-		};
-
-		s.vertical = px(bc.get_width(), s.vertical);
-		s.horizontal = px(bc.get_height(), s.horizontal);
-		s.bar = bc.get_bg().m_color;
-		s.track = web_color::transparent;
-
-		// the corner shows the box's background unless a rule paints it
-		s.corner = web_color::transparent;
-		s.thumb = s.thumb_hover = s.thumb_active = web_color::transparent;
-
-		for(string_id part : {__webkit_scrollbar_track_piece_, __webkit_scrollbar_track_})
-		{
-			auto track = part_style(part);
-			if(!track) continue;
-
-			const auto& tc = track->css();
-			if(tc.get_bg().m_color != web_color::transparent) s.track = tc.get_bg().m_color;
-			s.track_radius = px(tc.get_borders().radius.top_left_x, s.track_radius);
-			if(part != __webkit_scrollbar_track_) continue;
-
-			const auto& m = tc.get_margins();
-			s.track_margin.left = px(m.left, 0_px);
-			s.track_margin.right = px(m.right, 0_px);
-			s.track_margin.top = px(m.top, 0_px);
-			s.track_margin.bottom = px(m.bottom, 0_px);
-		}
-
-		if(auto thumb = part_style(__webkit_scrollbar_thumb_))
-		{
-			const auto& tc = thumb->css();
-			s.thumb = s.thumb_hover = s.thumb_active = tc.get_bg().m_color;
-			s.thumb_radius = px(tc.get_borders().radius.top_left_x, 0_px);
-			s.thumb_min_v = px(tc.get_min_height(), 0_px);
-			s.thumb_min_h = px(tc.get_min_width(), 0_px);
-
-			const auto& b = tc.get_borders();
-			s.thumb_inset.left = px(b.left.width, 0_px);
-			s.thumb_inset.right = px(b.right.width, 0_px);
-			s.thumb_inset.top = px(b.top.width, 0_px);
-			s.thumb_inset.bottom = px(b.bottom.width, 0_px);
-
-			if(b.left.style <= border_style_hidden) s.thumb_inset.left = 0;
-			if(b.right.style <= border_style_hidden) s.thumb_inset.right = 0;
-			if(b.top.style <= border_style_hidden) s.thumb_inset.top = 0;
-			if(b.bottom.style <= border_style_hidden) s.thumb_inset.bottom = 0;
-
-			if(!tc.get_bg().m_image.empty()) rare_w().m_scrollbar_thumb = thumb;
-
-			// state rules change only the color
-			if(auto hover = part_style(__webkit_scrollbar_thumb_, 1)) s.thumb_hover = s.thumb_active = hover->css().get_bg().m_color;
-			if(auto active = part_style(__webkit_scrollbar_thumb_, 3)) s.thumb_active = active->css().get_bg().m_color;
-		}
-
-		if(auto corner = part_style(__webkit_scrollbar_corner_)) s.corner = corner->css().get_bg().m_color;
-
-		if(auto button = part_style(__webkit_scrollbar_button_))
-		{
-			const auto& tc = button->css();
-			s.button = tc.get_bg().m_color;
-			s.button_v = px(tc.get_height(), s.vertical);
-			s.button_h = px(tc.get_width(), s.horizontal);
-			s.buttons = tc.get_display() != display_none && (s.button_v > 0_px || s.button_h > 0_px);
-		}
-
+		custom_scrollbars(doc, s);
 		return s;
 	}
 

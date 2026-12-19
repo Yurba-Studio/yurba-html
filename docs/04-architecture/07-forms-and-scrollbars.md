@@ -5,7 +5,7 @@
 - Form controls are drawn by the engine itself (`el_control`), so they look the same everywhere; a `<select>` popup
   is requested from the container (`show_select_popup`), which may show its own or let the engine draw one.
 - The text of a field is one text node laid out in pieces (words, spaces, tabs; a line break has no box). The caret,
-  the selection and a click are placed by those pieces (`text_runs` in `el_control.cpp`), and a line without text by
+  the selection and a click are placed by those pieces (`text_runs` in `el_control_caret.cpp`), and a line without text by
   counting the breaks from the last piece that has a box.
 - `rows` of a `<textarea>` is the height of its content: under `box-sizing: border-box` the padding and the border are
   added to the hint (`fit_rows_height`).

@@ -9,6 +9,8 @@ namespace yurba::html
 {
 	class render_item_flex : public render_item_block
 	{
+			struct layout_pass;
+
 			std::list<flex_line> m_lines;
 
 			std::list<flex_line> get_lines(const containing_block_context& self_size, formatting_context* fmt_ctx, bool is_row_direction,

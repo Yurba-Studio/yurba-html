@@ -5,6 +5,9 @@
 
 namespace yurba::html
 {
+	class render_text;
+	struct text_line_piece;
+
 	class render_item_inline_context : public render_item_block
 	{
 			// one box per line the inline spans; start_box: where the box being built starts
@@ -41,13 +44,32 @@ namespace yurba::html
 			// before anything lays out or measures the text: back to one item per piece, queued to join again
 			// lines: keep the line boxes valid (not when they are about to be rebuilt)
 			void split_for_layout(bool lines = true);
+			struct join_holder;
+			struct join_run;
+			struct join_state;
+			struct split_state;
+			static join_holder& holder_of(const std::shared_ptr<render_item>& parent, join_state& s);
+			void join_line(std::list<std::unique_ptr<line_box_item>>& items, join_state& s);
+			static void collect_pieces(join_run& run, join_state& s);
+			static std::shared_ptr<render_text> make_line_item(const join_run& run, join_state& s);
+			static void split_children(render_item* holder, split_state& s);
+			static void restore_pieces(const render_text& item, const std::vector<text_line_piece>& pieces,
+			                           std::vector<std::shared_ptr<render_item>>& made);
+			static void restore_line_entries(std::list<std::unique_ptr<line_box_item>>& items,
+			                                 std::list<std::unique_ptr<line_box_item>>::iterator li,
+			                                 const std::vector<text_line_piece>& pieces,
+			                                 const std::vector<std::shared_ptr<render_item>>& made);
 
 			rendered_width _render_content(pixel_t x, pixel_t y, bool second_pass, const containing_block_context& self_size,
 			                               formatting_context* fmt_ctx) override;
 			void fix_line_width(element_float flt, const containing_block_context& self_size, formatting_context* fmt_ctx) override;
 
+			struct content_builder;
 			std::list<std::unique_ptr<line_box_item>> finish_last_box(bool end_of_render, const containing_block_context& self_size);
 			void place_inline(std::unique_ptr<line_box_item> item, const containing_block_context& self_size, formatting_context* fmt_ctx);
+			void measure_atomic(line_box_item& item, const containing_block_context& self_size, formatting_context* fmt_ctx);
+			void measure_text(line_box_item& item, const containing_block_context& self_size);
+			void move_below_floats(const line_box_item& item, const containing_block_context& self_size, formatting_context* fmt_ctx);
 			pixel_t new_box(const std::unique_ptr<line_box_item>& el, const containing_block_context& self_size,
 			                formatting_context* fmt_ctx);
 			void apply_vertical_align() override;

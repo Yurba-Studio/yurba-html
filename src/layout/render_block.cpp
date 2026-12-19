@@ -403,58 +403,11 @@ static bool is_button_like(const std::shared_ptr<yurba::html::element>& el)
 	                yurba::html::t_strcasecmp(type, "reset") == 0);
 }
 
-yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, pixel_t y,
-                                                                    const containing_block_context& containing_block_size,
-                                                                    formatting_context* fmt_ctx, bool second_pass)
+// true if max-width or min-width changed it
+bool yurba::html::render_item_block::set_width(const containing_block_context& containing_block_size,
+                                               const containing_block_context& self_size, pixel_t& ret_width)
 {
-	containing_block_context self_size = calculate_containing_block_context(containing_block_size);
-	self_size.size_mode |= containing_block_size.size_mode & containing_block_context::size_mode_content;
-
-	// children that aren't re-rendered would keep the last layout's shift
-	if(m_content_shift != 0_px)
-	{
-		for(const auto& child : m_children)
-			child->pos().y -= m_content_shift;
-
-		m_content_shift = 0_px;
-	}
-
-	auto [ret_width, ret_min_width] = _render_content(x, y, second_pass, self_size, fmt_ctx);
-	if(css().get_line_clamp() > 0 || !m_clamp_marked.empty()) apply_line_clamp(self_size);
-	pixel_t content_height = m_pos.height;
-
-	// m_pos.height may already be the specified height
-	if(is_button_like(src_el()) && !m_children.empty() && !dynamic_cast<render_item_inline_context*>(this))
-	{
-		pixel_t bottom = 0_px;
-		for(const auto& child : m_children)
-		{
-			auto pos = child->src_el()->css().get_position();
-			if(pos == element_position_absolute || pos == element_position_fixed) continue;
-
-			bottom = std::max(bottom, child->bottom());
-		}
-
-		content_height = bottom;
-	}
-
-	if(src_el()->css().get_display() == display_list_item)
-	{
-		if(m_pos.height == 0_px)
-		{
-			m_pos.height = css().line_height().computed_value;
-		}
-	}
-
-	// An empty editing host keeps one line for the caret.
-	if(m_pos.height == 0_px && src_el()->get_attr("contenteditable") && src_el()->get_document()->editing_host(src_el()) == src_el())
-	{
-		m_pos.height = css().line_height().computed_value;
-	}
-
 	bool requires_rerender = false;
-
-	const pixel_t content_width = ret_width;
 
 	if((containing_block_size.size_mode & containing_block_context::size_mode_content) == 0)
 	{
@@ -498,69 +451,56 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 		m_pos.width = 0_px;
 	}
 
-	if(requires_rerender && !second_pass && !is_root())
-	{
-		if(src_el()->is_block_formatting_context())
-		{
-			fmt_ctx->clear_floats(-1);
-		}
-		else
-		{
-			fmt_ctx->clear_floats(self_size.context_idx);
-		}
+	return requires_rerender;
+}
 
-		// new_width() takes the box-sizing width
-		_render_content(x, y, true, self_size.new_width(m_pos.width + (static_cast<pixel_t>(self_size.width) - self_size.render_width)),
-		                fmt_ctx);
+// multicol: lay out as one column, then cut it into columns
+void yurba::html::render_item_block::render_columns(pixel_t x, pixel_t y, const containing_block_context& self_size,
+                                                    formatting_context* fmt_ctx)
+{
+	pixel_t avail = m_pos.width;
+	pixel_t gap = std::max(0_px, css().get_multicol_gap().calc_percent(avail));
+	int count = css().get_column_count();
+	int n = count;
+	if(!css().get_column_width().is_predefined())
+	{
+		pixel_t cw = std::max(1_px, css().get_column_width().calc_percent(avail));
+		int fits = std::max(1, (int) std::floor((float) ((avail + gap) / (cw + gap))));
+		n = count > 0 ? std::min(count, fits) : fits;
 	}
 
-	// multicol: lay out as one column, then cut it into columns
-	if(fx().m_multicol) fxw().m_multicol.reset();
-	if(css().is_multicol() && (containing_block_size.size_mode & containing_block_context::size_mode_content) == 0 && !is_root() &&
-	   !src_el()->is_replaced() && m_pos.width > 0_px)
+	n = std::max(1, std::min(n, 1000));
+	if(n <= 1) return;
+
+	pixel_t width = std::max(0_px, (avail - gap * pixel_t((float) (n - 1))) / pixel_t((float) n));
+
+	if(src_el()->is_block_formatting_context())
 	{
-		pixel_t avail = m_pos.width;
-		pixel_t gap = std::max(0_px, css().get_multicol_gap().calc_percent(avail));
-		int count = css().get_column_count();
-		int n = count;
-		if(!css().get_column_width().is_predefined())
-		{
-			pixel_t cw = std::max(1_px, css().get_column_width().calc_percent(avail));
-			int fits = std::max(1, (int) std::floor((float) ((avail + gap) / (cw + gap))));
-			n = count > 0 ? std::min(count, fits) : fits;
-		}
-
-		n = std::max(1, std::min(n, 1000));
-		if(n > 1)
-		{
-			pixel_t width = std::max(0_px, (avail - gap * pixel_t((float) (n - 1))) / pixel_t((float) n));
-
-			if(src_el()->is_block_formatting_context())
-			{
-				fmt_ctx->clear_floats(-1);
-			}
-			else
-			{
-				fmt_ctx->clear_floats(self_size.context_idx);
-			}
-
-			fxw().m_span_width = avail;
-			_render_content(x, y, true, self_size.new_width(width + (static_cast<pixel_t>(self_size.width) - self_size.render_width)),
-			                fmt_ctx);
-			fxw().m_span_width = 0_px;
-			m_pos.width = avail;
-
-			pixel_t max_height = 0_px;
-			if(self_size.height.type == containing_block_context::cbc_value_type_absolute)
-			{
-				max_height = self_size.height.value - box_sizing_height();
-			}
-
-			layout_columns(m_pos.height, n, width, gap, max_height, css().get_column_fill() != column_fill_auto);
-			m_pos.height = fx().m_multicol->height;
-		}
+		fmt_ctx->clear_floats(-1);
+	}
+	else
+	{
+		fmt_ctx->clear_floats(self_size.context_idx);
 	}
 
+	fxw().m_span_width = avail;
+	_render_content(x, y, true, self_size.new_width(width + (static_cast<pixel_t>(self_size.width) - self_size.render_width)), fmt_ctx);
+	fxw().m_span_width = 0_px;
+	m_pos.width = avail;
+
+	pixel_t max_height = 0_px;
+	if(self_size.height.type == containing_block_context::cbc_value_type_absolute)
+	{
+		max_height = self_size.height.value - box_sizing_height();
+	}
+
+	layout_columns(m_pos.height, n, width, gap, max_height, css().get_column_fill() != column_fill_auto);
+	m_pos.height = fx().m_multicol->height;
+}
+
+void yurba::html::render_item_block::set_height(const containing_block_context& containing_block_size,
+                                                const containing_block_context& self_size, formatting_context* fmt_ctx)
+{
 	pixel_t auto_height = m_pos.height;
 	if(src_el()->is_block_formatting_context()) auto_height = std::max(auto_height, fmt_ctx->get_floats_height());
 
@@ -631,46 +571,13 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 
 	if(is_content_keyword(css().get_max_height())) m_pos.height = std::min(m_pos.height, auto_height);
 	if(is_content_keyword(css().get_min_height())) m_pos.height = std::max(m_pos.height, auto_height);
+}
 
-	// a text field is a block here whatever its display (element::create_render_item)
-	auto ctl = dynamic_cast<const el_control*>(src_el().get());
-	if(m_pos.height > content_height && is_button_like(src_el()) &&
-	   (is_one_of(css().get_display(), display_block, display_inline_block, display_list_item) || (ctl && ctl->is_text_field())))
-	{
-		m_content_shift = (m_pos.height - content_height) / 2;
-		for(const auto& child : m_children)
-			child->pos().y += m_content_shift;
-	}
-
-	// rtl flex: items are laid out from the left, then mirrored
-	if(css().get_direction() == direction_rtl && is_one_of(css().get_display(), display_flex, display_inline_flex))
-	{
-		for(const auto& child : m_children)
-		{
-			auto pos = child->src_el()->css().get_position();
-			if(pos == element_position_absolute || pos == element_position_fixed) continue;
-
-			pixel_t new_left = m_pos.width - child->right();
-			child->pos().x += new_left - child->left();
-		}
-	}
-
-	m_pos.move_to(x, y);
-	m_pos.x += content_offset_left();
-	m_pos.y += content_offset_top();
-
-	if(src_el()->css().get_display() == display_list_item)
-	{
-		std::string list_image = src_el()->css().get_list_style_image();
-		if(!list_image.empty())
-		{
-			size sz;
-			std::string list_image_baseurl = src_el()->css().get_list_style_image_baseurl();
-			src_el()->get_document()->container()->get_image_size(list_image.c_str(), list_image_baseurl.c_str(), sz);
-			m_pos.height = std::max(m_pos.height, sz.height);
-		}
-	}
-
+// content_width: the content's, before the width was set
+yurba::html::rendered_width yurba::html::render_item_block::outer_width(const containing_block_context& containing_block_size,
+                                                                        const containing_block_context& self_size, pixel_t ret_width,
+                                                                        pixel_t ret_min_width, pixel_t content_width)
+{
 	rendered_width ret;
 	pixel_t natural = ret_width;
 	if(css().get_width().is_predefined() && (containing_block_size.size_mode & containing_block_context::size_mode_content) != 0)
@@ -714,6 +621,287 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 	return ret;
 }
 
+yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, pixel_t y,
+                                                                    const containing_block_context& containing_block_size,
+                                                                    formatting_context* fmt_ctx, bool second_pass)
+{
+	containing_block_context self_size = calculate_containing_block_context(containing_block_size);
+	self_size.size_mode |= containing_block_size.size_mode & containing_block_context::size_mode_content;
+
+	// children that aren't re-rendered would keep the last layout's shift
+	if(m_content_shift != 0_px)
+	{
+		for(const auto& child : m_children)
+			child->pos().y -= m_content_shift;
+
+		m_content_shift = 0_px;
+	}
+
+	auto [ret_width, ret_min_width] = _render_content(x, y, second_pass, self_size, fmt_ctx);
+	if(css().get_line_clamp() > 0 || !m_clamp_marked.empty()) apply_line_clamp(self_size);
+	pixel_t content_height = m_pos.height;
+
+	// m_pos.height may already be the specified height
+	if(is_button_like(src_el()) && !m_children.empty() && !dynamic_cast<render_item_inline_context*>(this))
+	{
+		pixel_t bottom = 0_px;
+		for(const auto& child : m_children)
+		{
+			auto pos = child->src_el()->css().get_position();
+			if(pos == element_position_absolute || pos == element_position_fixed) continue;
+
+			bottom = std::max(bottom, child->bottom());
+		}
+
+		content_height = bottom;
+	}
+
+	if(src_el()->css().get_display() == display_list_item)
+	{
+		if(m_pos.height == 0_px)
+		{
+			m_pos.height = css().line_height().computed_value;
+		}
+	}
+
+	// An empty editing host keeps one line for the caret.
+	if(m_pos.height == 0_px && src_el()->get_attr("contenteditable") && src_el()->get_document()->editing_host(src_el()) == src_el())
+	{
+		m_pos.height = css().line_height().computed_value;
+	}
+
+	const pixel_t content_width = ret_width;
+
+	if(set_width(containing_block_size, self_size, ret_width) && !second_pass && !is_root())
+	{
+		if(src_el()->is_block_formatting_context())
+		{
+			fmt_ctx->clear_floats(-1);
+		}
+		else
+		{
+			fmt_ctx->clear_floats(self_size.context_idx);
+		}
+
+		// new_width() takes the box-sizing width
+		_render_content(x, y, true, self_size.new_width(m_pos.width + (static_cast<pixel_t>(self_size.width) - self_size.render_width)),
+		                fmt_ctx);
+	}
+
+	if(fx().m_multicol) fxw().m_multicol.reset();
+	if(css().is_multicol() && (containing_block_size.size_mode & containing_block_context::size_mode_content) == 0 && !is_root() &&
+	   !src_el()->is_replaced() && m_pos.width > 0_px)
+	{
+		render_columns(x, y, self_size, fmt_ctx);
+	}
+
+	set_height(containing_block_size, self_size, fmt_ctx);
+
+	// a text field is a block here whatever its display (element::create_render_item)
+	auto ctl = dynamic_cast<const el_control*>(src_el().get());
+	if(m_pos.height > content_height && is_button_like(src_el()) &&
+	   (is_one_of(css().get_display(), display_block, display_inline_block, display_list_item) || (ctl && ctl->is_text_field())))
+	{
+		m_content_shift = (m_pos.height - content_height) / 2;
+		for(const auto& child : m_children)
+			child->pos().y += m_content_shift;
+	}
+
+	// rtl flex: items are laid out from the left, then mirrored
+	if(css().get_direction() == direction_rtl && is_one_of(css().get_display(), display_flex, display_inline_flex))
+	{
+		for(const auto& child : m_children)
+		{
+			auto pos = child->src_el()->css().get_position();
+			if(pos == element_position_absolute || pos == element_position_fixed) continue;
+
+			pixel_t new_left = m_pos.width - child->right();
+			child->pos().x += new_left - child->left();
+		}
+	}
+
+	m_pos.move_to(x, y);
+	m_pos.x += content_offset_left();
+	m_pos.y += content_offset_top();
+
+	if(src_el()->css().get_display() == display_list_item)
+	{
+		std::string list_image = src_el()->css().get_list_style_image();
+		if(!list_image.empty())
+		{
+			size sz;
+			std::string list_image_baseurl = src_el()->css().get_list_style_image_baseurl();
+			src_el()->get_document()->container()->get_image_size(list_image.c_str(), list_image_baseurl.c_str(), sz);
+			m_pos.height = std::max(m_pos.height, sz.height);
+		}
+	}
+
+	return outer_width(containing_block_size, self_size, ret_width, ret_min_width, content_width);
+}
+
+struct yurba::html::render_item_block::line_clamp
+{
+		render_item_block& root;
+		const bool discard;
+		int remaining;
+
+		bool found = false;
+		bool more = false;
+		pixel_t bottom = 0_px;
+		std::vector<std::pair<std::shared_ptr<render_item>, pixel_t>> path;
+		std::vector<std::pair<std::shared_ptr<render_item>, pixel_t>> found_path;
+
+		// only collapsible white space and inline box edges
+		static bool phantom(line_box& lb);
+		static bool has_content(const std::shared_ptr<render_item>& box);
+		void mark(const std::shared_ptr<render_item>& ri, bool ellipsis);
+		// the line the clamp ends at
+		void end_at(const std::vector<std::unique_ptr<line_box>>& lbs, size_t i, pixel_t offset);
+		// offset: top of box's content box within this box's content
+		void walk(const std::shared_ptr<render_item>& box, pixel_t offset);
+};
+
+bool yurba::html::render_item_block::line_clamp::phantom(line_box& lb)
+{
+	if(lb.is_empty()) return true;
+
+	for(const auto& item : lb.items())
+	{
+		if(item->get_type() != line_box_item::type_text_part) continue;
+
+		const auto& src = item->get_el()->src_el();
+		if(item->get_el()->skip() && !item->get_el()->is_break()) continue;
+		if(!item->get_el()->is_white_space() || item->get_el()->is_break()) return false;
+		if(!is_one_of(src->css().get_white_space(), white_space_normal, white_space_nowrap, white_space_pre_line)) return false;
+	}
+
+	return true;
+}
+
+void yurba::html::render_item_block::line_clamp::mark(const std::shared_ptr<render_item>& ri, bool ellipsis)
+{
+	if(ellipsis)
+		ri->m_clamp_ellipsis = true;
+	else
+		ri->m_clamp_hidden = true;
+
+	root.m_clamp_marked.push_back(ri);
+}
+
+bool yurba::html::render_item_block::line_clamp::has_content(const std::shared_ptr<render_item>& box)
+{
+	if(auto* ic = dynamic_cast<render_item_inline_context*>(box.get()))
+	{
+		for(const auto& lb : ic->line_boxes())
+		{
+			if(!phantom(*lb)) return true;
+		}
+
+		return false;
+	}
+
+	if(box->src_el()->is_replaced() || box->src_el()->is_block_formatting_context()) return true;
+
+	for(const auto& child : box->children())
+	{
+		const auto& c = child->src_el()->css();
+		if(c.get_display() == display_none || c.get_position() == element_position_absolute || c.get_position() == element_position_fixed)
+		{
+			continue;
+		}
+
+		if(has_content(child)) return true;
+	}
+
+	return false;
+}
+
+void yurba::html::render_item_block::line_clamp::end_at(const std::vector<std::unique_ptr<line_box>>& lbs, size_t i, pixel_t offset)
+{
+	found = true;
+	bottom = offset + lbs[i]->bottom();
+	found_path = path;
+
+	std::shared_ptr<render_item> last;
+	for(const auto& item : lbs[i]->items())
+	{
+		if(item->get_type() != line_box_item::type_text_part) continue;
+		const auto& src = item->get_el()->src_el();
+		if(src->is_text() && !item->get_el()->is_white_space()) last = item->get_el();
+	}
+
+	bool lines_after = false;
+	for(size_t k = i + 1; k < lbs.size(); k++)
+		lines_after = lines_after || !phantom(*lbs[k]);
+
+	if(last && lines_after)
+	{
+		mark(last, true);
+		more = true;
+	}
+	else if(last)
+	{
+		root.m_clamp_last = last;
+	}
+}
+
+void yurba::html::render_item_block::line_clamp::walk(const std::shared_ptr<render_item>& box, pixel_t offset)
+{
+	if(auto* ic = dynamic_cast<render_item_inline_context*>(box.get()))
+	{
+		const auto& lbs = ic->line_boxes();
+		for(size_t i = 0; i < lbs.size(); i++)
+		{
+			if(phantom(*lbs[i])) continue;
+
+			if(found)
+			{
+				more = true;
+				if(!discard) return;
+
+				for(const auto& item : lbs[i]->items())
+					mark(item->get_el(), false);
+
+				continue;
+			}
+
+			if(--remaining > 0) continue;
+
+			end_at(lbs, i, offset);
+		}
+
+		return;
+	}
+
+	for(const auto& child : box->children())
+	{
+		const auto& c = child->src_el()->css();
+		if(c.get_display() == display_none || c.get_float() != float_none || c.get_position() == element_position_absolute ||
+		   c.get_position() == element_position_fixed)
+		{
+			continue;
+		}
+
+		if(found)
+		{
+			if(!has_content(child)) continue;
+
+			more = true;
+			if(!discard) return;
+
+			mark(child, false);
+			continue;
+		}
+
+		// a formatting context counts as one block, not by its lines
+		if(child->src_el()->is_block_formatting_context() || child->src_el()->is_replaced()) continue;
+
+		path.emplace_back(child, offset + child->pos().y);
+		walk(child, offset + child->pos().y);
+		path.pop_back();
+	}
+}
+
 // css-overflow-4 line-clamp; runs after the content layout, before the height is set
 void yurba::html::render_item_block::apply_line_clamp(const containing_block_context& self_size)
 {
@@ -730,170 +918,24 @@ void yurba::html::render_item_block::apply_line_clamp(const containing_block_con
 	const int lines = css().get_line_clamp();
 	if(lines <= 0 || src_el()->is_replaced() || css().is_multicol()) return;
 
-	// only collapsible white space and inline box edges
-	auto phantom = [](line_box& lb)
-	{
-		if(lb.is_empty()) return true;
-
-		for(const auto& item : lb.items())
-		{
-			if(item->get_type() != line_box_item::type_text_part) continue;
-
-			const auto& src = item->get_el()->src_el();
-			if(item->get_el()->skip() && !item->get_el()->is_break()) continue;
-			if(!item->get_el()->is_white_space() || item->get_el()->is_break()) return false;
-			if(!is_one_of(src->css().get_white_space(), white_space_normal, white_space_nowrap, white_space_pre_line)) return false;
-		}
-
-		return true;
-	};
-
-	const bool discard = css().line_clamp_discards();
-
-	int remaining = lines;
-	bool found = false;
-	bool more = false;
-	pixel_t bottom = 0_px;
-	std::vector<std::pair<std::shared_ptr<render_item>, pixel_t>> path;
-	std::vector<std::pair<std::shared_ptr<render_item>, pixel_t>> found_path;
-
-	auto mark = [&](const std::shared_ptr<render_item>& ri, bool ellipsis)
-	{
-		if(ellipsis)
-			ri->m_clamp_ellipsis = true;
-		else
-			ri->m_clamp_hidden = true;
-
-		m_clamp_marked.push_back(ri);
-	};
-
-	std::function<bool(const std::shared_ptr<render_item>&)> has_content = [&](const std::shared_ptr<render_item>& box)
-	{
-		if(auto* ic = dynamic_cast<render_item_inline_context*>(box.get()))
-		{
-			for(const auto& lb : ic->line_boxes())
-			{
-				if(!phantom(*lb)) return true;
-			}
-
-			return false;
-		}
-
-		if(box->src_el()->is_replaced() || box->src_el()->is_block_formatting_context()) return true;
-
-		for(const auto& child : box->children())
-		{
-			const auto& c = child->src_el()->css();
-			if(c.get_display() == display_none || c.get_position() == element_position_absolute ||
-			   c.get_position() == element_position_fixed)
-			{
-				continue;
-			}
-
-			if(has_content(child)) return true;
-		}
-
-		return false;
-	};
-
-	// offset: top of box's content box within this box's content
-	std::function<void(const std::shared_ptr<render_item>&, pixel_t)> walk = [&](const std::shared_ptr<render_item>& box, pixel_t offset)
-	{
-		if(auto* ic = dynamic_cast<render_item_inline_context*>(box.get()))
-		{
-			const auto& lbs = ic->line_boxes();
-			for(size_t i = 0; i < lbs.size(); i++)
-			{
-				if(phantom(*lbs[i])) continue;
-
-				if(found)
-				{
-					more = true;
-					if(!discard) return;
-
-					for(const auto& item : lbs[i]->items())
-						mark(item->get_el(), false);
-
-					continue;
-				}
-
-				if(--remaining > 0) continue;
-
-				found = true;
-				bottom = offset + lbs[i]->bottom();
-				found_path = path;
-
-				std::shared_ptr<render_item> last;
-				for(const auto& item : lbs[i]->items())
-				{
-					if(item->get_type() != line_box_item::type_text_part) continue;
-					const auto& src = item->get_el()->src_el();
-					if(src->is_text() && !item->get_el()->is_white_space()) last = item->get_el();
-				}
-
-				bool lines_after = false;
-				for(size_t k = i + 1; k < lbs.size(); k++)
-					lines_after = lines_after || !phantom(*lbs[k]);
-
-				if(last && lines_after)
-				{
-					mark(last, true);
-					more = true;
-				}
-				else if(last)
-				{
-					m_clamp_last = last;
-				}
-			}
-
-			return;
-		}
-
-		for(const auto& child : box->children())
-		{
-			const auto& c = child->src_el()->css();
-			if(c.get_display() == display_none || c.get_float() != float_none || c.get_position() == element_position_absolute ||
-			   c.get_position() == element_position_fixed)
-			{
-				continue;
-			}
-
-			if(found)
-			{
-				if(!has_content(child)) continue;
-
-				more = true;
-				if(!discard) return;
-
-				mark(child, false);
-				continue;
-			}
-
-			// a formatting context counts as one block, not by its lines
-			if(child->src_el()->is_block_formatting_context() || child->src_el()->is_replaced()) continue;
-
-			path.emplace_back(child, offset + child->pos().y);
-			walk(child, offset + child->pos().y);
-			path.pop_back();
-		}
-	};
+	line_clamp clamp{*this, css().line_clamp_discards(), lines};
 
 	m_clamp_last.reset();
-	walk(shared_from_this(), 0_px);
-	if(!found) return;
+	clamp.walk(shared_from_this(), 0_px);
+	if(!clamp.found) return;
 
-	if(more)
+	if(clamp.more)
 	{
-		if(auto last = m_clamp_last.lock()) mark(last, true);
+		if(auto last = m_clamp_last.lock()) clamp.mark(last, true);
 	}
 
 	m_clamp_last.reset();
-	if(self_size.height.type == containing_block_context::cbc_value_type_auto && more)
+	if(self_size.height.type == containing_block_context::cbc_value_type_auto && clamp.more)
 	{
-		m_pos.height = bottom;
-		for(auto& [box, top] : found_path)
+		m_pos.height = clamp.bottom;
+		for(auto& [box, top] : clamp.found_path)
 		{
-			if(box->css().get_height().is_predefined()) box->pos().height = std::max(0_px, bottom - top);
+			if(box->css().get_height().is_predefined()) box->pos().height = std::max(0_px, clamp.bottom - top);
 		}
 	}
 }

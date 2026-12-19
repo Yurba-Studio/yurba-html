@@ -49,250 +49,457 @@ namespace yurba::html
 		}
 	}
 
+	struct html_tag::background_painter
+	{
+			html_tag& self;
+			uint_ptr hdc;
+			pixel_t x;
+			pixel_t y;
+			const position* clip;
+			const std::shared_ptr<render_item>& ri;
+			bool economy;
+			double dpr;
+
+			void draw_inline_box(const position& box_, bool first, bool last);
+			position outer_bounds(const position& border_box) const;
+			void draw_shadows(const position& border_box, const border_radiuses& outer_radius, bool inset);
+			void draw_layers(const background* bg, const position& pos);
+			void draw_box();
+	};
+
+	void html_tag::background_painter::draw_inline_box(const position& box_, bool first, bool last)
+	{
+		first = first && !ri->no_start_edge();
+		last = last && !ri->no_end_edge();
+		const background* bg = economy ? nullptr : self.get_background();
+
+		position content_box;
+		position box = box_;
+		box.x += x;
+		box.y += y;
+
+		if(box.does_intersect(clip))
+		{
+			content_box = box;
+			content_box -= ri->get_borders();
+			content_box -= ri->get_paddings();
+
+			css_borders bdr;
+
+			if(first)
+			{
+				bdr.radius.bottom_left_x = self.css().get_borders().radius.bottom_left_x;
+				bdr.radius.bottom_left_y = self.css().get_borders().radius.bottom_left_y;
+				bdr.radius.top_left_x = self.css().get_borders().radius.top_left_x;
+				bdr.radius.top_left_y = self.css().get_borders().radius.top_left_y;
+			}
+
+			if(last)
+			{
+				bdr.radius.bottom_right_x = self.css().get_borders().radius.bottom_right_x;
+				bdr.radius.bottom_right_y = self.css().get_borders().radius.bottom_right_y;
+				bdr.radius.top_right_x = self.css().get_borders().radius.top_right_x;
+				bdr.radius.top_right_y = self.css().get_borders().radius.top_right_y;
+			}
+
+			bdr.top = self.css().get_borders().top;
+			bdr.bottom = self.css().get_borders().bottom;
+			if(first)
+			{
+				bdr.left = self.css().get_borders().left;
+			}
+			if(last)
+			{
+				bdr.right = self.css().get_borders().right;
+			}
+
+			if(bg)
+			{
+				int num_layers = bg->get_layers_number();
+				std::vector<std::pair<int, background_layer>> text_layers;
+				for(int i = num_layers - 1; i >= 0; i--)
+				{
+					background_layer layer;
+					layer.image_rendering = self.css().get_image_rendering();
+
+					if(!bg->get_layer(i, content_box, &self, ri, layer))
+					{
+						continue;
+					}
+
+					layer.border_radius = bdr.radius.calc_percents(box.width, box.height);
+
+					layer.border_box.round(dpr);
+					layer.clip_box.round(dpr);
+					layer.origin_box.round(dpr);
+					self.avoid_background_bleed(layer, ri);
+
+					if(layer.clip_text)
+					{
+						text_layers.emplace_back(i, layer);
+						continue;
+					}
+
+					bg->draw_layer(hdc, i, layer, self.get_document()->container());
+				}
+
+				if(!text_layers.empty())
+				{
+					self.draw_text_clipped_background(hdc, x, y, clip, ri, bg, text_layers);
+				}
+			}
+
+			if(bdr.is_visible())
+			{
+				borders b = bdr;
+				b.radius = bdr.radius.calc_percents(box.width, box.height);
+				box.round(dpr);
+				self.get_document()->container()->draw_borders(hdc, b, box, false);
+			}
+		}
+	}
+
+	// the border box with the outer shadows and border-image-outset, which can reach into the clip
+	position html_tag::background_painter::outer_bounds(const position& border_box) const
+	{
+		position shadow_bounds = border_box;
+
+		if(self.css().get_border_image().is_set())
+		{
+			shadow_bounds = border_image_area(self.css().get_border_image(), border_box, ri->get_borders());
+		}
+
+		for(const auto& sh : self.css().get_box_shadows())
+		{
+			if(sh.inset) continue;
+
+			pixel_t extent = sh.blur.calc_percent(0_px) + sh.spread.calc_percent(0_px);
+			position b = border_box;
+			b.x += sh.x.calc_percent(0_px) - extent;
+			b.y += sh.y.calc_percent(0_px) - extent;
+			b.width += extent * 2_px;
+			b.height += extent * 2_px;
+
+			shadow_bounds.x = std::min(shadow_bounds.x, b.x);
+			shadow_bounds.y = std::min(shadow_bounds.y, b.y);
+			pixel_t right = std::max(shadow_bounds.right(), b.right());
+			pixel_t bottom = std::max(shadow_bounds.bottom(), b.bottom());
+			shadow_bounds.width = right - shadow_bounds.x;
+			shadow_bounds.height = bottom - shadow_bounds.y;
+		}
+
+		return shadow_bounds;
+	}
+
+	void html_tag::background_painter::draw_shadows(const position& border_box, const border_radiuses& outer_radius, bool inset)
+	{
+		const auto& shadows = self.css().get_box_shadows();
+		for(auto it = shadows.rbegin(); it != shadows.rend(); ++it)
+		{
+			if(it->inset != inset) continue;
+
+			box_shadow sh;
+			sh.x = it->x.calc_percent(0_px);
+			sh.y = it->y.calc_percent(0_px);
+			sh.blur = it->blur.calc_percent(0_px);
+			sh.spread = it->spread.calc_percent(0_px);
+			sh.color = it->color;
+			sh.inset = inset;
+
+			if(sh.color.alpha == 0) continue;
+
+			if(inset)
+			{
+				position padding_box = border_box;
+				padding_box -= ri->get_borders();
+				border_radiuses radius = outer_radius;
+				radius -= ri->get_borders();
+
+				self.get_document()->container()->draw_box_shadow(hdc, sh, padding_box, radius);
+			}
+			else
+			{
+				self.get_document()->container()->draw_box_shadow(hdc, sh, border_box, outer_radius);
+			}
+		}
+	}
+
+	void html_tag::background_painter::draw_layers(const background* bg, const position& pos)
+	{
+		int num_layers = bg->get_layers_number();
+		std::vector<std::pair<int, background_layer>> text_layers;
+		for(int i = num_layers - 1; i >= 0; i--)
+		{
+			background_layer layer;
+			layer.image_rendering = self.css().get_image_rendering();
+
+			if(!bg->get_layer(i, pos, &self, ri, layer))
+			{
+				continue;
+			}
+
+			// a parentless stale pseudo-element isn't the root
+			if(self.is_root() && (clip != nullptr) && self.get_document()->root().get() == &self)
+			{
+				layer.clip_box = *clip;
+				layer.border_box = *clip;
+			}
+
+			layer.border_box.round(dpr);
+			layer.clip_box.round(dpr);
+			layer.origin_box.round(dpr);
+			self.avoid_background_bleed(layer, ri);
+
+			if(layer.clip_text)
+			{
+				text_layers.emplace_back(i, layer);
+				continue;
+			}
+
+			bg->draw_layer(hdc, i, layer, self.get_document()->container());
+		}
+
+		if(!text_layers.empty())
+		{
+			self.draw_text_clipped_background(hdc, x, y, clip, ri, bg, text_layers);
+		}
+	}
+
+	void html_tag::background_painter::draw_box()
+	{
+		position pos = ri->pos();
+		pos.x += x;
+		pos.y += y;
+
+		position border_box = pos;
+		border_box += ri->get_paddings();
+		border_box += ri->get_borders();
+
+		const auto& shadows = self.css().get_box_shadows();
+		if(outer_bounds(border_box).does_intersect(clip) || self.is_root())
+		{
+			auto v_offset = ri->get_draw_vertical_offset();
+			pos.y += v_offset;
+			pos.height -= v_offset;
+
+			border_radiuses outer_radius = self.css().get_borders().radius.calc_percents(border_box.width, border_box.height);
+
+			if(!shadows.empty() && !economy)
+			{
+				draw_shadows(border_box, outer_radius, false);
+			}
+
+			const background* bg = economy ? nullptr : self.get_background();
+			if(bg) draw_layers(bg, pos);
+
+			if(!shadows.empty() && !economy)
+			{
+				draw_shadows(border_box, outer_radius, true);
+			}
+
+			borders bdr = self.css().get_borders();
+			// border styles are drawn until the border-image loads
+			bool image_drawn = self.css().get_border_image().is_set() &&
+			                   draw_border_image(hdc, self.css().get_border_image(), border_box, ri->get_borders(),
+			                                     self.css().get_image_rendering(), self.get_document()->container());
+
+			if(!image_drawn && bdr.is_visible())
+			{
+				border_box.round(dpr);
+				bdr.radius = self.css().get_borders().radius.calc_percents(border_box.width, border_box.height);
+				self.get_document()->container()->draw_borders(hdc, bdr, border_box, self.is_root());
+			}
+		}
+	}
+
 	void html::html_tag::draw_background(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const std::shared_ptr<render_item>& ri)
 	{
 		bool economy = get_document()->print_economy() && css().get_print_color_adjust() != print_color_adjust_exact;
 		const double dpr = device_pixel_ratio();
 
+		background_painter painter{*this, hdc, x, y, clip, ri, economy, dpr};
+
 		auto inline_processed = ri->for_inline_boxes(
-			[&](const position& box_, bool first, bool last)
+			[&](const position& box, bool first, bool last)
 			{
-				first = first && !ri->no_start_edge();
-				last = last && !ri->no_end_edge();
-				const background* bg = economy ? nullptr : get_background();
-
-				position content_box;
-				position box = box_;
-				box.x += x;
-				box.y += y;
-
-				if(box.does_intersect(clip))
-				{
-					content_box = box;
-					content_box -= ri->get_borders();
-					content_box -= ri->get_paddings();
-
-					css_borders bdr;
-
-					if(first)
-					{
-						bdr.radius.bottom_left_x = css().get_borders().radius.bottom_left_x;
-						bdr.radius.bottom_left_y = css().get_borders().radius.bottom_left_y;
-						bdr.radius.top_left_x = css().get_borders().radius.top_left_x;
-						bdr.radius.top_left_y = css().get_borders().radius.top_left_y;
-					}
-
-					if(last)
-					{
-						bdr.radius.bottom_right_x = css().get_borders().radius.bottom_right_x;
-						bdr.radius.bottom_right_y = css().get_borders().radius.bottom_right_y;
-						bdr.radius.top_right_x = css().get_borders().radius.top_right_x;
-						bdr.radius.top_right_y = css().get_borders().radius.top_right_y;
-					}
-
-					bdr.top = css().get_borders().top;
-					bdr.bottom = css().get_borders().bottom;
-					if(first)
-					{
-						bdr.left = css().get_borders().left;
-					}
-					if(last)
-					{
-						bdr.right = css().get_borders().right;
-					}
-
-					if(bg)
-					{
-						int num_layers = bg->get_layers_number();
-						std::vector<std::pair<int, background_layer>> text_layers;
-						for(int i = num_layers - 1; i >= 0; i--)
-						{
-							background_layer layer;
-							layer.image_rendering = css().get_image_rendering();
-
-							if(!bg->get_layer(i, content_box, this, ri, layer))
-							{
-								continue;
-							}
-
-							layer.border_radius = bdr.radius.calc_percents(box.width, box.height);
-
-							layer.border_box.round(dpr);
-							layer.clip_box.round(dpr);
-							layer.origin_box.round(dpr);
-							avoid_background_bleed(layer, ri);
-
-							if(layer.clip_text)
-							{
-								text_layers.emplace_back(i, layer);
-								continue;
-							}
-
-							bg->draw_layer(hdc, i, layer, get_document()->container());
-						}
-
-						if(!text_layers.empty())
-						{
-							draw_text_clipped_background(hdc, x, y, clip, ri, bg, text_layers);
-						}
-					}
-
-					if(bdr.is_visible())
-					{
-						borders b = bdr;
-						b.radius = bdr.radius.calc_percents(box.width, box.height);
-						box.round(dpr);
-						get_document()->container()->draw_borders(hdc, b, box, false);
-					}
-				}
-
+				painter.draw_inline_box(box, first, last);
 				return true;
 			});
 
-		if(!inline_processed)
-		{
-			position pos = ri->pos();
-			pos.x += x;
-			pos.y += y;
+		if(!inline_processed) painter.draw_box();
+	}
 
+	void html_tag::draw_text_clipped_background(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip,
+	                                            const std::shared_ptr<render_item>& ri, const background* bg,
+	                                            const std::vector<std::pair<int, background_layer>>& layers)
+	{
+		document::ptr doc = get_document();
+		document_container* container = doc->container();
+		if(doc->text_mask_mode()) return;
+
+		position bounds = layers.front().second.clip_box;
+		for(const auto& layer : layers)
+		{
+			const position& b = layer.second.clip_box;
+			pixel_t right = std::max(bounds.right(), b.right());
+			pixel_t bottom = std::max(bounds.bottom(), b.bottom());
+			bounds.x = std::min(bounds.x, b.x);
+			bounds.y = std::min(bounds.y, b.y);
+			bounds.width = right - bounds.x;
+			bounds.height = bottom - bounds.y;
+		}
+
+		container->push_layer(hdc, 1.0f, nullptr, true, &bounds);
+		for(const auto& layer : layers)
+		{
+			bg->draw_layer(hdc, layer.first, layer.second, container);
+		}
+
+		container->begin_mask(hdc);
+		bool old_mode = doc->set_text_mask_mode(true);
+		ri->draw_stacking_context(hdc, x, y, clip, ri->creates_stacking_context());
+		doc->set_text_mask_mode(old_mode);
+		container->pop_layer(hdc);
+	}
+
+	void html::html_tag::draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const std::shared_ptr<render_item>& ri)
+	{
+		if(get_document()->text_mask_mode()) return;
+
+		position pos = ri->pos();
+		pos.x += x;
+		pos.y += y;
+
+		draw_background(hdc, x, y, clip, ri);
+
+		if(css().get_display() == display_list_item &&
+		   (css().get_list_style_type() != list_style_type_none || css().get_list_style_image() != ""))
+		{
+			if(css().get_overflow() > overflow_visible)
+			{
+				position border_box = pos;
+				border_box += ri->get_paddings();
+				border_box += ri->get_borders();
+
+				border_radiuses bdr_radius = css().get_borders().radius.calc_percents(border_box.width, border_box.height);
+
+				bdr_radius -= ri->get_borders();
+				bdr_radius -= ri->get_paddings();
+
+				get_document()->container()->set_clip(pos, bdr_radius);
+			}
+
+			draw_list_marker(hdc, pos, ri);
+
+			if(css().get_overflow() > overflow_visible)
+			{
+				get_document()->container()->del_clip();
+			}
+		}
+
+		if(css().get_outline_style() != border_style_none && css().get_outline_width().val() > 0)
+		{
 			position border_box = pos;
 			border_box += ri->get_paddings();
 			border_box += ri->get_borders();
 
-			// outer shadows and border-image-outset can reach into the clip
-			const auto& shadows = css().get_box_shadows();
-			position shadow_bounds = border_box;
+			web_color color = css().get_outline_color();
+			if(color.is_current_color) color = css().get_color();
+			const pixel_t offset = static_cast<pixel_t>(css().get_outline_offset().val());
 
-			if(css().get_border_image().is_set())
+			// a ring of the given width whose outer edge is grow outside the border box
+			auto ring = [&](pixel_t grow, pixel_t width, border_style style, web_color c)
 			{
-				shadow_bounds = border_image_area(css().get_border_image(), border_box, ri->get_borders());
-			}
-
-			for(const auto& sh : shadows)
-			{
-				if(sh.inset) continue;
-
-				pixel_t extent = sh.blur.calc_percent(0_px) + sh.spread.calc_percent(0_px);
-				position b = border_box;
-				b.x += sh.x.calc_percent(0_px) - extent;
-				b.y += sh.y.calc_percent(0_px) - extent;
-				b.width += extent * 2_px;
-				b.height += extent * 2_px;
-
-				shadow_bounds.x = std::min(shadow_bounds.x, b.x);
-				shadow_bounds.y = std::min(shadow_bounds.y, b.y);
-				pixel_t right = std::max(shadow_bounds.right(), b.right());
-				pixel_t bottom = std::max(shadow_bounds.bottom(), b.bottom());
-				shadow_bounds.width = right - shadow_bounds.x;
-				shadow_bounds.height = bottom - shadow_bounds.y;
-			}
-
-			if(shadow_bounds.does_intersect(clip) || is_root())
-			{
-				auto v_offset = ri->get_draw_vertical_offset();
-				pos.y += v_offset;
-				pos.height -= v_offset;
-
-				border_radiuses outer_radius = css().get_borders().radius.calc_percents(border_box.width, border_box.height);
-
-				auto draw_shadows = [&](bool inset)
+				position box = border_box;
+				// rounded corners grow by the offset and width; square ones stay square
+				border_radiuses radius = css().get_borders().radius.calc_percents(box.width, box.height);
+				auto grow_corner = [grow](pixel_t& r)
 				{
-					for(auto it = shadows.rbegin(); it != shadows.rend(); ++it)
-					{
-						if(it->inset != inset) continue;
-
-						box_shadow sh;
-						sh.x = it->x.calc_percent(0_px);
-						sh.y = it->y.calc_percent(0_px);
-						sh.blur = it->blur.calc_percent(0_px);
-						sh.spread = it->spread.calc_percent(0_px);
-						sh.color = it->color;
-						sh.inset = inset;
-
-						if(sh.color.alpha == 0) continue;
-
-						if(inset)
-						{
-							position padding_box = border_box;
-							padding_box -= ri->get_borders();
-							border_radiuses radius = outer_radius;
-							radius -= ri->get_borders();
-
-							get_document()->container()->draw_box_shadow(hdc, sh, padding_box, radius);
-						}
-						else
-						{
-							get_document()->container()->draw_box_shadow(hdc, sh, border_box, outer_radius);
-						}
-					}
+					if(r > 0_px) r = std::max(0_px, r + grow);
 				};
 
-				if(!shadows.empty() && !economy)
-				{
-					draw_shadows(false);
-				}
+				grow_corner(radius.top_left_x);
+				grow_corner(radius.top_left_y);
+				grow_corner(radius.top_right_x);
+				grow_corner(radius.top_right_y);
+				grow_corner(radius.bottom_right_x);
+				grow_corner(radius.bottom_right_y);
+				grow_corner(radius.bottom_left_x);
+				grow_corner(radius.bottom_left_y);
 
-				const background* bg = economy ? nullptr : get_background();
-				if(bg)
+				box.x -= grow;
+				box.y -= grow;
+				box.width += grow * 2;
+				box.height += grow * 2;
+				box.round(device_pixel_ratio());
+
+				border side;
+				side.width = width;
+				side.style = style;
+				side.color = c;
+
+				borders outline;
+				outline.left = outline.top = outline.right = outline.bottom = side;
+				outline.radius = radius;
+
+				get_document()->container()->draw_borders(hdc, outline, box, false);
+			};
+
+			if(css().get_outline_style() == outline_style_auto)
+			{
+				// Chrome's focus ring: 2px of the colour outside 1px of white, whatever the width
+				ring(offset + 1_px, 1_px, border_style_solid, web_color(255, 255, 255));
+				ring(offset + 3_px, 2_px, border_style_solid, color);
+			}
+			else
+			{
+				const pixel_t width = static_cast<pixel_t>(css().get_outline_width().val());
+				ring(offset + width, width, static_cast<border_style>(css().get_outline_style()), color);
+			}
+		}
+	}
+
+	const html::background* html::html_tag::get_background(bool own_only)
+	{
+		if(own_only)
+		{
+			if(css().get_bg().is_empty())
+			{
+				return nullptr;
+			}
+
+			return &css().get_bg();
+		}
+
+		if(css().get_bg().is_empty())
+		{
+			if(is_root())
+			{
+				for(const auto& el : m_children)
 				{
-					int num_layers = bg->get_layers_number();
-					std::vector<std::pair<int, background_layer>> text_layers;
-					for(int i = num_layers - 1; i >= 0; i--)
+					if(el->is_body())
 					{
-						background_layer layer;
-						layer.image_rendering = css().get_image_rendering();
-
-						if(!bg->get_layer(i, pos, this, ri, layer))
-						{
-							continue;
-						}
-
-						// a parentless stale pseudo-element isn't the root
-						if(is_root() && (clip != nullptr) && get_document()->root().get() == this)
-						{
-							layer.clip_box = *clip;
-							layer.border_box = *clip;
-						}
-
-						layer.border_box.round(dpr);
-						layer.clip_box.round(dpr);
-						layer.origin_box.round(dpr);
-						avoid_background_bleed(layer, ri);
-
-						if(layer.clip_text)
-						{
-							text_layers.emplace_back(i, layer);
-							continue;
-						}
-
-						bg->draw_layer(hdc, i, layer, get_document()->container());
-					}
-
-					if(!text_layers.empty())
-					{
-						draw_text_clipped_background(hdc, x, y, clip, ri, bg, text_layers);
+						return el->get_background(true);
 					}
 				}
+			}
 
-				if(!shadows.empty() && !economy)
+			return nullptr;
+		}
+
+		if(is_body())
+		{
+			element::ptr el_parent = parent();
+			if(el_parent)
+			{
+				if(!el_parent->get_background(true))
 				{
-					draw_shadows(true);
-				}
-
-				borders bdr = css().get_borders();
-				// border styles are drawn until the border-image loads
-				bool image_drawn =
-					css().get_border_image().is_set() && draw_border_image(hdc, css().get_border_image(), border_box, ri->get_borders(),
-				                                                           css().get_image_rendering(), get_document()->container());
-
-				if(!image_drawn && bdr.is_visible())
-				{
-					border_box.round(dpr);
-					bdr.radius = css().get_borders().radius.calc_percents(border_box.width, border_box.height);
-					get_document()->container()->draw_borders(hdc, bdr, border_box, is_root());
+					return nullptr;
 				}
 			}
 		}
+
+		return &css().get_bg();
 	}
 
 	void html::html_tag::draw_list_marker(uint_ptr hdc, const position& pos, const std::shared_ptr<render_item>& ri)

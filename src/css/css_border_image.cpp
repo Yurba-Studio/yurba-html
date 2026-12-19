@@ -264,6 +264,48 @@ namespace yurba::html
 			if(o.units() == css_units_none && !o.calc()) return o.val() * (float) border;
 			return (float) o.calc_percent(0_px);
 		}
+
+		struct tile_painter
+		{
+				uint_ptr hdc;
+				const css_border_image& bi;
+				float iw;
+				float ih;
+				int image_rendering;
+				document_container* container;
+				background bg;
+
+				void draw(const position& src, const position& dst, const position& clip) const
+				{
+					if(src.width <= 0_px || src.height <= 0_px || dst.width <= 0_px || dst.height <= 0_px) return;
+					if(bi.source.type == image::type_url)
+					{
+						container->draw_image_slice(hdc, bi.source.url, bi.baseurl, src, dst, clip, image_rendering);
+						return;
+					}
+
+					float kx = (float) dst.width / (float) src.width;
+					float ky = (float) dst.height / (float) src.height;
+
+					// draw at image size, then scale, so the gradient keeps its angle
+					position c = clip.intersect(dst);
+					if(c.width <= 0_px || c.height <= 0_px) return;
+
+					transform_matrix t(kx, 0, 0, ky, (float) dst.x - (float) src.x * kx, (float) dst.y - (float) src.y * ky);
+					background_layer layer;
+					layer.image_rendering = image_rendering;
+					layer.repeat = background_repeat_no_repeat;
+					layer.origin_box = position(0, 0, iw, ih);
+					layer.clip_box =
+						position((float) src.x + ((float) c.x - (float) dst.x) / kx, (float) src.y + ((float) c.y - (float) dst.y) / ky,
+					             (float) c.width / kx, (float) c.height / ky);
+					layer.border_box = layer.clip_box;
+
+					container->push_layer(hdc, 1.0f, &t, false);
+					bg.draw_layer(hdc, 0, layer, container);
+					container->pop_layer(hdc);
+				}
+		};
 	} // namespace
 
 	position border_image_area(const css_border_image& bi, const position& border_box, const margins& borders)
@@ -338,40 +380,10 @@ namespace yurba::html
 		bool mid_x = SX[2] > SX[1];
 		bool mid_y = SY[2] > SY[1];
 
-		background bg;
-		bg.m_image = {bi.source};
-		bg.m_baseurl = bi.baseurl;
-		bg.m_color = web_color::transparent;
-
-		auto draw_tile = [&](const position& src, const position& dst, const position& clip)
-		{
-			if(src.width <= 0_px || src.height <= 0_px || dst.width <= 0_px || dst.height <= 0_px) return;
-			if(bi.source.type == image::type_url)
-			{
-				container->draw_image_slice(hdc, bi.source.url, bi.baseurl, src, dst, clip, image_rendering);
-				return;
-			}
-
-			float kx = (float) dst.width / (float) src.width;
-			float ky = (float) dst.height / (float) src.height;
-
-			// draw at image size, then scale, so the gradient keeps its angle
-			position c = clip.intersect(dst);
-			if(c.width <= 0_px || c.height <= 0_px) return;
-
-			transform_matrix t(kx, 0, 0, ky, (float) dst.x - (float) src.x * kx, (float) dst.y - (float) src.y * ky);
-			background_layer layer;
-			layer.image_rendering = image_rendering;
-			layer.repeat = background_repeat_no_repeat;
-			layer.origin_box = position(0, 0, iw, ih);
-			layer.clip_box = position((float) src.x + ((float) c.x - (float) dst.x) / kx,
-			                          (float) src.y + ((float) c.y - (float) dst.y) / ky, (float) c.width / kx, (float) c.height / ky);
-			layer.border_box = layer.clip_box;
-
-			container->push_layer(hdc, 1.0f, &t, false);
-			bg.draw_layer(hdc, 0, layer, container);
-			container->pop_layer(hdc);
-		};
+		tile_painter painter{hdc, bi, iw, ih, image_rendering, container};
+		painter.bg.m_image = {bi.source};
+		painter.bg.m_baseurl = bi.baseurl;
+		painter.bg.m_color = web_color::transparent;
 
 		std::vector<std::pair<float, float>> tx;
 		std::vector<std::pair<float, float>> ty;
@@ -390,7 +402,7 @@ namespace yurba::html
 				if(src.width <= 0_px || src.height <= 0_px || dst.width <= 0_px || dst.height <= 0_px) continue;
 				if(ix != 1 && iy != 1)
 				{
-					draw_tile(src, dst, dst); // corners are stretched
+					painter.draw(src, dst, dst); // corners are stretched
 					continue;
 				}
 
@@ -443,7 +455,7 @@ namespace yurba::html
 						float y0 = std::round((float) dst.y + yy.first);
 						float y1 = std::round((float) dst.y + yy.first + yy.second);
 						position tile(x0, y0, x1 - x0, y1 - y0);
-						draw_tile(src, tile, dst);
+						painter.draw(src, tile, dst);
 					}
 				}
 			}

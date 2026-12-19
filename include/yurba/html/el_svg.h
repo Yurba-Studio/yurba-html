@@ -50,7 +50,7 @@ namespace yurba::html
 					const element* el = nullptr;
 					size_t begin = 0;
 					size_t end = 0;
-					// its elements' indexes in the SVG's preorder, see number_svg() in el_svg.cpp
+					// its elements' indexes in the SVG's preorder, see number_svg() in el_svg_markup.cpp
 					size_t first = 0;
 					size_t last = 0;
 					bool definitions = false; // draws nothing itself: defs, gradients, style...

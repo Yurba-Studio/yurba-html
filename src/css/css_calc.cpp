@@ -445,6 +445,171 @@ namespace yurba::html
 		return true;
 	}
 
+	calc_expr::ptr calc_expr::parse_anchor(const css_token_vector& args, bool size)
+	{
+		auto ret = std::make_shared<calc_expr>(size ? k_anchor_size : k_anchor);
+		ret->m_type = t_length;
+
+		size_t i = 0;
+		bool side = false;
+		for(; i < args.size() && args[i].type != COMMA; i++)
+		{
+			const auto& t = args[i];
+			if(t.type == WHITESPACE) continue;
+			if(t.type == IDENT && t.name().starts_with("--") && ret->m_anchor_name.empty())
+			{
+				ret->m_anchor_name = t.name();
+				continue;
+			}
+			if(size)
+			{
+				if(t.type != IDENT) return nullptr;
+
+				std::string k = lowcase(t.name());
+				if(k == "width" || k == "inline" || k == "self-inline")
+					ret->m_anchor_size = az_width;
+				else if(k == "height" || k == "block" || k == "self-block")
+					ret->m_anchor_size = az_height;
+				else
+					return nullptr;
+				continue;
+			}
+
+			if(side) return nullptr;
+
+			side = true;
+			if(t.type == PERCENTAGE)
+			{
+				ret->m_anchor_side = as_percent;
+				ret->m_anchor_percent = t.n.number;
+				continue;
+			}
+			if(t.type != IDENT) return nullptr;
+
+			std::string k = lowcase(t.name());
+			if(k == "top")
+				ret->m_anchor_side = as_top;
+			else if(k == "bottom")
+				ret->m_anchor_side = as_bottom;
+			else if(k == "left")
+				ret->m_anchor_side = as_left;
+			else if(k == "right")
+				ret->m_anchor_side = as_right;
+			else if(k == "center")
+				ret->m_anchor_side = as_center;
+			else if(k == "start" || k == "self-start")
+				ret->m_anchor_side = as_start;
+			else if(k == "end" || k == "self-end")
+				ret->m_anchor_side = as_end;
+			else if(k == "inside")
+				ret->m_anchor_side = as_inside;
+			else if(k == "outside")
+				ret->m_anchor_side = as_outside;
+			else
+				return nullptr;
+		}
+
+		if(!size && !side) return nullptr;
+		if(i < args.size())
+		{
+			css_token_vector rest(args.begin() + i + 1, args.end());
+			calc_parser fb(rest);
+			auto fallback = fb.parse_sum();
+			fb.skip_ws();
+			if(!fallback || !fb.at_end() || fallback->m_type != t_length) return nullptr;
+
+			ret->m_args.push_back(fallback);
+		}
+
+		return ret;
+	}
+
+	static bool function_kind(const std::string& fn, calc_expr::kind_t& kind)
+	{
+		if(fn == "min")
+			kind = calc_expr::k_min;
+		else if(fn == "max")
+			kind = calc_expr::k_max;
+		else if(fn == "clamp")
+			kind = calc_expr::k_clamp;
+		else if(fn == "round")
+			kind = calc_expr::k_round_nearest;
+		else if(fn == "mod")
+			kind = calc_expr::k_mod;
+		else if(fn == "rem")
+			kind = calc_expr::k_rem;
+		else if(fn == "abs")
+			kind = calc_expr::k_abs;
+		else if(fn == "sign")
+			kind = calc_expr::k_sign;
+		else if(fn == "sin")
+			kind = calc_expr::k_sin;
+		else if(fn == "cos")
+			kind = calc_expr::k_cos;
+		else if(fn == "tan")
+			kind = calc_expr::k_tan;
+		else if(fn == "pow")
+			kind = calc_expr::k_pow;
+		else if(fn == "sqrt")
+			kind = calc_expr::k_sqrt;
+		else if(fn == "exp")
+			kind = calc_expr::k_exp;
+		else if(fn == "log")
+			kind = calc_expr::k_log;
+		else if(fn == "hypot")
+			kind = calc_expr::k_hypot;
+		else
+			return false;
+
+		return true;
+	}
+
+	static bool valid_arguments(calc_expr::kind_t kind, const std::vector<calc_expr::ptr>& args)
+	{
+		const size_t n = args.size();
+		switch(kind)
+		{
+		case calc_expr::k_clamp:
+			if(n != 3) return false;
+			break;
+
+		case calc_expr::k_round_nearest:
+		case calc_expr::k_round_up:
+		case calc_expr::k_round_down:
+		case calc_expr::k_round_zero:
+			if(n != 1 && n != 2) return false;
+
+			// B defaults to 1, so A must be a number
+			if(n == 1 && args[0]->type() != calc_expr::t_number) return false;
+			break;
+
+		case calc_expr::k_mod:
+		case calc_expr::k_rem:
+		case calc_expr::k_pow:
+			if(n != 2) return false;
+			break;
+
+		case calc_expr::k_log:
+			if(n != 1 && n != 2) return false;
+			break;
+
+		case calc_expr::k_abs:
+		case calc_expr::k_sign:
+		case calc_expr::k_sin:
+		case calc_expr::k_cos:
+		case calc_expr::k_tan:
+		case calc_expr::k_sqrt:
+		case calc_expr::k_exp:
+			if(n != 1) return false;
+			break;
+
+		default:
+			break;
+		}
+
+		return true;
+	}
+
 	calc_expr::ptr calc_expr::parse(const std::string& name, const css_token_vector& args)
 	{
 		std::string fn = lowcase(name);
@@ -459,121 +624,10 @@ namespace yurba::html
 			return ret;
 		}
 
-		if(fn == "anchor" || fn == "anchor-size")
-		{
-			bool size = fn == "anchor-size";
-			auto ret = std::make_shared<calc_expr>(size ? k_anchor_size : k_anchor);
-			ret->m_type = t_length;
-
-			size_t i = 0;
-			bool side = false;
-			for(; i < args.size() && args[i].type != COMMA; i++)
-			{
-				const auto& t = args[i];
-				if(t.type == WHITESPACE) continue;
-				if(t.type == IDENT && t.name().starts_with("--") && ret->m_anchor_name.empty())
-				{
-					ret->m_anchor_name = t.name();
-					continue;
-				}
-				if(size)
-				{
-					if(t.type != IDENT) return nullptr;
-
-					std::string k = lowcase(t.name());
-					if(k == "width" || k == "inline" || k == "self-inline")
-						ret->m_anchor_size = az_width;
-					else if(k == "height" || k == "block" || k == "self-block")
-						ret->m_anchor_size = az_height;
-					else
-						return nullptr;
-					continue;
-				}
-
-				if(side) return nullptr;
-
-				side = true;
-				if(t.type == PERCENTAGE)
-				{
-					ret->m_anchor_side = as_percent;
-					ret->m_anchor_percent = t.n.number;
-					continue;
-				}
-				if(t.type != IDENT) return nullptr;
-
-				std::string k = lowcase(t.name());
-				if(k == "top")
-					ret->m_anchor_side = as_top;
-				else if(k == "bottom")
-					ret->m_anchor_side = as_bottom;
-				else if(k == "left")
-					ret->m_anchor_side = as_left;
-				else if(k == "right")
-					ret->m_anchor_side = as_right;
-				else if(k == "center")
-					ret->m_anchor_side = as_center;
-				else if(k == "start" || k == "self-start")
-					ret->m_anchor_side = as_start;
-				else if(k == "end" || k == "self-end")
-					ret->m_anchor_side = as_end;
-				else if(k == "inside")
-					ret->m_anchor_side = as_inside;
-				else if(k == "outside")
-					ret->m_anchor_side = as_outside;
-				else
-					return nullptr;
-			}
-
-			if(!size && !side) return nullptr;
-			if(i < args.size())
-			{
-				css_token_vector rest(args.begin() + i + 1, args.end());
-				calc_parser fb(rest);
-				auto fallback = fb.parse_sum();
-				fb.skip_ws();
-				if(!fallback || !fb.at_end() || fallback->m_type != t_length) return nullptr;
-
-				ret->m_args.push_back(fallback);
-			}
-
-			return ret;
-		}
+		if(fn == "anchor" || fn == "anchor-size") return parse_anchor(args, fn == "anchor-size");
 
 		kind_t kind;
-		if(fn == "min")
-			kind = k_min;
-		else if(fn == "max")
-			kind = k_max;
-		else if(fn == "clamp")
-			kind = k_clamp;
-		else if(fn == "round")
-			kind = k_round_nearest;
-		else if(fn == "mod")
-			kind = k_mod;
-		else if(fn == "rem")
-			kind = k_rem;
-		else if(fn == "abs")
-			kind = k_abs;
-		else if(fn == "sign")
-			kind = k_sign;
-		else if(fn == "sin")
-			kind = k_sin;
-		else if(fn == "cos")
-			kind = k_cos;
-		else if(fn == "tan")
-			kind = k_tan;
-		else if(fn == "pow")
-			kind = k_pow;
-		else if(fn == "sqrt")
-			kind = k_sqrt;
-		else if(fn == "exp")
-			kind = k_exp;
-		else if(fn == "log")
-			kind = k_log;
-		else if(fn == "hypot")
-			kind = k_hypot;
-		else
-			return nullptr;
+		if(!function_kind(fn, kind)) return nullptr;
 
 		auto ret = std::make_shared<calc_expr>(kind);
 		const css_token_vector* list = &args;
@@ -645,47 +699,7 @@ namespace yurba::html
 
 		calc_parser list_parser(*list);
 		if(!list_parser.parse_list(ret->m_args)) return nullptr;
-
-		const size_t n = ret->m_args.size();
-		switch(kind)
-		{
-		case k_clamp:
-			if(n != 3) return nullptr;
-			break;
-
-		case k_round_nearest:
-		case k_round_up:
-		case k_round_down:
-		case k_round_zero:
-			if(n != 1 && n != 2) return nullptr;
-
-			// B defaults to 1, so A must be a number
-			if(n == 1 && ret->m_args[0]->m_type != t_number) return nullptr;
-			break;
-
-		case k_mod:
-		case k_rem:
-		case k_pow:
-			if(n != 2) return nullptr;
-			break;
-
-		case k_log:
-			if(n != 1 && n != 2) return nullptr;
-			break;
-
-		case k_abs:
-		case k_sign:
-		case k_sin:
-		case k_cos:
-		case k_tan:
-		case k_sqrt:
-		case k_exp:
-			if(n != 1) return nullptr;
-			break;
-
-		default:
-			break;
-		}
+		if(!valid_arguments(kind, ret->m_args)) return nullptr;
 
 		ret->m_type = ret->m_args[0]->m_type;
 		for(const auto& arg : ret->m_args)

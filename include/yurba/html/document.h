@@ -5,6 +5,7 @@
 #include "css_property_registry.h"
 #include "stylesheet.h"
 #include "live_count.h"
+#include "document_types.h"
 #include "encodings.h"
 #include "font_description.h"
 #include "font_face.h"
@@ -28,135 +29,10 @@ struct lxb_html_document;
 
 namespace yurba::html
 {
-	struct sheet_clone;
-
-	struct css_text
-	{
-			using vector = std::vector<css_text>;
-
-			std::string text;
-			std::string baseurl;
-			std::string media;
-			// 0 for the document, else a shadow tree id
-			int scope = 0;
-			int sheet = 0; // 0 if permanent
-			// parsed on a pool thread while the document loads
-			std::shared_future<raw_rule::vector> rules;
-			// a sheet an earlier document parsed: the copies of its rules, made on a pool thread while the document loads
-			std::shared_ptr<sheet_clone> clone;
-			// earlier m_css entry with the same text (before finalize): reuse copies of its rules if it had only rules
-			int copy_of = -1;
-			// of the text, which goes to the parser before the rules are counted
-			size_t size = 0;
-			// set before finalize: the text's hash when the sheet can go to the cache of parsed sheets, which keeps the text
-			uint64_t cache_hash = 0;
-
-			css_text() = default;
-
-			css_text(const char* txt, const char* url, const char* media_str, int scope_id = 0)
-				: text(txt ? txt : ""),
-				  size(txt ? strlen(txt) : 0),
-				  baseurl(url ? url : ""),
-				  media(media_str ? media_str : ""),
-				  scope(scope_id)
-			{
-			}
-	};
-
-	class dumper
-	{
-		public:
-			virtual ~dumper() = default;
-			virtual void begin_node(const std::string& descr) = 0;
-			virtual void end_node() = 0;
-			virtual void begin_attrs_group(const std::string& descr) = 0;
-			virtual void end_attrs_group() = 0;
-			virtual void add_attr(const std::string& name, const std::string& value) = 0;
-	};
-
-	class html_tag;
-	class render_item;
-	class el_image;
-
-	// byte offsets into el_text nodes; end is exclusive
-	struct text_range
-	{
-			std::shared_ptr<element> start_el;
-			std::shared_ptr<element> end_el;
-			size_t start = 0;
-			size_t end = 0;
-
-			bool empty() const { return !start_el || !end_el || (start_el == end_el && start == end); }
-	};
-
-	// a find-in-page match in one text node: its bytes; current: the match the find bar is on
-	struct text_mark
-	{
-			size_t start = 0;
-			size_t end = 0;
-			bool current = false;
-	};
-
-	struct page_text_run
-	{
-			std::shared_ptr<element> el;
-			size_t base = 0; // byte offset of text in the node's text
-			std::string text;
-			position box; // document coordinates, after CSS transforms
-			position layout;
-			uint_ptr font = 0;
-			bool space = false;
-	};
-
-	// name: the animation name, or the CSS property for transition events
-	struct animation_event
-	{
-			std::shared_ptr<element> target; // for ::before/::after, the element they belong to
-			std::string type;
-			std::string name;
-			double elapsed = 0; // seconds
-			std::string pseudo;
-	};
-
-	class css_properties;
-	class css_selector;
-
-	// a style attribute, parsed (document::inline_style)
-	struct inline_style_entry
-	{
-			std::shared_ptr<const style> parsed;
-			// the text without its transform and z-index declarations, when it has any: elements whose style differs only
-			// in those share a style cache entry (html_tag::compute_styles); a map gives each marker its own
-			std::string near_text;
-			bool has_near = false;
-	};
-
-	struct style_cache_entry
-	{
-			std::shared_ptr<css_properties> parent; // held, so a write to it makes a copy
-			// the parent's css_properties::parent_value_key, or its address where the element reads more of it
-			uint64_t parent_key = 0;
-			// other parents with the same key match too (the element declares no inherit)
-			bool by_value = false;
-			// held because an entry kept for a whole script task compares them by address
-			used_list selectors;
-			// the element's declarations after var() substitution, shared with the elements that hit the entry
-			std::shared_ptr<props_map> props;
-			std::shared_ptr<props_map> ua_values;
-			style::build_state state;
-			std::string style_attr;
-			string_id tag = empty_id;
-			bool replaced = false;
-			int scope = 0;
-			std::shared_ptr<css_properties> result;
-			uint64_t layout_sig = 0;
-			std::shared_ptr<const style::subst_delta> subst;
-			// keyed by inline_style_entry::near_text (style_attr): only transform and z-index are computed again
-			bool is_near = false;
-	};
-
 	// Called on a pool thread going idle, so the host can release its allocator heap.
 	void set_worker_done_hook(void (*hook)());
+
+	class el_svg;
 
 	class document : public std::enable_shared_from_this<document>
 	{
@@ -643,6 +519,19 @@ namespace yurba::html
 			};
 
 			pass_key m_pass_key;
+
+			// the wheel over a box with mandatory scroll snapping
+			struct snap_wheel
+			{
+					const element* box = nullptr;
+					float dir = 0;
+					// px scrolled since the last step
+					float pending = 0;
+					std::chrono::steady_clock::time_point last{};
+					std::chrono::steady_clock::time_point stepped{};
+			};
+
+			mutable snap_wheel m_snap_wheel;
 			// scroll containers whose scrollable overflow a transform inside changed; no layout for that
 			std::vector<std::weak_ptr<render_item>> m_scroll_extents;
 			std::shared_ptr<element> m_focused;
@@ -1718,6 +1607,37 @@ namespace yurba::html
 			uint_ptr add_font(const font_description& descr, font_metrics* fm);
 			std::string font_key(const font_description& descr) const;
 
+			// steps of the long functions, defined in the .cpp files that use them
+			struct damage_adoption;
+			struct field_parts;
+			struct first_styling;
+			struct late_sheet;
+			struct layout_change;
+			struct new_rules;
+			struct overlay_scan;
+			struct state_restyle;
+			struct structure_scan;
+			struct targets_restyle;
+
+			int early_sheet_place(int scope, int sheet) const;
+			void add_early_sheet();
+			pending_restyle& pending_restyle_for(const std::shared_ptr<element>& el);
+			void refresh_inline_style(const std::shared_ptr<element>& el, html_tag* tag);
+			std::shared_ptr<element> kept_share_source(const std::string& sig);
+			void flush_pseudo_owners();
+			void settle_container_sizes(pixel_t max_width, pixel_t& ret);
+			void settle_first_lines(pixel_t max_width, pixel_t& ret);
+
+			// node: lxb_dom_node_t*
+			void create_element_node(void* node, elements_list& elements, bool parse_text);
+			void create_flat(void* node, elements_list& elements, bool parse_text);
+			void create_svg(void* node, const std::shared_ptr<element>& ret, el_svg& svg);
+
+			bool press_focus(const std::shared_ptr<element>& over_el, pixel_t x, pixel_t y,
+			                 const std::function<void(const position&)>& redraw_box);
+			void place_caret(pixel_t x, pixel_t y, const std::function<void(const position&)>& redraw_box);
+			void start_selection(const std::shared_ptr<element>& over_el, pixel_t x, pixel_t y);
+
 			// the caller destroys the result
 			lxb_html_document* parse_html(estring str);
 			// ns: the context element's lexbor namespace
@@ -1734,11 +1654,15 @@ namespace yurba::html
 			                  const std::string& name);
 			pixel_t render_pass(pixel_t max_width, render_type rt);
 			bool update_container_sizes(std::vector<std::shared_ptr<element>>* changed = nullptr);
-			pixel_t snap_scroll(const std::shared_ptr<element>& el, bool vertical) const;
+			pixel_t snap_scroll(const std::shared_ptr<element>& el, bool vertical, pixel_t moved) const;
+			float snap_to(const element* el, render_item& box, int type, bool vertical, float origin, float from, float to, float viewport,
+			              float max_scroll) const;
+			float snap_position(const element* box, const std::vector<float>& targets, float from, float to, bool mandatory,
+			                    float viewport) const;
 
 		public:
-			// top in CSS px; viewport is the on-screen page height
-			pixel_t snap_viewport_top(pixel_t top, pixel_t viewport, pixel_t max_top) const;
+			// where the wheel takes the page, in CSS px: top moved from `from`; viewport is the on-screen page height
+			pixel_t snap_viewport_top(pixel_t from, pixel_t top, pixel_t viewport, pixel_t max_top) const;
 
 		private:
 			void apply_styles(const std::shared_ptr<element>& el);

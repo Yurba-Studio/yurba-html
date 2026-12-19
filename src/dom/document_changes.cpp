@@ -66,6 +66,30 @@ namespace yurba::html
 		m_pending_structure.push_back({parent, prev, next, false, ++m_structure_clock});
 	}
 
+	// collect_structure_changes: the elements whose structural rules (:first-child, +, :has()) can match differently now
+	struct document::structure_scan
+	{
+			document& doc;
+			std::unordered_set<const element*> seen_subtree;
+			std::unordered_set<const element*> seen_self;
+
+			// The change of the entry being read (its m_structure_clock). An element inserted after it, or inside one, was
+			// matched with the change in place: appending 20 items to a list with :last-child rules restyled each item's
+			// subtree again as the "last" one before the next (YouTube's related videos and comments).
+			unsigned change_at = 0;
+			std::unordered_map<const element*, bool> has_changed;
+
+			explicit structure_scan(document& d) : doc(d) {}
+
+			bool matched_after(const element::ptr& el) const;
+			void add(const element::ptr& el, bool whole, const char* why);
+			static uint16_t flags_of(const element::ptr& el);
+			void add_subject(const element::ptr& el);
+			void add_subjects_in(const element::ptr& e);
+			void read(const pending_structure& p);
+			void read_subjects(const pending_structure& p, const element::ptr& parent);
+	};
+
 	void document::collect_structure_changes()
 	{
 		if(m_pending_structure.empty()) return;
@@ -73,148 +97,149 @@ namespace yurba::html
 		std::vector<pending_structure> pending;
 		pending.swap(m_pending_structure);
 
-		std::unordered_set<const element*> seen_subtree;
-		std::unordered_set<const element*> seen_self;
-
-		// The change of the entry being read (its m_structure_clock). An element inserted after it, or inside one, was
-		// matched with the change in place: appending 20 items to a list with :last-child rules restyled each item's
-		// subtree again as the "last" one before the next (YouTube's related videos and comments).
-		unsigned change_at = 0;
-		auto matched_after = [&](const element::ptr& el)
-		{
-			if(!m_inserted_since) return false;
-
-			for(const element* e = el.get(); e; e = e->parent_ptr())
-			{
-				auto t = e->as_html_tag();
-				if(t && t->m_inserted_at > change_at) return true;
-			}
-
-			return false;
-		};
-
-		auto add = [&](const element::ptr& el, bool whole, const char* why)
-		{
-			if(!el || !el->as_html_tag()) return;
-			if(matched_after(el)) return;
-
-			if(whole ? seen_subtree.insert(el.get()).second : seen_self.insert(el.get()).second)
-			{
-				m_structure_restyles.push_back({el, whole, why});
-			}
-		};
-
-		auto flags_of = [](const element::ptr& el) -> uint16_t
-		{
-			auto t = el ? el->as_html_tag() : nullptr;
-			return t ? t->m_structure_flags : 0;
-		};
-
-		std::unordered_map<const element*, bool> has_changed;
-		auto add_subject = [&](const element::ptr& el)
-		{
-			uint16_t f = flags_of(el);
-			if(f & (html_tag::sf_has_self | html_tag::sf_has_subtree | html_tag::sf_has_following))
-			{
-				auto it = has_changed.find(el.get());
-				if(it == has_changed.end()) it = has_changed.emplace(el.get(), el->as_html_tag()->has_results_changed()).first;
-				if(!it->second) return;
-			}
-
-			if(f & html_tag::sf_has_subtree)
-				add(el, true, "has-subtree");
-			else if(f & html_tag::sf_has_self)
-				add(el, false, "has-self");
-
-			if((f & html_tag::sf_has_following) && el->parent())
-			{
-				// div:has(x) ~ p: the elements after it
-				const auto& sibs = el->parent()->children();
-				for(auto it = std::find(sibs.begin(), sibs.end(), el); it != sibs.end(); ++it)
-				{
-					if(is_element_node(*it)) add(*it, true, "has-following");
-				}
-			}
-		};
-
+		structure_scan scan(*this);
 		for(const auto& p : pending)
+			scan.read(p);
+	}
+
+	bool document::structure_scan::matched_after(const element::ptr& el) const
+	{
+		if(!doc.m_inserted_since) return false;
+
+		for(const element* e = el.get(); e; e = e->parent_ptr())
 		{
-			auto parent = p.parent.lock();
-			if(!parent) continue;
+			auto t = e->as_html_tag();
+			if(t && t->m_inserted_at > change_at) return true;
+		}
 
-			change_at = p.at;
+		return false;
+	}
 
-			auto prev = p.prev.lock();
-			auto next = p.next.lock();
-			if(prev && prev->parent() != parent) prev = nullptr;
-			if(next && next->parent() != parent) next = nullptr;
+	void document::structure_scan::add(const element::ptr& el, bool whole, const char* why)
+	{
+		if(!el || !el->as_html_tag()) return;
+		if(matched_after(el)) return;
 
-			uint16_t f = flags_of(parent);
-			const auto& ch = parent->children();
-			if(next && (f & (html_tag::sf_children_adjacent | html_tag::sf_children_forward)))
+		if(whole ? seen_subtree.insert(el.get()).second : seen_self.insert(el.get()).second)
+		{
+			doc.m_structure_restyles.push_back({el, whole, why});
+		}
+	}
+
+	uint16_t document::structure_scan::flags_of(const element::ptr& el)
+	{
+		auto t = el ? el->as_html_tag() : nullptr;
+		return t ? t->m_structure_flags : 0;
+	}
+
+	void document::structure_scan::add_subject(const element::ptr& el)
+	{
+		uint16_t f = flags_of(el);
+		if(f & (html_tag::sf_has_self | html_tag::sf_has_subtree | html_tag::sf_has_following))
+		{
+			auto it = has_changed.find(el.get());
+			if(it == has_changed.end()) it = has_changed.emplace(el.get(), el->as_html_tag()->has_results_changed()).first;
+			if(!it->second) return;
+		}
+
+		if(f & html_tag::sf_has_subtree)
+			add(el, true, "has-subtree");
+		else if(f & html_tag::sf_has_self)
+			add(el, false, "has-self");
+
+		if((f & html_tag::sf_has_following) && el->parent())
+		{
+			// div:has(x) ~ p: the elements after it
+			const auto& sibs = el->parent()->children();
+			for(auto it = std::find(sibs.begin(), sibs.end(), el); it != sibs.end(); ++it)
 			{
-				bool all = (f & html_tag::sf_children_forward) != 0;
-				for(auto it = std::find(ch.begin(), ch.end(), next); it != ch.end(); ++it)
-				{
-					if(!is_element_node(*it)) continue;
+				if(is_element_node(*it)) add(*it, true, "has-following");
+			}
+		}
+	}
 
-					add(*it, true, all ? "forward" : "adjacent");
-					if(!all) break;
-				}
+	void document::structure_scan::add_subjects_in(const element::ptr& e)
+	{
+		add_subject(e);
+		for(const auto& c : e->children())
+			add_subjects_in(c);
+	}
+
+	void document::structure_scan::read(const pending_structure& p)
+	{
+		auto parent = p.parent.lock();
+		if(!parent) return;
+
+		change_at = p.at;
+
+		auto prev = p.prev.lock();
+		auto next = p.next.lock();
+		if(prev && prev->parent() != parent) prev = nullptr;
+		if(next && next->parent() != parent) next = nullptr;
+
+		uint16_t f = flags_of(parent);
+		const auto& ch = parent->children();
+		if(next && (f & (html_tag::sf_children_adjacent | html_tag::sf_children_forward)))
+		{
+			bool all = (f & html_tag::sf_children_forward) != 0;
+			for(auto it = std::find(ch.begin(), ch.end(), next); it != ch.end(); ++it)
+			{
+				if(!is_element_node(*it)) continue;
+
+				add(*it, true, all ? "forward" : "adjacent");
+				if(!all) break;
+			}
+		}
+
+		if(prev && (f & (html_tag::sf_children_last | html_tag::sf_children_backward)))
+		{
+			bool all = (f & html_tag::sf_children_backward) != 0;
+			for(auto it = std::find(ch.rbegin(), ch.rend(), prev); it != ch.rend(); ++it)
+			{
+				if(!is_element_node(*it)) continue;
+
+				add(*it, true, all ? "backward" : "last");
+				if(!all) break;
+			}
+		}
+
+		if(f & html_tag::sf_empty) add(parent, false, "empty");
+		if(doc.m_has_subjects) read_subjects(p, parent);
+	}
+
+	void document::structure_scan::read_subjects(const pending_structure& p, const element::ptr& parent)
+	{
+		uint16_t f = flags_of(parent);
+		const auto& ch = parent->children();
+		if(p.following && parent->parent())
+		{
+			const auto& sibs = parent->parent()->children();
+			auto it = std::find(sibs.begin(), sibs.end(), parent);
+			if(it != sibs.end())
+			{
+				for(++it; it != sibs.end(); ++it)
+					add_subjects_in(*it);
+			}
+		}
+
+		// :has() subjects: ancestors and the siblings before them
+		for(element::ptr a = parent; a; a = a->parent())
+		{
+			add_subject(a);
+			if(a == parent && (f & html_tag::sf_children_has_sibling))
+			{
+				for(const auto& c : ch)
+					add_subject(c);
 			}
 
-			if(prev && (f & (html_tag::sf_children_last | html_tag::sf_children_backward)))
+			auto up = a->parent();
+			if(up && (flags_of(up) & html_tag::sf_children_has_sibling))
 			{
-				bool all = (f & html_tag::sf_children_backward) != 0;
-				for(auto it = std::find(ch.rbegin(), ch.rend(), prev); it != ch.rend(); ++it)
+				for(const auto& c : up->children())
 				{
-					if(!is_element_node(*it)) continue;
+					if(c == a) break;
 
-					add(*it, true, all ? "backward" : "last");
-					if(!all) break;
-				}
-			}
-
-			if(f & html_tag::sf_empty) add(parent, false, "empty");
-			if(!m_has_subjects) continue;
-
-			if(p.following && parent->parent())
-			{
-				std::function<void(const element::ptr&)> scan = [&](const element::ptr& e)
-				{
-					add_subject(e);
-					for(const auto& c : e->children())
-						scan(c);
-				};
-
-				const auto& sibs = parent->parent()->children();
-				auto it = std::find(sibs.begin(), sibs.end(), parent);
-				if(it != sibs.end())
-				{
-					for(++it; it != sibs.end(); ++it)
-						scan(*it);
-				}
-			}
-
-			// :has() subjects: ancestors and the siblings before them
-			for(element::ptr a = parent; a; a = a->parent())
-			{
-				add_subject(a);
-				if(a == parent && (f & html_tag::sf_children_has_sibling))
-				{
-					for(const auto& c : ch)
-						add_subject(c);
-				}
-
-				auto up = a->parent();
-				if(up && (flags_of(up) & html_tag::sf_children_has_sibling))
-				{
-					for(const auto& c : up->children())
-					{
-						if(c == a) break;
-
-						add_subject(c);
-					}
+					add_subject(c);
 				}
 			}
 		}
@@ -890,407 +915,15 @@ namespace yurba::html
 		}
 	}
 
-	void document::note_state(const element::ptr& el, string_id cls, bool was)
+	void document::note_computed(const void* el, const std::string& what)
 	{
-		if(!m_finalized || !el) return;
-		m_state_notes.push_back({el, cls, was});
-	}
-
-	namespace
-	{
-		bool compound_uses(const css_element_selector& c, string_id cls);
-
-		bool selector_uses(const css_selector& sel, string_id cls)
-		{
-			for(css_compound_ref cur = sel.chain(); cur; cur = cur.left())
-			{
-				if(compound_uses(cur.right(), cls)) return true;
-			}
-
-			return false;
-		}
-
-		bool compound_uses(const css_element_selector& c, string_id cls)
-		{
-			for(const auto& attr : c.m_attrs)
-			{
-				if(attr.type != select_pseudo_class) continue;
-				if(attr.name == cls) return true;
-
-				for(const auto& nested : attr.selector_list())
-				{
-					if(nested && selector_uses(*nested, cls)) return true;
-				}
-			}
-
-			return false;
-		}
-
-		// the selector names the state anywhere, :is() and :not() included
-		bool uses_state(const css_selector& sel, string_id cls)
-		{
-			static const string_id states[] = {_hover_, _active_, _focus_, _focus_visible_, _focus_within_};
-			for(int i = 0; i < 5; i++)
-			{
-				if(states[i] != cls) continue;
-
-				const uint32_t known = 1u << (i * 2);
-				const uint32_t used = known << 1;
-				if(!(sel.m_state_uses & known)) sel.m_state_uses |= known | (selector_uses(sel, cls) ? used : 0);
-				return (sel.m_state_uses & used) != 0;
-			}
-
-			return selector_uses(sel, cls);
-		}
-
-		// a rule naming the state matches el now and didn't, or the other way round
-		bool state_rules_changed(element* el, string_id cls)
-		{
-			const int matched =
-				select_match | select_match_with_before | select_match_with_after | select_match_first_letter | select_match_first_line;
-			for(const auto& used : el->used_styles())
-			{
-				const css_selector& sel = *used.m_selector;
-				if(!uses_state(sel, cls) || !sel.is_media_valid()) continue;
-				if(((el->select(sel, true) & matched) != 0) != used.m_used) return true;
-			}
-
-			return false;
-		}
-	} // namespace
-
-	// Matching every rule of every element again took Google's pages 100 ms and more per pointer move. Only the
-	// elements the rules naming the state can reach (the invalidation set of ":hover") are looked at, and of those only
-	// the ones where such a rule now matches differently are restyled. A state taken away and given back (the
-	// ancestors shared by the old and the new element under the pointer) is no change.
-	bool document::apply_state_notes(std::vector<element::ptr>* svgs)
-	{
-		if(m_state_notes.empty()) return false;
-
-		auto notes = std::move(m_state_notes);
-		m_state_notes.clear();
-		if(!m_finalized || !m_root) return false;
-
-		const size_t structure = m_pending_structure.size();
-		std::vector<std::pair<const element*, string_id>> seen;
-		std::vector<element::ptr> targets;
-
-		struct checked_hash
-		{
-				size_t operator()(const std::pair<const element*, string_id>& k) const
-				{
-					return std::hash<const void*>()(k.first) ^ (size_t) k.second * 0x9e3779b97f4a7c15ull;
-				}
-		};
-
-		std::unordered_set<std::pair<const element*, string_id>, checked_hash> checked;
-		std::unordered_set<const element*> targeted;
-
-		// the subtree walks, done after all notes are read: see below
-		struct walk
-		{
-				element::ptr el;
-				string_id cls;
-				invalidation_set set;
-				int depth;
-		};
-
-		std::vector<walk> walks;
-
-		auto check = [&](const element::ptr& e, string_id cls)
-		{
-			if(!e->as_html_tag() || !e->initialized() || targeted.contains(e.get())) return;
-			if(!checked.insert({e.get(), cls}).second || !state_rules_changed(e.get(), cls)) return;
-
-			targeted.insert(e.get());
-			targets.push_back(e);
-		};
-
-		for(const auto& note : notes)
-		{
-			auto el = note.el.lock();
-			if(!el || !el->initialized()) continue;
-
-			// the first note has the state before
-			if(std::ranges::contains(seen, std::make_pair((const element*) el.get(), note.cls))) continue;
-
-			seen.emplace_back(el.get(), note.cls);
-			if(el->has_pseudo_class(note.cls) == note.was) continue;
-
-			const string_id id = _id(":" + _s(note.cls));
-			if(m_has_subjects)
-			{
-				int use = std::max({m_styles.used_in_has(select_attr, id), m_master_css.used_in_has(select_attr, id),
-				                    m_user_css.used_in_has(select_attr, id)});
-				if(use) m_pending_structure.push_back({el, {}, {}, use == 2});
-			}
-
-			int level = std::max(
-				{m_master_css.dependency(select_attr, id), m_styles.dependency(select_attr, id), m_user_css.dependency(select_attr, id)});
-			if(level < 1) continue;
-
-			invalidation_set set;
-			set.self = true;
-			if(level >= 2)
-			{
-				for(const css* sheet : {&m_master_css, &m_styles, &m_user_css})
-					sheet->invalidation_of(select_attr, id, set);
-			}
-
-			check(el, note.cls);
-			if(set.whole || set.slotted || !set.keys.empty())
-			{
-				walks.push_back(
-					{el, note.cls, set, set.whole && set.whole_depth > 0 && set.keys.empty() && !set.slotted ? set.whole_depth : 0});
-			}
-
-			if(set.siblings && el->parent())
-			{
-				std::function<void(const element::ptr&)> all = [&](const element::ptr& e)
-				{
-					check(e, note.cls);
-					for(const auto& child : e->children())
-						all(child);
-				};
-
-				bool after = false;
-				for(const auto& sibling : el->parent()->children())
-				{
-					if(after) all(sibling);
-					if(sibling == el) after = true;
-				}
-			}
-		}
-
-		// A focus change notes :focus-within on every ancestor up to <html>, and each walked its whole subtree: YouTube's
-		// page was walked a dozen times over per focus change (10 ms; Chrome 0.2). One state's notes share the
-		// invalidation set (it comes from the state alone), so a noted ancestor's unlimited walk covers the subtree of a
-		// noted descendant.
-		std::unordered_map<string_id, std::unordered_set<const element*>> whole_walks;
-		for(const auto& w : walks)
-		{
-			if(w.depth == 0) whole_walks[w.cls].insert(w.el.get());
-		}
-
-		for(const auto& w : walks)
-		{
-			if(w.depth == 0)
-			{
-				const auto& mine = whole_walks[w.cls];
-				bool covered = false;
-				for(const element* p = w.el->parent_ptr(); p && !covered; p = p->parent_ptr())
-					covered = mine.contains(p);
-
-				if(covered) continue;
-			}
-
-			const invalidation_set& set = w.set;
-			std::function<void(const element::ptr&, int)> below = [&](const element::ptr& parent, int depth)
-			{
-				for(const auto& child : parent->children())
-				{
-					auto tag = child->as_html_tag();
-					if(!tag) continue;
-
-					if(set.whole || (set.slotted && child->is_slotted()) || (!set.keys.empty() && tag->has_selector_key(set.keys)))
-					{
-						check(child, w.cls);
-					}
-
-					if(depth != 1) below(child, depth - 1);
-				}
-			};
-
-			below(w.el, w.depth);
-		}
-
-		if(render_item::layout_log_on())
-		{
-			for(const auto& t : targets)
-				log_rebuild("state restyle", t);
-		}
-
-		if(targets.size() == 1)
-			restyle_element(targets[0]);
-		else if(!targets.empty())
-			restyle_targets(targets, nullptr);
-
-		if(svgs)
-		{
-			for(const auto& t : targets)
-			{
-				for(auto p = t->parent(); p; p = p->parent())
-				{
-					if(!std::dynamic_pointer_cast<el_svg>(p)) continue;
-
-					if(!std::ranges::contains(*svgs, p)) svgs->push_back(p);
-					break;
-				}
-			}
-		}
-
-		return !targets.empty() || m_pending_structure.size() != structure;
-	}
-
-	bool document::update_changed_styles(const std::function<void(const position&)>& redraw_box)
-	{
-		std::vector<element::ptr> svgs;
-		if(!apply_state_notes(&svgs)) return false;
-
-		for(const auto& svg : svgs)
-			svg->descendant_styles_changed(redraw_box);
-
-		m_paint_generation++;
-		invalidate_content();
-		check_focus();
-		return true;
-	}
-
-	double document::animation_time() const
-	{
-		using namespace std::chrono;
-		if(m_time_frozen) return m_time_offset;
-		return duration<double, std::milli>(steady_clock::now() - m_time_origin).count() + m_time_offset;
-	}
-
-	void document::add_animated(const std::shared_ptr<html_tag>& el)
-	{
-		if(el->m_animations && !el->m_animations->m_registered)
-		{
-			el->m_animations->m_registered = true;
-			m_animated.push_back(el);
-		}
-	}
-
-	void document::add_scroll_animated(const std::shared_ptr<html_tag>& el)
-	{
-		for(const auto& w : m_scroll_animated)
-		{
-			if(w.lock() == el) return;
-		}
-
-		m_scroll_animated.push_back(el);
-	}
-
-	bool document::scrolled()
-	{
-		bool any = false;
-		for(auto it = m_scroll_animated.begin(); it != m_scroll_animated.end();)
-		{
-			auto el = it->lock();
-			if(!el || !el->m_animations || !el->m_animations->has_scroll_timelines())
-			{
-				it = m_scroll_animated.erase(it);
-				continue;
-			}
-
-			add_animated(el);
-			any = true;
-			++it;
-		}
-
-		return any;
-	}
-
-	bool document::update_animations(const std::function<void(const position&)>& redraw_box)
-	{
-		return update_animations([&](const position& box, const std::vector<const element*>&) { redraw_box(box); });
-	}
-
-	void document::layer_roots_of(element* el, std::vector<const element*>& out) const
-	{
-		out.clear();
-		for(auto ri = el ? el->get_render_item() : nullptr; ri; ri = ri->parent())
-		{
-			const auto pos = ri->src_el()->css().get_position();
-			if(pos == element_position_fixed || pos == element_position_sticky || ri->is_promoted())
-			{
-				out.push_back(ri->src_el().get());
-			}
-		}
-	}
-
-	bool document::update_animations(const std::function<void(const position& box, const std::vector<const element*>& layers)>& redraw_box)
-	{
-		double now = animation_time();
-		bool layers_changed = false;
-
-		// update_animations() can't add elements, so iterating is safe
-		bool active = false;
-		for(auto it = m_animated.begin(); it != m_animated.end();)
-		{
-			auto el = it->lock();
-			if(el && m_root_render && !el->get_render_item())
-			{
-				++it;
-				continue;
-			}
-
-			std::vector<const element*> roots;
-			bool roots_known = false;
-			auto redraw = [&](const position& box)
-			{
-				if(!roots_known) layer_roots_of(el.get(), roots);
-				roots_known = true;
-				redraw_box(box, roots);
-			};
-
-			if(el && el->update_animations(now, redraw, layers_changed))
-			{
-				active = true;
-				++it;
-				continue;
-			}
-
-			if(el && el->m_animations) el->m_animations->m_registered = false;
-			it = m_animated.erase(it);
-		}
-
-		if(layers_changed)
-		{
-			m_paint_generation++;
-			invalidate_positioned();
-		}
-
-		return active;
-	}
-
-	void document::flush_script_animations()
-	{
-		const double now = animation_time();
-		bool layers = false;
-		for(const auto& weak : m_animated)
-		{
-			auto el = weak.lock();
-			if(!el || !el->m_animations || !el->m_animations->script_dirty()) continue;
-
-			// the boxes it repaints, as a CSS animation's frame does; Google's AI mode animates while its answer
-			// streams, and each frame repainted the whole view and its layers
-			el->update_animations(now, [&](const position& box) { add_paint_box(box); }, layers);
-		}
-
-		if(layers)
-		{
-			m_paint_generation++;
-			invalidate_positioned();
-			mark_paint_all();
-		}
-	}
-
-	// bounded in case the container never consumes the events
-	void document::add_animation_event(animation_event&& ev)
-	{
-		const size_t max_events = 4096;
-		if(m_animation_events.size() < max_events)
-		{
-			m_animation_events.push_back(std::move(ev));
-		}
-	}
-
-	std::vector<animation_event> document::take_animation_events()
-	{
-		std::vector<animation_event> events;
-		events.swap(m_animation_events);
-		return events;
+		auto* t = stats();
+		if(!t) return;
+
+		t->computed.insert(el);
+		t->computes++;
+		t->per[el][t_style_source]++;
+		t->names[el] = what;
+		t->add(std::string("compute_styles:") + t_style_source, 1);
 	}
 } // namespace yurba::html

@@ -29,25 +29,38 @@ The public headers are in `include/yurba/html/`. The sources are in folders of `
 `codec.h` and `json.h` are header-only ([API](../03-api.md#codech-and-jsonh)); `tests/codec_test.cpp` and
 `json_test.cpp` test them.
 
-`src/internal.h` is shared by all of them; a folder's own shared header (`document_internal.h`, `html_tag_internal.h`,
-`style_internal.h`, `render_item_util.h`) is next to the files that use it.
+`src/internal.h` is shared by all of them; the headers shared by a few files (`*_internal.h`, `render_item_util.h`,
+`render_item_abspos.h`) are next to them.
 
 | Area | Files |
 | --- | --- |
-| Document | `document*`: `document.cpp` (creation, finalize, fonts, units), `document_parse` (parsing), `document_sheets` (style sheets), `document_restyle` and `document_changes` (invalidation, queued changes, animations), `document_render_tree` (rebuilds, style sharing), `document_layout` (render passes, damage, viewport), `document_focus` (editing, focus, forms), `document_input` (mouse, scroll, scrollbars); selection and find in `text_selection.cpp` |
+| Document | `document.cpp` (creation, fonts, units), `document_types.h` (the types `document.h` uses); the groups of `document_*.cpp` are [below](#the-document-files) |
 | Platform interface | `document_container.h`; `media.h`: the player, capture, recorder, speech and audio interfaces the script engine implements |
-| Element tree | `element.*` (base), `html_tag*` (any HTML element; computed styles, selector matching, painting and pseudo-elements in their own files), `el_*.*` (special elements: `el_text`, `el_image`, `el_table`, `el_control`, `el_meter`, `el_media`, `el_iframe`, `el_embed`, `el_canvas`, `el_svg`, `el_style`, `el_link`, `el_script`...) |
-| CSS syntax | `css_tokenizer.*`, `css_parser.*`, `stylesheet.*`, `css_selector.*`, `media_query.*`, `css_property_registry.*` |
-| Values | `css_length.*`, `css_calc.*`, `web_color.*`, `gradient.*`, `background.*`, `borders.h`, `css_transform.*`, `css_filter.*`, `css_clip_path.*`, `css_border_image.*` |
-| Cascade and computed style | `style*` (declared values: `style.cpp` longhands, `style_shorthands.cpp`, `style_grid.cpp`; `style_cascade.cpp` var() and cascade order), `css_properties.*` (computed values of one element) |
-| Animations | `css_animation.*` (keyframes, timing), `element_animations.*` (running animations and transitions) |
-| Render tree and layout | `render_item*` (base box; scrolling, positioned boxes, damage, drawing, hit tests and multi-column in their own files), `render_block*`, `render_inline*`, `render_flex.*` + `flex_item`/`flex_line`, `render_grid.*`, `render_table.*` + `table.*`, `render_image.*`, `formatting_context.*`, `line_box.*`, `scroll_view.h` |
-| Text | `line_break.*` (UAX #14), `el_text.*`, `text_selection.cpp`, `codepoint.*`, `utf8_strings.*`, `encodings.*`, `strtod.cpp` (CSS and HTML numbers, through `std::from_chars`) |
+| Element tree | `element.*` (base), `html_tag*` (any HTML element: `_rules` and `_select` selector matching, `_pseudo_classes`, `_compute` computed styles, `_paint`, `_pseudo` pseudo-elements, `_events` default actions), `el_*.*` (special elements: `el_text`, `el_image`, `el_table`, `el_control`, `el_meter`, `el_media`, `el_iframe`, `el_embed`, `el_canvas`, `el_svg`, `el_style`, `el_link`, `el_script`...), `form_validity.cpp` |
+| CSS syntax | `css_tokenizer.*`, `css_parser.*`, `css_selector.*` with `css_selector_parser.cpp`, `media_query.*`, `css_property_registry.*`; `stylesheet*`: rules (`stylesheet.cpp`), at-rules, the selector list (`_selectors`) and its index by id, class and tag (`_index`) |
+| Values | `css_length.*`, `css_calc.*`, `web_color.*` with `color_functions.cpp`, `gradient.*`, `background.*`, `borders.h`, `css_transform.*`, `css_filter.*`, `css_clip_path.*`, `css_border_image.*` |
+| Cascade and computed style | `style*` (declared values, a file per group of properties: see [Declared values](03-cascade.md#declared-values)), `css_properties*` (computed values of one element, in the copy-on-write groups of `style_groups.h`) |
+| Animations | `css_animation.*` (keyframes, timing), `element_animations*` (running animations and transitions; `_values` the animatable properties of `css_properties`, `_written` the ones animated as text, `_scroll` scroll timelines) |
+| Render tree and layout | `render_item*` (base box; `_context` containing blocks, `_intrinsic` min- and max-content sizes, `_positioned` with `_abspos` and `_anchor` positioned boxes, `_scroll`, `_damage`, `_ink` the area a box paints, `_draw`, `_hit`, `_multicol`), `render_block*`, `render_inline*` with `inline_intrinsic.cpp`, `render_flex.*` + `flex_item`/`flex_line`, `render_grid.*` + `grid_setup` (items and their places), `grid_template` and `grid_tracks` (track sizes), `render_table.*` + `table.*`, `render_image.*`, `formatting_context.*`, `line_box*` (`_breaks` line ends, `_bidi`, `_finish` vertical alignment), `scroll_view.h` |
+| Text | `line_break.*` (UAX #14), `el_text*` (`_breaks` cutting into pieces, `_draw`), `text_selection*` (selection and find; `_runs` the text as drawn, `_paint`), `codepoint.*`, `utf8_strings.*`, `encodings.*`, `strtod.cpp` (CSS and HTML numbers, through `std::from_chars`) |
 | Drawing record | `display_list.*`: drawing calls recorded for replay on another thread or container |
-| Fonts | `font_description.h`, `font_face.h`, `font_decoder.*`, `sfnt.*` |
+| Fonts | `font_description.h`, `font_face.h`, `font_decoder.*`, `sfnt.*`, `sfnt_instance.cpp` (a static font from a variable one) |
 | Unicode | `unicode.*`, generated `line_break_tables.h`, `unicode_tables.h`, `unicode_data.h` ([Unicode data](10-unicode-data.md)) |
 | Strings | `string_id.*`: interned names (`_div_`, `_width_`...) used everywhere instead of strings |
 | Default styles | `master_css.h`: the user-agent style sheet |
 | Third-party | `third_party/`: lexbor, ada, zlib, WOFF2, Brotli; versions and local changes in [Third-party libraries](../07-third-party.md) |
+
+### The document files
+
+| Files (`document_*.cpp`) | What they do |
+| --- | --- |
+| `parse`, `fields`, `xhtml` | HTML to elements, the inner elements of form controls, XHTML rewritten as HTML |
+| `sheets`, `sheet_groups`, `sheet_preparse`, `sheet_repair` | style sheets: adding and removing, rules shared between shadow trees, parsing ahead of use, broken text |
+| `finalize` | the first styling of the tree |
+| `restyle`, `states`, `new_rules`, `style_sharing` | restyles: what a change reaches, `:hover` and other states, rules added later, styles copied between like elements |
+| `changes`, `animations` | queued changes, animation frames |
+| `render_tree`, `render_blocks`, `tables` | boxes: the whole tree, one block rebuilt, missing table parts |
+| `layout`, `overlay` | render passes, damage and the viewport; the boxes drawn as layers over the content |
+| `focus`, `input` | focus, editing and forms; mouse, scrolling and scrollbars |
 
 Next: [Parsing and style sheets](02-parsing-and-style-sheets.md).

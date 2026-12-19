@@ -32,6 +32,8 @@ namespace yurba::html
 			const css_token& peek_token();
 			// the token next_token() just returned; it won't be read again
 			css_token take_token(const css_token& token);
+			void consume_nested_declaration(const css_token& token, raw_rule::vector& rules);
+			void consume_declaration_in_place(raw_declaration::vector& decls, std::string* packed);
 			// without recursing
 			css_token skip_nested(char closing);
 

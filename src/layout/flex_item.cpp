@@ -203,6 +203,135 @@ namespace
 	}
 } // namespace
 
+yurba::html::pixel_t yurba::html::flex_item_row_direction::stretched_ratio_width(const containing_block_context& self_size,
+                                                                                 formatting_context* fmt_ctx)
+{
+	const auto& src = el->src_el();
+	const auto& css = el->css();
+	if(!src->is_replaced() || !css.get_width().is_predefined() || !stretched_in_row()) return -1_px;
+	if(!src->has_natural_ratio() && css.get_aspect_ratio() <= 0) return -1_px;
+
+	// css-flexbox-1 §9.8: the stretched size is definite in a single-line container of a definite height
+	auto container = el->parent();
+	if(!container || container->css().get_flex_wrap() != flex_wrap_nowrap) return -1_px;
+	if(self_size.height.type != containing_block_context::cbc_value_type_absolute || self_size.height_indefinite) return -1_px;
+
+	auto limited = [](const containing_block_context::typed_pixel& v)
+	{
+		return v.type != containing_block_context::cbc_value_type_auto && v.type != containing_block_context::cbc_value_type_none;
+	};
+
+	pixel_t line = self_size.height.value;
+	if(limited(self_size.max_height)) line = std::min(line, pixel_t(self_size.max_height.value));
+	if(limited(self_size.min_height)) line = std::max(line, pixel_t(self_size.min_height.value));
+
+	const pixel_t height = std::max(line - el->content_offset_height(), 0_px) + el->box_sizing_height();
+	auto cb = self_size.new_width_height(pixel_t(100000) + el->content_offset_width(), height,
+	                                     containing_block_context::size_mode_content | containing_block_context::size_mode_exact_width |
+	                                         containing_block_context::size_mode_exact_height);
+	cb.intrinsic = true;
+	return el->measure(0_px, 0_px, cb, fmt_ctx).natural_width;
+}
+
+void yurba::html::flex_item_row_direction::content_basis(pixel_t ratio_width, const containing_block_context& self_size,
+                                                         formatting_context* fmt_ctx)
+{
+	// intrinsic() applies min/max-width, which don't limit the base size
+	const css_length& min_w = el->css().get_min_width();
+	bool no_min = min_w.is_predefined() || (!min_w.calc() && min_w.val() == 0);
+
+	// css-flexbox-1 §9.2 3.B: a preferred aspect ratio and a definite cross size give the base size
+	// (a button box with a width: 100% child was as wide as the measuring width)
+	const css_length& cross = el->css().get_height();
+	const bool cross_pct = cross.has_percentage();
+	const bool cross_known =
+		!cross.is_predefined() && (!cross_pct || self_size.height.type == containing_block_context::cbc_value_type_absolute);
+
+	if(ratio_width >= 0_px)
+	{
+		base_size = ratio_width;
+	}
+	else if(el->css().get_aspect_ratio() > 0 && cross_known && !el->src_el()->is_replaced() && el->css().vertical_direction() == 0 &&
+	        el->css().get_width().is_predefined())
+	{
+		el->calc_outlines(self_size.render_width);
+		const pixel_t h = cross.calc_percent(cross_pct ? self_size.height.value : 0_px);
+		base_size = std::max(h * pixel_t(el->css().get_aspect_ratio()), 0_px) + el->render_offset_width();
+	}
+	else if(el->fits_by_intrinsic() && no_min && render_item::intrinsic_used("flex"))
+	{
+		containing_block_context cb = self_size;
+		cb.intrinsic = true;
+		auto s = el->intrinsic(cb, fmt_ctx);
+		el->calc_outlines(self_size.render_width);
+		base_size = s.box_max + el->content_offset_width();
+	}
+	else
+	{
+		pixel_t avail = self_size.render_width.value;
+
+		// a table stays in the line: a width: 100% cell makes its max-content infinite
+		if(!is_one_of(el->src_el()->css().get_display(), display_table, display_inline_table))
+		{
+			avail = std::max(avail, pixel_t(100000));
+		}
+
+		containing_block_context cb =
+			self_size.new_width(avail + el->content_offset_width(),
+		                        containing_block_context::size_mode_content | containing_block_context::size_mode_exact_width);
+		cb.intrinsic = true;
+		base_size = el->measure(0_px, 0_px, cb, fmt_ctx).natural_width;
+	}
+}
+
+void yurba::html::flex_item_row_direction::keyword_basis(int predef, bool measuring, pixel_t ratio_width, def_value<pixel_t> content_size,
+                                                         const containing_block_context& self_size, formatting_context* fmt_ctx)
+{
+	if(predef == flex_basis_auto && (el->css().get_width().is_predefined() || (measuring && el->css().get_width().has_percentage())))
+	{
+		predef = flex_basis_content;
+	}
+
+	const pixel_t available = self_size.render_width.value - el->content_offset_width() + el->render_offset_width();
+	const bool fit = predef == flex_basis_fit_content;
+	if(fit || predef == flex_basis_max_content) predef = flex_basis_content;
+
+	switch(predef)
+	{
+	case flex_basis_auto:
+		base_size = el->css().get_width().calc_percent(self_size.render_width) + el->render_offset_width();
+		break;
+
+	case flex_basis_content:
+		content_basis(ratio_width, self_size, fmt_ctx);
+		if(fit)
+		{
+			pixel_t least =
+				el->measure(0_px, 0_px, self_size.new_width(el->content_offset_width(), containing_block_context::size_mode_content),
+			                fmt_ctx)
+					.natural_width;
+			base_size = std::min(base_size, std::max(least, available));
+		}
+		break;
+
+	case flex_basis_min_content:
+		if(content_size.is_default())
+		{
+			content_size =
+				el->measure(0_px, 0_px, self_size.new_width(el->content_offset_width(), containing_block_context::size_mode_content),
+			                fmt_ctx)
+					.natural_width;
+		}
+
+		base_size = content_size;
+		break;
+
+	default:
+		base_size = 0;
+		break;
+	}
+}
+
 void yurba::html::flex_item_row_direction::direction_specific_init(const yurba::html::containing_block_context& self_size,
                                                                    yurba::html::formatting_context* fmt_ctx)
 {
@@ -226,10 +355,13 @@ void yurba::html::flex_item_row_direction::direction_specific_init(const yurba::
 		auto_margin_cross_end = true;
 	}
 
+	const pixel_t ratio_width = stretched_ratio_width(self_size, fmt_ctx);
+	if(ratio_width >= 0_px) el->calc_outlines(self_size.render_width);
+
 	def_value<pixel_t> content_size(0_px);
 	if(el->css().get_min_width().is_predefined())
 	{
-		min_size = el->intrinsic(self_size, fmt_ctx).content_min;
+		min_size = ratio_width >= 0_px ? ratio_width : el->intrinsic(self_size, fmt_ctx).content_min;
 		content_size = min_size;
 		el->calc_outlines(self_size.render_width);
 
@@ -280,110 +412,20 @@ void yurba::html::flex_item_row_direction::direction_specific_init(const yurba::
 
 	const css_length& basis_value = el->css().get_flex_basis();
 
-	auto keyword_basis = [&](int predef)
-	{
-		if(predef == flex_basis_auto && (el->css().get_width().is_predefined() || (measuring && el->css().get_width().has_percentage())))
-		{
-			predef = flex_basis_content;
-		}
-
-		const pixel_t available = self_size.render_width.value - el->content_offset_width() + el->render_offset_width();
-		const bool fit = predef == flex_basis_fit_content;
-		if(fit || predef == flex_basis_max_content) predef = flex_basis_content;
-
-		switch(predef)
-		{
-		case flex_basis_auto:
-			base_size = el->css().get_width().calc_percent(self_size.render_width) + el->render_offset_width();
-			break;
-
-		case flex_basis_content:
-		{
-			// intrinsic() applies min/max-width, which don't limit the base size
-			const css_length& min_w = el->css().get_min_width();
-			bool no_min = min_w.is_predefined() || (!min_w.calc() && min_w.val() == 0);
-
-			// css-flexbox-1 §9.2 3.B: a preferred aspect ratio and a definite cross size give the base size
-			// (a button box with a width: 100% child was as wide as the measuring width)
-			const css_length& cross = el->css().get_height();
-			const bool cross_pct = cross.has_percentage();
-			const bool cross_known =
-				!cross.is_predefined() && (!cross_pct || self_size.height.type == containing_block_context::cbc_value_type_absolute);
-
-			if(el->css().get_aspect_ratio() > 0 && cross_known && !el->src_el()->is_replaced() && el->css().vertical_direction() == 0 &&
-			   el->css().get_width().is_predefined())
-			{
-				el->calc_outlines(self_size.render_width);
-				const pixel_t h = cross.calc_percent(cross_pct ? self_size.height.value : 0_px);
-				base_size = std::max(h * pixel_t(el->css().get_aspect_ratio()), 0_px) + el->render_offset_width();
-			}
-			else if(el->fits_by_intrinsic() && no_min && render_item::intrinsic_used("flex"))
-			{
-				containing_block_context cb = self_size;
-				cb.intrinsic = true;
-				auto s = el->intrinsic(cb, fmt_ctx);
-				el->calc_outlines(self_size.render_width);
-				base_size = s.box_max + el->content_offset_width();
-			}
-			else
-			{
-				pixel_t avail = self_size.render_width.value;
-
-				// a table stays in the line: a width: 100% cell makes its max-content infinite
-				if(!is_one_of(el->src_el()->css().get_display(), display_table, display_inline_table))
-				{
-					avail = std::max(avail, pixel_t(100000));
-				}
-
-				containing_block_context cb =
-					self_size.new_width(avail + el->content_offset_width(),
-				                        containing_block_context::size_mode_content | containing_block_context::size_mode_exact_width);
-				cb.intrinsic = true;
-				base_size = el->measure(0_px, 0_px, cb, fmt_ctx).natural_width;
-			}
-		}
-			if(fit)
-			{
-				pixel_t least =
-					el->measure(0_px, 0_px, self_size.new_width(el->content_offset_width(), containing_block_context::size_mode_content),
-				                fmt_ctx)
-						.natural_width;
-				base_size = std::min(base_size, std::max(least, available));
-			}
-			break;
-
-		case flex_basis_min_content:
-			if(content_size.is_default())
-			{
-				content_size =
-					el->measure(0_px, 0_px, self_size.new_width(el->content_offset_width(), containing_block_context::size_mode_content),
-				                fmt_ctx)
-						.natural_width;
-			}
-
-			base_size = content_size;
-			break;
-
-		default:
-			base_size = 0;
-			break;
-		}
-	};
-
 	if(basis_value.is_calc_size())
 	{
 		const int basis = basis_value.size_basis();
 		if(basis == width_stretch)
 			base_size = self_size.render_width.value - el->content_offset_width() + el->render_offset_width();
 		else
-			keyword_basis(calc_size_flex_basis(basis));
+			keyword_basis(calc_size_flex_basis(basis), measuring, ratio_width, content_size, self_size, fmt_ctx);
 
 		calc_expr::set_size((float) (base_size - el->render_offset_width()));
 		base_size = std::max(pixel_t(basis_value.calc_percent(self_size.render_width)), 0_px) + el->render_offset_width();
 	}
 	else if(flex_basis_predefined)
 	{
-		keyword_basis(predef);
+		keyword_basis(predef, measuring, ratio_width, content_size, self_size, fmt_ctx);
 	}
 	else
 	{
@@ -489,6 +531,132 @@ yurba::html::pixel_t yurba::html::flex_item_row_direction::get_el_cross_size()
 	return el->height();
 }
 
+yurba::html::pixel_t yurba::html::flex_item_column_direction::content_height(const containing_block_context& self_size,
+                                                                             formatting_context* fmt_ctx)
+{
+	auto& c = el->src_el()->css_w();
+	const css_length height = c.get_height();
+
+	c.set_used_size(1, css_length::predef_value(width_auto));
+	el->drop_layout_caches();
+	el->measure(0_px, 0_px, self_size, fmt_ctx);
+	pixel_t ret = el->height();
+
+	c.set_used_size(1, height);
+	el->drop_layout_caches();
+	return ret;
+}
+
+yurba::html::pixel_t yurba::html::flex_item_column_direction::auto_min_size(const containing_block_context& self_size,
+                                                                            formatting_context* fmt_ctx, bool& min_fills_width)
+{
+	// contained or flex/grid items that will stretch are measured at full width (matches Chrome)
+	int a = align & 0xFF;
+	auto parent = el->parent();
+	auto display = el->css().get_display();
+	bool contains =
+		el->css().contains_inline_size() || is_one_of(display, display_flex, display_inline_flex, display_grid, display_inline_grid);
+	bool stretch = contains && !el->src_el()->is_replaced() && el->css().get_writing_mode() == writing_mode_horizontal_tb && parent &&
+	               parent->css().get_flex_wrap() == flex_wrap_nowrap && (a == flex_align_items_stretch || a == flex_align_items_normal) &&
+	               (el->css().get_width().is_predefined() || el->src_el()->width_is_intrinsic()) && !auto_margin_cross_start &&
+	               !auto_margin_cross_end && (self_size.size_mode & containing_block_context::size_mode_content) == 0 &&
+	               pixel_t(self_size.render_width) > 0_px;
+
+	if(stretch)
+	{
+		pixel_t w =
+			clamp_column_item_width(el, pixel_t(self_size.render_width) - el->content_offset_width() + el->box_sizing_width(), self_size);
+		el->measure(0_px, 0_px, self_size.item_width(w, containing_block_context::size_mode_exact_width), fmt_ctx);
+	}
+	else
+	{
+		el->measure(0_px, 0_px, self_size.new_width(self_size.render_width, containing_block_context::size_mode_content), fmt_ctx);
+
+		// wider than the room: the item gets the room (fit-content), and its height is the one at that width. A wrapping
+		// flex row of percentage-wide items (YouTube's video grid) was measured at its max-content width, with
+		// larger thumbnails, and that taller minimum stretched every row.
+		if(pixel_t(self_size.render_width) > 0_px && el->width() > pixel_t(self_size.render_width) + 0.01_px)
+		{
+			el->measure(0_px, 0_px, self_size, fmt_ctx);
+		}
+
+		const auto& c = el->css();
+		min_fills_width = el->width() >= pixel_t(self_size.render_width) - 0.01_px && pixel_t(self_size.render_width) > 0_px &&
+		                  c.get_display() == display_block && !el->src_el()->is_replaced() && !c.is_multicol() &&
+		                  c.get_writing_mode() == writing_mode_horizontal_tb && c.get_height().is_predefined() &&
+		                  !c.get_max_height().has_percentage() && !c.contains_inline_size();
+	}
+
+	min_size = el->height();
+	const pixel_t min_measured = el->height();
+	if(el->css().get_overflow() != overflow_visible)
+	{
+		min_size = el->render_offset_height();
+	}
+	else if(!el->css().get_height().is_predefined() &&
+	        (!el->css().get_height().has_percentage() || self_size.height.type == containing_block_context::cbc_value_type_absolute))
+	{
+		min_size = std::min(content_height(self_size, fmt_ctx),
+		                    el->css().get_height().calc_percent(self_size.height) + el->render_offset_height());
+	}
+
+	return min_measured;
+}
+
+void yurba::html::flex_item_column_direction::keyword_basis(int predef, bool min_fills_width, pixel_t min_measured,
+                                                            const containing_block_context& self_size, formatting_context* fmt_ctx)
+{
+	if(predef != flex_basis_auto && !el->css().get_height().is_predefined())
+	{
+		base_size = content_height(self_size, fmt_ctx);
+		return;
+	}
+
+	if(predef == flex_basis_auto && el->css().get_height().is_predefined())
+	{
+		predef = flex_basis_fit_content;
+	}
+
+	switch(predef)
+	{
+	case flex_basis_auto:
+		if(el->css().get_height().has_percentage() && self_size.height.type != containing_block_context::cbc_value_type_absolute)
+		{
+			el->measure(0_px, 0_px, self_size, fmt_ctx);
+			base_size = el->height();
+		}
+		else
+		{
+			base_size = el->css().get_height().calc_percent(self_size.height) + el->render_offset_height();
+		}
+		break;
+
+	case flex_basis_content:
+	case flex_basis_fit_content:
+		if(min_fills_width)
+		{
+			base_size = min_measured;
+			break;
+		}
+
+		el->measure(0_px, 0_px, self_size, fmt_ctx);
+		base_size = el->height();
+		break;
+
+	case flex_basis_max_content:
+		el->measure(0_px, 0_px, self_size, fmt_ctx);
+		base_size = el->height();
+		break;
+
+	case flex_basis_min_content:
+		base_size = min_size;
+		break;
+
+	default:
+		base_size = 0_px;
+	}
+}
+
 void yurba::html::flex_item_column_direction::direction_specific_init(const yurba::html::containing_block_context& self_size,
                                                                       yurba::html::formatting_context* fmt_ctx)
 {
@@ -516,72 +684,9 @@ void yurba::html::flex_item_column_direction::direction_specific_init(const yurb
 	bool min_fills_width = false;
 	pixel_t min_measured = 0_px;
 
-	auto content_height = [&]()
-	{
-		auto& c = el->src_el()->css_w();
-		const css_length height = c.get_height();
-
-		c.set_used_size(1, css_length::predef_value(width_auto));
-		el->drop_layout_caches();
-		el->measure(0_px, 0_px, self_size, fmt_ctx);
-		pixel_t ret = el->height();
-
-		c.set_used_size(1, height);
-		el->drop_layout_caches();
-		return ret;
-	};
-
 	if(el->css().get_min_height().is_predefined())
 	{
-		// contained or flex/grid items that will stretch are measured at full width (matches Chrome)
-		int a = align & 0xFF;
-		auto parent = el->parent();
-		auto display = el->css().get_display();
-		bool contains =
-			el->css().contains_inline_size() || is_one_of(display, display_flex, display_inline_flex, display_grid, display_inline_grid);
-		bool stretch = contains && !el->src_el()->is_replaced() && el->css().get_writing_mode() == writing_mode_horizontal_tb && parent &&
-		               parent->css().get_flex_wrap() == flex_wrap_nowrap &&
-		               (a == flex_align_items_stretch || a == flex_align_items_normal) &&
-		               (el->css().get_width().is_predefined() || el->src_el()->width_is_intrinsic()) && !auto_margin_cross_start &&
-		               !auto_margin_cross_end && (self_size.size_mode & containing_block_context::size_mode_content) == 0 &&
-		               pixel_t(self_size.render_width) > 0_px;
-
-		if(stretch)
-		{
-			pixel_t w = clamp_column_item_width(el, pixel_t(self_size.render_width) - el->content_offset_width() + el->box_sizing_width(),
-			                                    self_size);
-			el->measure(0_px, 0_px, self_size.item_width(w, containing_block_context::size_mode_exact_width), fmt_ctx);
-		}
-		else
-		{
-			el->measure(0_px, 0_px, self_size.new_width(self_size.render_width, containing_block_context::size_mode_content), fmt_ctx);
-
-			// wider than the room: the item gets the room (fit-content), and its height is the one at that width. A wrapping
-			// flex row of percentage-wide items (YouTube's video grid) was measured at its max-content width, with
-			// larger thumbnails, and that taller minimum stretched every row.
-			if(pixel_t(self_size.render_width) > 0_px && el->width() > pixel_t(self_size.render_width) + 0.01_px)
-			{
-				el->measure(0_px, 0_px, self_size, fmt_ctx);
-			}
-
-			const auto& c = el->css();
-			min_fills_width = el->width() >= pixel_t(self_size.render_width) - 0.01_px && pixel_t(self_size.render_width) > 0_px &&
-			                  c.get_display() == display_block && !el->src_el()->is_replaced() && !c.is_multicol() &&
-			                  c.get_writing_mode() == writing_mode_horizontal_tb && c.get_height().is_predefined() &&
-			                  !c.get_max_height().has_percentage() && !c.contains_inline_size();
-		}
-
-		min_size = el->height();
-		min_measured = el->height();
-		if(el->css().get_overflow() != overflow_visible)
-		{
-			min_size = el->render_offset_height();
-		}
-		else if(!el->css().get_height().is_predefined() &&
-		        (!el->css().get_height().has_percentage() || self_size.height.type == containing_block_context::cbc_value_type_absolute))
-		{
-			min_size = std::min(content_height(), el->css().get_height().calc_percent(self_size.height) + el->render_offset_height());
-		}
+		min_measured = auto_min_size(self_size, fmt_ctx, min_fills_width);
 	}
 	else
 	{
@@ -614,59 +719,6 @@ void yurba::html::flex_item_column_direction::direction_specific_init(const yurb
 
 	const css_length& basis_value = el->css().get_flex_basis();
 
-	auto keyword_basis = [&](int predef)
-	{
-		if(predef != flex_basis_auto && !el->css().get_height().is_predefined())
-		{
-			base_size = content_height();
-			return;
-		}
-
-		if(predef == flex_basis_auto && el->css().get_height().is_predefined())
-		{
-			predef = flex_basis_fit_content;
-		}
-
-		switch(predef)
-		{
-		case flex_basis_auto:
-			if(el->css().get_height().has_percentage() && self_size.height.type != containing_block_context::cbc_value_type_absolute)
-			{
-				el->measure(0_px, 0_px, self_size, fmt_ctx);
-				base_size = el->height();
-			}
-			else
-			{
-				base_size = el->css().get_height().calc_percent(self_size.height) + el->render_offset_height();
-			}
-			break;
-
-		case flex_basis_content:
-		case flex_basis_fit_content:
-			if(min_fills_width)
-			{
-				base_size = min_measured;
-				break;
-			}
-
-			el->measure(0_px, 0_px, self_size, fmt_ctx);
-			base_size = el->height();
-			break;
-
-		case flex_basis_max_content:
-			el->measure(0_px, 0_px, self_size, fmt_ctx);
-			base_size = el->height();
-			break;
-
-		case flex_basis_min_content:
-			base_size = min_size;
-			break;
-
-		default:
-			base_size = 0_px;
-		}
-	};
-
 	if(basis_value.is_calc_size())
 	{
 		const int basis = basis_value.size_basis();
@@ -676,14 +728,14 @@ void yurba::html::flex_item_column_direction::direction_specific_init(const yurb
 		if(basis == width_stretch)
 			base_size = whole - el->content_offset_height() + el->render_offset_height();
 		else
-			keyword_basis(calc_size_flex_basis(basis));
+			keyword_basis(calc_size_flex_basis(basis), min_fills_width, min_measured, self_size, fmt_ctx);
 
 		calc_expr::set_size((float) (base_size - el->render_offset_height()));
 		base_size = std::max(pixel_t(basis_value.calc_percent(whole)), 0_px) + el->render_offset_height();
 	}
 	else if(flex_basis_predefined)
 	{
-		keyword_basis(predef);
+		keyword_basis(predef, min_fills_width, min_measured, self_size, fmt_ctx);
 	}
 	else
 	{

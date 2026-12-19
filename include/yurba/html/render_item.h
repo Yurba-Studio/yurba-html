@@ -296,6 +296,23 @@ namespace yurba::html
 				return {0_px, 0_px};
 			}
 
+			rendered_width render_vertical(pixel_t x, pixel_t y, const containing_block_context& containing_block_size,
+			                               formatting_context* fmt_ctx, bool second_pass, int vdir);
+			rendered_width render_own_context(pixel_t x, pixel_t y, const containing_block_context& containing_block_size,
+			                                  formatting_context* fmt_ctx, bool second_pass, bool dmg_was_dirty);
+			void store_layout(layout_cache& lc, pixel_t x, pixel_t y, const containing_block_context& cb, const rendered_width& ret,
+			                  bool second_pass) const;
+			void draw_columns(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, draw_flag flag, int zindex);
+
+			// the state of one pass, each in the .cpp that uses it
+			struct calc_sizer;
+			struct context_sizer;
+			struct child_hit;
+			struct children_painter;
+			struct damage_step;
+			struct ink_area;
+			struct layer_painter;
+
 		public:
 			YH_NO_UNIQUE_ADDRESS live_count<live_kind::render_item> m_live_count;
 
@@ -1022,6 +1039,8 @@ namespace yurba::html
 			void positioned_lists_dump(positioned_lists& out) const;
 			static std::string positioned_list_text(const render_item* owner, const std::vector<std::shared_ptr<render_item>>& list);
 			void render_positioned(render_type rt = render_all);
+			struct abspos;
+			void place_inner_positioned(const std::shared_ptr<render_item>& el, bool placed, bool kept);
 
 			// inline_level: x is the inline start in any direction
 			void defer_static_render(pixel_t x, pixel_t y, const containing_block_context& cb, bool inline_level = false)

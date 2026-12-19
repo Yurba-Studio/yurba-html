@@ -17,6 +17,506 @@
 
 namespace yurba::html
 {
+	// compute_styles() of one element: the style cache entry it can take, the style it had, and what the new one changes
+	struct html_tag::style_pass
+	{
+			html_tag& self;
+			const document::ptr& doc;
+			const char* inline_text; // the style attribute
+			std::shared_ptr<const inline_style_entry> inline_entry;
+			std::shared_ptr<element> par;
+			const std::shared_ptr<css_properties>& parent_css;
+
+			uint64_t cache_key = 0;
+			bool cacheable = false;
+			bool parent_by_value = false;
+			uint64_t parent_key = 0;
+			int scope = 0;
+
+			bool hit = false;
+			const style_cache_entry* hit_entry = nullptr;
+			// the same but for transform and z-index (inline_style_entry::near_text)
+			const style_cache_entry* near_entry = nullptr;
+			uint64_t near_key = 0;
+			bool near_ok = false;
+			uint64_t hit_layout_sig = 0; // valid when sig_known
+			bool sig_known = false;
+			bool own_props = false;
+			std::shared_ptr<style::subst_delta> delta;
+
+			// The values before, for transitions: the style itself is kept (a reference), and only the properties with a
+			// transition are read from it. Taking all of them first cost every restyled element (a map's markers) more
+			// than the rest of its restyle.
+			std::shared_ptr<pseudo_carry> carried;
+			bool had_style = false;
+			const anim_value* old_values = nullptr;
+			std::shared_ptr<css_properties> old_css;
+			// the style before, whose transform near entries take over when it is the same
+			std::shared_ptr<css_properties> prev_css;
+
+			// a transform changes the scroll container's overflow without a layout
+			css_transform old_transform;
+			bool check_transform = false;
+			int old_display = -1;
+			uint64_t old_positioned = ~0ull;
+
+			style_pass(html_tag& el, const document::ptr& d, const char* text, std::shared_ptr<const inline_style_entry> entry)
+				: self(el), doc(d), inline_text(text), inline_entry(std::move(entry)), par(el.parent()), parent_css(css_of(par))
+			{
+			}
+
+			static const std::shared_ptr<css_properties>& css_of(const std::shared_ptr<element>& el)
+			{
+				static const std::shared_ptr<css_properties> no_parent;
+				return el ? el->css_shared() : no_parent;
+			}
+
+			bool same_parent(const style_cache_entry& e) const
+			{
+				return e.parent == parent_css || (parent_by_value && e.by_value && e.parent_key == parent_key);
+			}
+
+			void prepare_key();
+			void find_cached();
+			void subst_vars();
+			void keep_old_style();
+			void take_near_entry();
+			void build_props();
+			void take_style();
+			void store();
+			void transform_changed();
+			void run_animations();
+	};
+
+	void html_tag::style_pass::prepare_key()
+	{
+		// Matched properties cache: same rules, style attribute and parent style give the same style.
+		// skipped wherever the style depends on more than that
+		if(doc->style_cache_on() && par && !self.is_root() && !self.m_anonymous && self.m_tag != empty_id && self.m_tag != _body_ &&
+		   self.animated_vars().empty() && self.animated_props().empty() && !self.m_hints && par->css().get_display() != display_contents &&
+		   _s(self.m_tag)[0] != '-' && !self.get_attr("lang") && !self.get_attr("xml:lang"))
+		{
+			static const bool off = getenv("YURBA_HTML_NO_STYLE_CACHE") != nullptr;
+			cacheable = !off;
+		}
+
+		// The parent by its values (css_properties::parent_value_key), not by address: elements whose parents were
+		// restyled apart (cousins, a subtree shown again) share a style. Not for SVG elements or below a preserve-3d
+		// parent, which read more of the parent; an entry stored by an element that declares inherit is matched by
+		// address only (style_cache_entry::by_value).
+		static const bool by_address = getenv("YURBA_HTML_STYLE_CACHE_BY_ADDRESS") != nullptr;
+		parent_by_value =
+			cacheable && !by_address && parent_css && parent_css->extra().transform_style != 1 && !dynamic_cast<const el_svg*>(&self);
+		parent_key = !cacheable ? 0 : parent_by_value ? parent_css->parent_value_key() : (uint64_t) (uintptr_t) parent_css.get();
+
+		scope = self.tree_scope() * 4 + (self.m_shadow_scope != 0 ? 2 : 0) + (self.m_slotted ? 1 : 0);
+		near_ok = inline_entry && inline_entry->has_near;
+	}
+
+	void html_tag::style_pass::find_cached()
+	{
+		prepare_key();
+		if(!cacheable) return;
+
+		uint64_t h = 1469598103934665603ull;
+		auto mix = [&h](uint64_t v)
+		{
+			h = (h ^ v) * 1099511628211ull;
+		};
+
+		mix(parent_key);
+		mix((uint64_t) self.m_tag);
+		mix((uint64_t) scope);
+		for(const auto& us : self.m_used_styles)
+			mix(((uint64_t) (uintptr_t) us.m_selector.get()) * 2 + (us.m_used ? 1 : 0));
+
+		if(near_ok)
+		{
+			uint64_t base = h;
+			mix(std::hash<std::string_view>()(std::string_view(inline_entry->near_text)));
+			mix(0x6e656172ull); // "near"
+			near_key = h;
+			h = base;
+		}
+
+		if(inline_text) mix(std::hash<std::string_view>()(std::string_view(inline_text)));
+		cache_key = h;
+
+		auto& cache = doc->style_cache();
+		auto it = cache.find(cache_key);
+		if(it == cache.end() && near_ok)
+		{
+			auto nt = cache.find(near_key);
+			if(nt != cache.end())
+			{
+				const auto& e = nt->second;
+				if(e.is_near && !e.subst && same_parent(e) && e.tag == self.m_tag && e.scope == scope && e.replaced == self.is_replaced() &&
+				   e.style_attr == inline_entry->near_text && e.selectors.same(self.m_used_styles))
+				{
+					near_entry = &e;
+					// transform and z-index aren't in the layout signature (css_properties::box_signature)
+					hit_layout_sig = e.layout_sig;
+					sig_known = true;
+				}
+			}
+		}
+
+		if(it != cache.end())
+		{
+			const auto& e = it->second;
+			bool eq = same_parent(e) && e.tag == self.m_tag && e.scope == scope && e.replaced == self.is_replaced() &&
+			          e.style_attr == (inline_text ? inline_text : "") && e.selectors.same(self.m_used_styles);
+
+			// ancestors' custom properties aren't in the key
+			bool stale = false;
+			if(eq && e.subst) stale = !(eq = style::subst_vars_still(&self, *e.subst));
+			if(eq)
+			{
+				hit_entry = &e;
+				hit_layout_sig = e.layout_sig;
+				hit = sig_known = true;
+			}
+
+			// hash collision: compute without caching; an entry of a cousin that declares inherit is replaced
+			cacheable = stale || (!eq && !e.by_value && e.parent != parent_css);
+		}
+
+		document::note_style_cache(hit || near_entry);
+	}
+
+	// a cache hit replays the var() substitution of the entry's element
+	void html_tag::style_pass::subst_vars()
+	{
+		static const bool no_share = getenv("YURBA_HTML_NO_STYLE_SHARE") != nullptr;
+		own_props = no_share;
+
+		if(hit_entry && hit_entry->subst)
+		{
+			// what the shared declarations already have
+			if(own_props) self.m_style.apply_delta(*hit_entry->subst);
+		}
+		else if(cacheable && !hit)
+		{
+			delta = std::make_shared<style::subst_delta>();
+			if(!self.m_style.subst_vars(&self, *delta)) delta.reset();
+		}
+		else
+		{
+			self.m_style.subst_vars(&self);
+		}
+	}
+
+	void html_tag::style_pass::keep_old_style()
+	{
+		// no transitions before the first frame: loading styles were never shown
+		if(self.m_tag == __tag_before_ || self.m_tag == __tag_after_)
+		{
+			if(auto p = std::dynamic_pointer_cast<html_tag>(self.parent()))
+			{
+				if(p->m_rare_part) carried = std::move(p->m_rare_part->m_pseudo_carry[self.m_tag == __tag_before_ ? 0 : 1]);
+			}
+		}
+
+		had_style = (self.m_styles_computed || carried) && (doc->drawn() || self.m_style_read) && !doc->quiet_restyle();
+
+		if(carried)
+		{
+			old_values = carried->values;
+			if(!self.m_animations) self.m_animations = std::move(carried->animations);
+		}
+		else if(had_style)
+		{
+			old_css = self.m_css.shared();
+		}
+
+		check_transform = self.m_styles_computed && !self.m_animations && !self.m_renders.empty();
+		if(check_transform) old_transform = self.css().get_transform();
+		old_display = self.m_styles_computed ? (int) self.css().get_display() : -1;
+		old_positioned = self.m_styles_computed ? self.css().positioned_key() : ~0ull;
+	}
+
+	// this element keeps what it built: off the scratch heap
+	void html_tag::style_pass::build_props()
+	{
+		{
+			cascade_scratch scratch; // as the cascade in add_style
+			self.m_style.build();
+		}
+		self.m_style.rehome();
+	}
+
+	void html_tag::style_pass::take_near_entry()
+	{
+		if(self.m_styles_computed) prev_css = old_css ? old_css : self.m_css.shared();
+
+		// the rest of the style is the entry's; transform and z-index are this element's (a copy on the write)
+		self.m_css.share(near_entry->result);
+
+		// the entry's declarations with this element's transform and z-index, not a cascade of its own
+		std::shared_ptr<props_map> spare;
+		if(self.m_rare_part && self.m_rare_part->m_except_from == near_entry->props)
+		{
+			for(auto& m : self.m_rare_part->m_except_maps)
+			{
+				if(m && m.use_count() == 1)
+				{
+					spare = std::move(m);
+					break;
+				}
+			}
+		}
+
+		if(self.m_style.share_props_except(near_entry->props, near_entry->ua_values, near_entry->state, {_transform_, _z_index_},
+		                                   std::move(spare)))
+		{
+			auto& r = self.rare_w();
+			if(r.m_except_from != near_entry->props)
+			{
+				r.m_except_from = near_entry->props;
+				r.m_except_maps[0].reset();
+				r.m_except_maps[1].reset();
+			}
+
+			auto& slot = !r.m_except_maps[0]                   ? r.m_except_maps[0]
+			             : !r.m_except_maps[1]                 ? r.m_except_maps[1]
+			             : r.m_except_maps[0].use_count() == 1 ? r.m_except_maps[0]
+			                                                   : r.m_except_maps[1];
+			slot = self.m_style.shared_props();
+		}
+		else
+		{
+			build_props();
+		}
+
+		self.m_used_styles = near_entry->selectors;
+	}
+
+	void html_tag::style_pass::take_style()
+	{
+		if(near_entry)
+		{
+			take_near_entry();
+		}
+		else if(hit_entry)
+		{
+			self.m_css.share(hit_entry->result);
+
+			// the same rules gave the same declarations: one copy of both for all such elements
+			self.m_used_styles = hit_entry->selectors;
+			if(!own_props)
+				self.m_style.share_props(hit_entry->props, hit_entry->ua_values, hit_entry->state);
+			else
+				build_props();
+		}
+		else
+		{
+			build_props();
+			self.m_used_styles.rehome();
+		}
+
+		// off the near path: its maps go
+		if(!near_entry && self.m_rare_part && self.m_rare_part->m_except_from)
+		{
+			self.m_rare_part->m_except_from.reset();
+			self.m_rare_part->m_except_maps[0].reset();
+			self.m_rare_part->m_except_maps[1].reset();
+		}
+
+		if(near_entry)
+			self.m_css->compute_transform_and_z(&self, doc, prev_css.get());
+		else if(!hit)
+			self.m_css->compute(&self, doc);
+
+		if(self.css().get_container_type() != container_type_normal) doc->note_container_element(&self);
+	}
+
+	void html_tag::style_pass::store()
+	{
+		// An element that declares or substitutes a property registered with @property isn't stored (its typed
+		// value may need more than the key has). The others are: YouTube has one @property rule, and with it no
+		// element of the page shared a style; new content took three times as long to style as in Chrome.
+		if(cacheable && !doc->registered_properties().empty())
+		{
+			for(const auto& p : self.m_style.properties())
+			{
+				if(doc->get_registered_property(p.first)) cacheable = false;
+			}
+
+			if(delta)
+			{
+				for(const auto& v : delta->vars)
+				{
+					if(doc->get_registered_property(v.first)) cacheable = false;
+				}
+			}
+		}
+
+		if(cacheable && !near_entry && doc->style_cache_on())
+		{
+			style_cache_entry e;
+			e.parent = parent_css;
+			e.parent_key = parent_key;
+			e.by_value = parent_by_value;
+
+			// inherit reads any of the parent's values, not only those in the key
+			if(e.by_value)
+			{
+				for(const auto& p : self.m_style.properties())
+				{
+					if(p.second.is<inherit>()) e.by_value = false;
+				}
+
+				if(const auto& ua = self.m_style.shared_ua_values())
+				{
+					for(const auto& p : *ua)
+					{
+						if(p.second.is<inherit>()) e.by_value = false;
+					}
+				}
+			}
+
+			e.selectors = self.m_used_styles;
+			e.props = self.m_style.shared_props();
+			e.ua_values = self.m_style.shared_ua_values();
+			e.state = self.m_style.state();
+			e.style_attr = inline_text ? inline_text : "";
+			e.tag = self.m_tag;
+			e.replaced = self.is_replaced();
+			e.scope = scope;
+			e.result = self.m_css.shared();
+			e.layout_sig = self.css().layout_signature();
+			e.subst = std::move(delta);
+
+			hit_layout_sig = e.layout_sig;
+			sig_known = true;
+
+			const bool near_too = near_ok && !e.subst;
+			if(near_too)
+			{
+				style_cache_entry n;
+				n.parent = e.parent;
+				n.parent_key = e.parent_key;
+				n.by_value = e.by_value;
+				n.selectors = e.selectors;
+				n.props = e.props;
+				n.ua_values = e.ua_values;
+				n.state = e.state;
+				n.style_attr = inline_entry->near_text;
+				n.tag = e.tag;
+				n.replaced = e.replaced;
+				n.scope = e.scope;
+				n.result = e.result;
+				n.layout_sig = e.layout_sig;
+				n.is_near = true;
+
+				doc->style_cache().insert_or_assign(near_key, std::move(n));
+			}
+
+			doc->style_cache().insert_or_assign(cache_key, std::move(e));
+		}
+	}
+
+	void html_tag::style_pass::transform_changed()
+	{
+		const auto& tf = self.css().get_transform();
+		bool same = tf.size() == old_transform.size();
+		for(size_t i = 0; same && i < tf.size(); i++)
+		{
+			const auto& a = tf[i];
+			const auto& b = old_transform[i];
+			same = a.kind == b.kind && a.tx.val() == b.tx.val() && a.tx.units() == b.tx.units() && a.ty.val() == b.ty.val() &&
+			       a.ty.units() == b.ty.units() && !memcmp(a.v, b.v, sizeof(a.v));
+		}
+
+		if(same) return;
+
+		self.run_on_renderers(
+			[this](const std::shared_ptr<render_item>& ri)
+			{
+				for(auto p = ri->parent(); p; p = p->parent())
+				{
+					if(p->has_auto_scrollbars() || p->get_scroll_view())
+					{
+						if(p->is_root()) break;
+
+						// Without auto scrollbars only the scroll extent changes, so nothing is laid out. YouTube's
+						// progress bar scales its parts inside an overflow: hidden list on every tick, and each
+						// tick laid the player out again.
+						if(!p->has_auto_scrollbars())
+							doc->note_scroll_extent(p);
+						else
+							p->mark_layout_dirty();
+						break;
+					}
+				}
+				return true;
+			});
+	}
+
+	void html_tag::style_pass::run_animations()
+	{
+		// the style already has the new values, so the old ones come from the first style
+		bool custom_transitions = false;
+		if(!doc->registered_properties().empty())
+		{
+			for(const auto& tr : self.css().get_transitions())
+			{
+				if(tr.property == "all" || tr.property.starts_with("--")) custom_transitions = true;
+			}
+		}
+
+		const bool has_transitions = !self.css().get_transitions().empty();
+		if(self.m_animations || !self.css().get_animations().empty() || (had_style && has_transitions) || custom_transitions)
+		{
+			double now = doc->animation_time();
+			if(!self.m_animations) self.m_animations.reset(new element_animations());
+
+			self.m_animations->style_changed(&self, had_style ? old_values : nullptr, now, had_style ? old_css.get() : nullptr);
+			if(had_style && self.css().get_display() != display_none && (has_transitions || self.rare().m_written_props))
+				self.m_animations->written_transitions_changed(&self, self.rare().m_written_props.get(), now);
+
+			if(self.m_animations->empty() && self.animated_props().empty())
+			{
+				self.m_animations.reset();
+				if(self.m_rare_part) self.m_rare_part->m_animated_vars.clear();
+			}
+			else
+			{
+				self.m_animations->apply(&self, now);
+
+				// added right away so a script reads them; one no longer written goes now too (transition: none)
+				if(self.m_animations->m_props_changed)
+				{
+					self.m_animations->m_props_changed = false;
+					if(self.m_animations->m_props_removed)
+					{
+						self.m_animations->m_props_removed = false;
+						self.drop_animated_props();
+					}
+
+					self.add_animated_props();
+					self.m_style.subst_vars(&self);
+					self.m_css->compute(&self, doc);
+					self.m_animations->apply(&self, now);
+				}
+
+				doc->add_animated(std::static_pointer_cast<html_tag>(self.shared_from_this()));
+				if(self.m_animations->has_scroll_timelines())
+					doc->add_scroll_animated(std::static_pointer_cast<html_tag>(self.shared_from_this()));
+
+				// so a size read right after starting the animation sees it
+				uint64_t sig = self.css().layout_signature();
+				if(self.m_layout_sig_valid && sig != self.m_layout_sig) self.m_layout_style_changed = true;
+				self.m_layout_sig = sig;
+			}
+		}
+
+		if(has_transitions)
+			self.rare_w().m_written_props = self.m_style.shared_props();
+		else if(self.m_rare_part)
+			self.m_rare_part->m_written_props.reset();
+	}
+
 	void html::html_tag::compute_styles(bool recursive)
 	{
 		// recompute without rebuild (inherited values changed) after the style attribute changed
@@ -64,390 +564,21 @@ namespace yurba::html
 		m_style.save_vars(m_var_decls.get_w());
 		m_var_decls.shrink();
 
-		// Matched properties cache: same rules, style attribute and parent style give the same style.
-		// skipped wherever the style depends on more than that
-		uint64_t cache_key = 0;
-		bool cacheable = false;
-		auto par = parent();
-		if(doc->style_cache_on() && par && !is_root() && !m_anonymous && m_tag != empty_id && m_tag != _body_ && animated_vars().empty() &&
-		   animated_props().empty() && !m_hints && par->css().get_display() != display_contents && _s(m_tag)[0] != '-' &&
-		   !get_attr("lang") && !get_attr("xml:lang"))
-		{
-			static const bool off = getenv("YURBA_HTML_NO_STYLE_CACHE") != nullptr;
-			cacheable = !off;
-		}
-
-		static const std::shared_ptr<css_properties> no_parent;
-		const std::shared_ptr<css_properties>& parent_css = par ? par->m_css.shared() : no_parent;
-
-		// The parent by its values (css_properties::parent_value_key), not by address: elements whose parents were
-		// restyled apart (cousins, a subtree shown again) share a style. Not for SVG elements or below a preserve-3d
-		// parent, which read more of the parent; an entry stored by an element that declares inherit is matched by
-		// address only (style_cache_entry::by_value).
-		static const bool by_address = getenv("YURBA_HTML_STYLE_CACHE_BY_ADDRESS") != nullptr;
-		const bool parent_by_value =
-			cacheable && !by_address && parent_css && parent_css->extra().transform_style != 1 && !dynamic_cast<const el_svg*>(this);
-		const uint64_t parent_key = !cacheable        ? 0
-		                            : parent_by_value ? parent_css->parent_value_key()
-		                                              : (uint64_t) (uintptr_t) parent_css.get();
-
-		auto same_parent = [&](const style_cache_entry& e)
-		{
-			return e.parent == parent_css || (parent_by_value && e.by_value && e.parent_key == parent_key);
-		};
-
-		const int scope = tree_scope() * 4 + (m_shadow_scope != 0 ? 2 : 0) + (m_slotted ? 1 : 0);
-
-		bool hit = false;
-		const style_cache_entry* hit_entry = nullptr;
-		// the same but for transform and z-index (inline_style_entry::near_text)
-		const style_cache_entry* near_entry = nullptr;
-		uint64_t near_key = 0;
-		const bool near_ok = inline_entry && inline_entry->has_near;
-		uint64_t hit_layout_sig = 0; // valid when sig_known
-		bool sig_known = false;
-
-		if(cacheable)
-		{
-			uint64_t h = 1469598103934665603ull;
-			auto mix = [&h](uint64_t v)
-			{
-				h = (h ^ v) * 1099511628211ull;
-			};
-
-			mix(parent_key);
-			mix((uint64_t) m_tag);
-			mix((uint64_t) scope);
-			for(const auto& us : m_used_styles)
-				mix(((uint64_t) (uintptr_t) us.m_selector.get()) * 2 + (us.m_used ? 1 : 0));
-
-			if(near_ok)
-			{
-				uint64_t base = h;
-				mix(std::hash<std::string_view>()(std::string_view(inline_entry->near_text)));
-				mix(0x6e656172ull); // "near"
-				near_key = h;
-				h = base;
-			}
-
-			if(style) mix(std::hash<std::string_view>()(std::string_view(style)));
-			cache_key = h;
-
-			auto& cache = doc->style_cache();
-			auto it = cache.find(cache_key);
-			if(it == cache.end() && near_ok)
-			{
-				auto nt = cache.find(near_key);
-				if(nt != cache.end())
-				{
-					const auto& e = nt->second;
-					if(e.is_near && !e.subst && same_parent(e) && e.tag == m_tag && e.scope == scope && e.replaced == is_replaced() &&
-					   e.style_attr == inline_entry->near_text && e.selectors.same(m_used_styles))
-					{
-						near_entry = &e;
-						// transform and z-index aren't in the layout signature (css_properties::box_signature)
-						hit_layout_sig = e.layout_sig;
-						sig_known = true;
-					}
-				}
-			}
-
-			if(it != cache.end())
-			{
-				const auto& e = it->second;
-				bool eq = same_parent(e) && e.tag == m_tag && e.scope == scope && e.replaced == is_replaced() &&
-				          e.style_attr == (style ? style : "") && e.selectors.same(m_used_styles);
-
-				// ancestors' custom properties aren't in the key
-				bool stale = false;
-				if(eq && e.subst) stale = !(eq = style::subst_vars_still(this, *e.subst));
-				if(eq)
-				{
-					hit_entry = &e;
-					hit_layout_sig = e.layout_sig;
-					hit = sig_known = true;
-				}
-
-				// hash collision: compute without caching; an entry of a cousin that declares inherit is replaced
-				cacheable = stale || (!eq && !e.by_value && e.parent != parent_css);
-			}
-
-			document::note_style_cache(hit || near_entry);
-		}
-
-		// a cache hit replays the var() substitution of the entry's element
-		static const bool own_props = getenv("YURBA_HTML_NO_STYLE_SHARE") != nullptr;
-		std::shared_ptr<style::subst_delta> delta;
-		if(hit_entry && hit_entry->subst)
-		{
-			// what the shared declarations already have
-			if(own_props) m_style.apply_delta(*hit_entry->subst);
-		}
-		else if(cacheable && !hit)
-		{
-			delta = std::make_shared<style::subst_delta>();
-			if(!m_style.subst_vars(this, *delta)) delta.reset();
-		}
-		else
-		{
-			m_style.subst_vars(this);
-		}
-
-		// no transitions before the first frame: loading styles were never shown
-		std::shared_ptr<pseudo_carry> carried;
-		if(m_tag == __tag_before_ || m_tag == __tag_after_)
-		{
-			if(auto p = std::dynamic_pointer_cast<html_tag>(parent()))
-			{
-				if(p->m_rare_part) carried = std::move(p->m_rare_part->m_pseudo_carry[m_tag == __tag_before_ ? 0 : 1]);
-			}
-		}
-
-		bool had_style = (m_styles_computed || carried) && (doc->drawn() || m_style_read) && !doc->quiet_restyle();
-
-		// The values before, for transitions: the style itself is kept (a reference), and only the properties with a
-		// transition are read from it. Taking all of them first cost every restyled element (a map's markers) more
-		// than the rest of its restyle.
-		const anim_value* old_values = nullptr;
-		std::shared_ptr<css_properties> old_css;
-		if(carried)
-		{
-			old_values = carried->values;
-			if(!m_animations) m_animations = std::move(carried->animations);
-		}
-		else if(had_style)
-		{
-			old_css = m_css.shared();
-		}
-
-		// a transform changes the scroll container's overflow without a layout
-		css_transform old_transform;
-		const bool check_transform = m_styles_computed && !m_animations && !m_renders.empty();
-		if(check_transform) old_transform = css().get_transform();
-		const int old_display = m_styles_computed ? (int) css().get_display() : -1;
-		const uint64_t old_positioned = m_styles_computed ? css().positioned_key() : ~0ull;
-
-		// the style before, whose transform near entries take over when it is the same
-		std::shared_ptr<css_properties> prev_css;
-		if(near_entry)
-		{
-			if(m_styles_computed) prev_css = old_css ? old_css : m_css.shared();
-
-			// the rest of the style is the entry's; transform and z-index are this element's (a copy on the write)
-			m_css.share(near_entry->result);
-
-			// the entry's declarations with this element's transform and z-index, not a cascade of its own
-			std::shared_ptr<props_map> spare;
-			if(m_rare_part && m_rare_part->m_except_from == near_entry->props)
-			{
-				for(auto& m : m_rare_part->m_except_maps)
-				{
-					if(m && m.use_count() == 1)
-					{
-						spare = std::move(m);
-						break;
-					}
-				}
-			}
-
-			if(m_style.share_props_except(near_entry->props, near_entry->ua_values, near_entry->state, {_transform_, _z_index_},
-			                              std::move(spare)))
-			{
-				auto& r = rare_w();
-				if(r.m_except_from != near_entry->props)
-				{
-					r.m_except_from = near_entry->props;
-					r.m_except_maps[0].reset();
-					r.m_except_maps[1].reset();
-				}
-
-				auto& slot = !r.m_except_maps[0]                   ? r.m_except_maps[0]
-				             : !r.m_except_maps[1]                 ? r.m_except_maps[1]
-				             : r.m_except_maps[0].use_count() == 1 ? r.m_except_maps[0]
-				                                                   : r.m_except_maps[1];
-				slot = m_style.shared_props();
-			}
-			else
-			{
-				{
-					cascade_scratch scratch; // as the cascade in add_style
-					m_style.build();
-				}
-				m_style.rehome();
-			}
-
-			m_used_styles = near_entry->selectors;
-		}
-		else if(hit_entry)
-		{
-			m_css.share(hit_entry->result);
-
-			// the same rules gave the same declarations: one copy of both for all such elements
-			m_used_styles = hit_entry->selectors;
-			if(!own_props)
-				m_style.share_props(hit_entry->props, hit_entry->ua_values, hit_entry->state);
-			else
-			{
-				{
-					cascade_scratch scratch; // as the cascade in add_style
-					m_style.build();
-				}
-				m_style.rehome();
-			}
-		}
-		else
-		{
-			// this element keeps what it built: off the scratch heap
-			{
-				cascade_scratch scratch; // as the cascade in add_style
-				m_style.build();
-			}
-			m_style.rehome();
-			m_used_styles.rehome();
-		}
-
-		// off the near path: its maps go
-		if(!near_entry && m_rare_part && m_rare_part->m_except_from)
-		{
-			m_rare_part->m_except_from.reset();
-			m_rare_part->m_except_maps[0].reset();
-			m_rare_part->m_except_maps[1].reset();
-		}
-
-		if(near_entry)
-			m_css->compute_transform_and_z(this, doc, prev_css.get());
-		else if(!hit)
-			m_css->compute(this, doc);
-
-		if(css().get_container_type() != container_type_normal) doc->note_container_element(this);
-
-		// An element that declares or substitutes a property registered with @property isn't stored (its typed
-		// value may need more than the key has). The others are: YouTube has one @property rule, and with it no
-		// element of the page shared a style; new content took three times as long to style as in Chrome.
-		if(cacheable && !doc->registered_properties().empty())
-		{
-			for(const auto& p : m_style.properties())
-			{
-				if(doc->get_registered_property(p.first)) cacheable = false;
-			}
-
-			if(delta)
-			{
-				for(const auto& v : delta->vars)
-				{
-					if(doc->get_registered_property(v.first)) cacheable = false;
-				}
-			}
-		}
-
-		if(cacheable && !near_entry && doc->style_cache_on())
-		{
-			style_cache_entry e;
-			e.parent = parent_css;
-			e.parent_key = parent_key;
-			e.by_value = parent_by_value;
-
-			// inherit reads any of the parent's values, not only those in the key
-			if(e.by_value)
-			{
-				for(const auto& p : m_style.properties())
-				{
-					if(p.second.is<inherit>()) e.by_value = false;
-				}
-
-				if(const auto& ua = m_style.shared_ua_values())
-				{
-					for(const auto& p : *ua)
-					{
-						if(p.second.is<inherit>()) e.by_value = false;
-					}
-				}
-			}
-
-			e.selectors = m_used_styles;
-			e.props = m_style.shared_props();
-			e.ua_values = m_style.shared_ua_values();
-			e.state = m_style.state();
-			e.style_attr = style ? style : "";
-			e.tag = m_tag;
-			e.replaced = is_replaced();
-			e.scope = scope;
-			e.result = m_css.shared();
-			e.layout_sig = css().layout_signature();
-			e.subst = std::move(delta);
-
-			hit_layout_sig = e.layout_sig;
-			sig_known = true;
-
-			const bool near_too = near_ok && !e.subst;
-			if(near_too)
-			{
-				style_cache_entry n;
-				n.parent = e.parent;
-				n.parent_key = e.parent_key;
-				n.by_value = e.by_value;
-				n.selectors = e.selectors;
-				n.props = e.props;
-				n.ua_values = e.ua_values;
-				n.state = e.state;
-				n.style_attr = inline_entry->near_text;
-				n.tag = e.tag;
-				n.replaced = e.replaced;
-				n.scope = e.scope;
-				n.result = e.result;
-				n.layout_sig = e.layout_sig;
-				n.is_near = true;
-
-				doc->style_cache().insert_or_assign(near_key, std::move(n));
-			}
-
-			doc->style_cache().insert_or_assign(cache_key, std::move(e));
-		}
+		style_pass pass(*this, doc, style, std::move(inline_entry));
+		pass.find_cached();
+		pass.subst_vars();
+		pass.keep_old_style();
+		pass.take_style();
+		pass.store();
 
 		if(is_root()) doc->clear_style_cache();
-		if(old_display != -1 && old_display != (int) css().get_display()) m_display_changed = true;
+		if(pass.old_display != -1 && pass.old_display != (int) css().get_display()) m_display_changed = true;
 		m_styles_computed = true;
 		m_style_epoch++;
 		doc->note_style_change();
-		if(css().positioned_key() != old_positioned) doc->note_positioned_change();
+		if(css().positioned_key() != pass.old_positioned) doc->note_positioned_change();
 
-		if(check_transform)
-		{
-			const auto& tf = css().get_transform();
-			bool same = tf.size() == old_transform.size();
-			for(size_t i = 0; same && i < tf.size(); i++)
-			{
-				const auto& a = tf[i];
-				const auto& b = old_transform[i];
-				same = a.kind == b.kind && a.tx.val() == b.tx.val() && a.tx.units() == b.tx.units() && a.ty.val() == b.ty.val() &&
-				       a.ty.units() == b.ty.units() && !memcmp(a.v, b.v, sizeof(a.v));
-			}
-
-			if(!same)
-			{
-				run_on_renderers(
-					[&doc](const std::shared_ptr<render_item>& ri)
-					{
-						for(auto p = ri->parent(); p; p = p->parent())
-						{
-							if(p->has_auto_scrollbars() || p->get_scroll_view())
-							{
-								if(p->is_root()) break;
-
-								// Without auto scrollbars only the scroll extent changes, so nothing is laid out. YouTube's
-								// progress bar scales its parts inside an overflow: hidden list on every tick, and each
-								// tick laid the player out again.
-								if(!p->has_auto_scrollbars())
-									doc->note_scroll_extent(p);
-								else
-									p->mark_layout_dirty();
-								break;
-							}
-						}
-						return true;
-					});
-			}
-		}
+		if(pass.check_transform) pass.transform_changed();
 
 		for_painted_renders(this,
 		                    [](const std::shared_ptr<render_item>& ri)
@@ -457,71 +588,13 @@ namespace yurba::html
 							});
 
 		{
-			uint64_t sig = sig_known ? hit_layout_sig : css().layout_signature();
+			uint64_t sig = pass.sig_known ? pass.hit_layout_sig : css().layout_signature();
 			if(m_layout_sig_valid && sig != m_layout_sig) m_layout_style_changed = true;
 			m_layout_sig = sig;
 			m_layout_sig_valid = true;
 		}
 
-		// the style already has the new values, so the old ones come from the first style
-		bool custom_transitions = false;
-		if(!doc->registered_properties().empty())
-		{
-			for(const auto& tr : css().get_transitions())
-			{
-				if(tr.property == "all" || tr.property.starts_with("--")) custom_transitions = true;
-			}
-		}
-
-		const bool has_transitions = !css().get_transitions().empty();
-		if(m_animations || !css().get_animations().empty() || (had_style && has_transitions) || custom_transitions)
-		{
-			double now = doc->animation_time();
-			if(!m_animations) m_animations.reset(new element_animations());
-
-			m_animations->style_changed(this, had_style ? old_values : nullptr, now, had_style ? old_css.get() : nullptr);
-			if(had_style && css().get_display() != display_none && (has_transitions || rare().m_written_props))
-				m_animations->written_transitions_changed(this, rare().m_written_props.get(), now);
-
-			if(m_animations->empty() && animated_props().empty())
-			{
-				m_animations.reset();
-				if(m_rare_part) m_rare_part->m_animated_vars.clear();
-			}
-			else
-			{
-				m_animations->apply(this, now);
-
-				// added right away so a script reads them; one no longer written goes now too (transition: none)
-				if(m_animations->m_props_changed)
-				{
-					m_animations->m_props_changed = false;
-					if(m_animations->m_props_removed)
-					{
-						m_animations->m_props_removed = false;
-						drop_animated_props();
-					}
-
-					add_animated_props();
-					m_style.subst_vars(this);
-					m_css->compute(this, doc);
-					m_animations->apply(this, now);
-				}
-
-				doc->add_animated(std::static_pointer_cast<html_tag>(shared_from_this()));
-				if(m_animations->has_scroll_timelines()) doc->add_scroll_animated(std::static_pointer_cast<html_tag>(shared_from_this()));
-
-				// so a size read right after starting the animation sees it
-				uint64_t sig = css().layout_signature();
-				if(m_layout_sig_valid && sig != m_layout_sig) m_layout_style_changed = true;
-				m_layout_sig = sig;
-			}
-		}
-
-		if(has_transitions)
-			rare_w().m_written_props = m_style.shared_props();
-		else if(m_rare_part)
-			m_rare_part->m_written_props.reset();
+		pass.run_animations();
 
 		if(m_hidden_stale && css().get_display() != display_none) doc->note_unhidden(shared_from_this());
 

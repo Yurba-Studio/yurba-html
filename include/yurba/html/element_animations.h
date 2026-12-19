@@ -229,11 +229,18 @@ namespace yurba::html
 			static void get_value(const css_properties& css, int prop, anim_value& out);
 			static bool set_value(css_properties& css, int prop, const anim_value& value);
 			static size border_box_size(const html_tag* el);
+			static bool keyframe_length(const html_tag* el, const style& st, int prop, anim_value& out);
 			bool keyframe_value(const html_tag* el, const style& st, int prop, anim_value& out) const;
+			void add_keyframe(const html_tag* el, animation_state& anim, const keyframe& frame, document* doc) const;
 			void compute_tracks(html_tag* el, animation_state& anim) const;
+			void transitions_changed(const css_properties& css, const anim_value* new_base, const anim_value* old_values,
+			                         const css_properties* old_css, double now);
+			void animations_changed(html_tag* el, bool displayed, double now);
 			static bool custom_base(const html_tag* el, string_id name, css_token_vector& out);
 			void custom_transitions_changed(html_tag* el, double now);
 			void apply_custom(html_tag* el, double now);
+			void written_animations(html_tag* el, double now, document_container* container, std::map<string_id, std::string>& props) const;
+			void run_written_transitions(html_tag* el, double now, document_container* container, std::map<string_id, std::string>& props);
 			void apply_written(html_tag* el, double now);
 
 		public:

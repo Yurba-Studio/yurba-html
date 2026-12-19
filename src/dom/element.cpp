@@ -336,6 +336,113 @@ namespace yurba::html
 		return ret;
 	}
 
+	// which children of an element get boxes
+	struct element::child_boxes
+	{
+			const element& self;
+			document* doc;
+			bool top_layer;
+			bool assigned;
+			const el_meter* meter;
+			bool own;
+			bool in_block;
+			bool in_items;
+
+			using child_iter = child_list::const_iterator;
+
+			// White space that would get boxes only to lose them in init: render_item_block drops a run of inline boxes
+			// that is all white space next to block-level boxes, flex and grid containers drop white space that starts a
+			// run of text. Made on every rebuild and dropped once the block's children were made, these were the busiest
+			// allocation on Reddit, and freed between the boxes that stay they left heap pages half empty. Skipped only
+			// where the neighbours here settle it: past the ends of this list (a display: contents parent) is unknown.
+			enum class box_kind
+			{
+				nothing,
+				white_space,
+				text,
+				block,
+				contents,
+				other
+			};
+
+			bool shown(const element::ptr& el) const
+			{
+				if(meter) return el->tag() == (meter->native() ? __tag_meter_native_bar_ : __tag_meter_inner_);
+				if(assigned && !el->m_slotted) return false;
+				// top-layer boxes are appended to the root
+				if(top_layer && doc->in_top_layer(el.get())) return false;
+				// <relative-time>Nov 28, 2026</relative-time> showed its fallback text next to the shadow tree's "5 minutes ago"
+				if(self.m_shadow_scope != 0 && el->m_scope_root != self.m_shadow_scope) return false;
+				// the provisional frame: what a streaming parser would not have reached yet
+				if(doc && doc->render_cutoff_hides(el.get())) return false;
+				return true;
+			}
+
+			box_kind kind_of(const element::ptr& el) const
+			{
+				if(!shown(el) || el->is_comment()) return box_kind::nothing;
+
+				const style_display d = el->css().get_display();
+				if(d == display_none) return box_kind::nothing;
+
+				if(el->is_text())
+				{
+					auto* t = dynamic_cast<const el_text*>(el.get());
+					return t && t->is_white_space() ? box_kind::white_space : box_kind::text;
+				}
+
+				if(d == display_contents) return box_kind::contents;
+
+				if(el->is_block_box() && el->css().get_float() == float_none &&
+				   !is_one_of(el->css().get_position(), element_position_absolute, element_position_fixed))
+				{
+					return box_kind::block;
+				}
+
+				return box_kind::other;
+			}
+
+			// the first neighbour with a box, or nothing at an end
+			box_kind neighbour(child_iter at, bool back) const
+			{
+				for(auto it = at;;)
+				{
+					if(back)
+					{
+						if(it == self.m_children.begin()) return box_kind::nothing;
+						--it;
+					}
+					else if(++it == self.m_children.end())
+						return box_kind::nothing;
+
+					box_kind k = kind_of(*it);
+					if(k != box_kind::nothing && k != box_kind::white_space) return k;
+				}
+			}
+
+			bool dropped(child_iter at) const
+			{
+				if(in_block)
+				{
+					box_kind before = neighbour(at, true);
+					box_kind after = neighbour(at, false);
+
+					bool ends = own ? (before == box_kind::nothing || before == box_kind::block) &&
+					                      (after == box_kind::nothing || after == box_kind::block)
+					                : before == box_kind::block && after == box_kind::block;
+					return ends && (before == box_kind::block || after == box_kind::block);
+				}
+
+				if(in_items)
+				{
+					box_kind before = neighbour(at, true);
+					return before == box_kind::block || before == box_kind::other || (own && before == box_kind::nothing);
+				}
+
+				return false;
+			}
+	};
+
 	void element::add_children_render_items(const std::shared_ptr<render_item>& ret) const
 	{
 		auto doc = get_document();
@@ -359,106 +466,15 @@ namespace yurba::html
 		// a <progress> or <meter> shows one pair of its internal boxes, never its fallback content
 		const el_meter* meter = tag() == _progress_ || tag() == _meter_ ? dynamic_cast<const el_meter*>(this) : nullptr;
 
-		auto shown = [&](const element::ptr& el)
-		{
-			if(meter) return el->tag() == (meter->native() ? __tag_meter_native_bar_ : __tag_meter_inner_);
-			if(assigned && !el->m_slotted) return false;
-			// top-layer boxes are appended to the root
-			if(top_layer && doc->in_top_layer(el.get())) return false;
-			// <relative-time>Nov 28, 2026</relative-time> showed its fallback text next to the shadow tree's "5 minutes ago"
-			if(m_shadow_scope != 0 && el->m_scope_root != m_shadow_scope) return false;
-			// the provisional frame: what a streaming parser would not have reached yet
-			if(doc && doc->render_cutoff_hides(el.get())) return false;
-			return true;
-		};
-
-		// White space that would get boxes only to lose them in init: render_item_block drops a run of inline boxes
-		// that is all white space next to block-level boxes, flex and grid containers drop white space that starts a
-		// run of text. Made on every rebuild and dropped once the block's children were made, these were the busiest
-		// allocation on Reddit, and freed between the boxes that stay they left heap pages half empty. Skipped only
-		// where the neighbours here settle it: past the ends of this list (a display: contents parent) is unknown.
-		enum class box_kind
-		{
-			nothing,
-			white_space,
-			text,
-			block,
-			contents,
-			other
-		};
-		auto kind_of = [&](const element::ptr& el)
-		{
-			if(!shown(el) || el->is_comment()) return box_kind::nothing;
-
-			const style_display d = el->css().get_display();
-			if(d == display_none) return box_kind::nothing;
-
-			if(el->is_text())
-			{
-				auto* t = dynamic_cast<const el_text*>(el.get());
-				return t && t->is_white_space() ? box_kind::white_space : box_kind::text;
-			}
-
-			if(d == display_contents) return box_kind::contents;
-
-			if(el->is_block_box() && el->css().get_float() == float_none &&
-			   !is_one_of(el->css().get_position(), element_position_absolute, element_position_fixed))
-			{
-				return box_kind::block;
-			}
-
-			return box_kind::other;
-		};
-
 		const bool own = ret && ret->src_el().get() == this;
 		const bool in_block = ret && typeid(*ret) == typeid(render_item_block);
 		const bool in_items = ret && (typeid(*ret) == typeid(render_item_flex) || typeid(*ret) == typeid(render_item_grid));
 
-		using child_iter = child_list::const_iterator;
-		// the first neighbour with a box, or nothing at an end
-		auto neighbour = [&](child_iter at, bool back) -> box_kind
-		{
-			for(auto it = at;;)
-			{
-				if(back)
-				{
-					if(it == m_children.begin()) return box_kind::nothing;
-					--it;
-				}
-				else if(++it == m_children.end())
-					return box_kind::nothing;
-
-				box_kind k = kind_of(*it);
-				if(k != box_kind::nothing && k != box_kind::white_space) return k;
-			}
-		};
-
-		auto dropped = [&](child_iter at)
-		{
-			if(in_block)
-			{
-				box_kind before = neighbour(at, true);
-				box_kind after = neighbour(at, false);
-
-				bool ends = own ? (before == box_kind::nothing || before == box_kind::block) &&
-				                      (after == box_kind::nothing || after == box_kind::block)
-				                : before == box_kind::block && after == box_kind::block;
-				return ends && (before == box_kind::block || after == box_kind::block);
-			}
-
-			if(in_items)
-			{
-				box_kind before = neighbour(at, true);
-				return before == box_kind::block || before == box_kind::other || (own && before == box_kind::nothing);
-			}
-
-			return false;
-		};
-
+		const child_boxes boxes{*this, doc.get(), top_layer, assigned, meter, own, in_block, in_items};
 		for(auto at = m_children.cbegin(); at != m_children.cend(); ++at)
 		{
 			const auto& el = *at;
-			if(!shown(el)) continue;
+			if(!boxes.shown(el)) continue;
 
 			if(el->css().get_display() == display_contents)
 			{
@@ -470,7 +486,7 @@ namespace yurba::html
 			{
 				if(auto text = dynamic_cast<el_text*>(el.get()))
 				{
-					if(!text->is_white_space() || !dropped(at)) text->add_render_items(ret);
+					if(!text->is_white_space() || !boxes.dropped(at)) text->add_render_items(ret);
 					continue;
 				}
 			}

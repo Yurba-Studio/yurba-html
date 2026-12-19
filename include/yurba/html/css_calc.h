@@ -127,6 +127,8 @@ namespace yurba::html
 			calc_expr(kind_t kind) : m_kind(kind) {}
 
 		private:
+			static ptr parse_anchor(const css_token_vector& args, bool size);
+
 			kind_t m_kind;
 			type_t m_type = t_number;
 			float m_value = 0;

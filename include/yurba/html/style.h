@@ -219,6 +219,8 @@ namespace yurba::html
 
 	bool grid_tracks_valid(const css_token_vector& tokens, bool auto_tracks);
 
+	struct var_subst;
+
 	// a declaration block
 	class style
 	{
@@ -262,6 +264,9 @@ namespace yurba::html
 			mutable signed char m_custom_state = -1;
 			void flush() const;
 			bool flush_fresh();
+			void subst_custom_vars(const html_tag* el, var_subst& ctx);
+			void subst_property_vars(const html_tag* el, var_subst& ctx);
+			void drop_longhands(string_id shorthand, int order);
 
 			static const props_map& no_props()
 			{
@@ -572,6 +577,43 @@ namespace yurba::html
 			void parse_container_name(const css_token_vector& tokens, bool important);
 			void parse_container(const css_token_vector& tokens, bool important);
 			void parse_place(string_id name, const css_token_vector& tokens, bool important);
+			void parse_size(string_id name, const css_token& val, bool important);
+			void parse_contain(const css_token_vector& value, bool important);
+			void parse_contain_intrinsic(string_id name, const css_token_vector& value, bool important);
+			void parse_columns(const css_token_vector& value, bool important);
+			void parse_scroll_sides(string_id name, const css_token_vector& value, bool important);
+			void parse_aspect_ratio(const css_token_vector& value, bool important);
+			void parse_white_space(const css_token_vector& value, bool important);
+			void parse_text_wrap(string_id name, const css_token_vector& value, bool important);
+			void parse_font_variation_settings(const css_token_vector& value, bool important);
+			void parse_font_feature_settings(const css_token_vector& value, bool important);
+			void parse_single_transform(string_id name, const css_token_vector& value, bool important);
+			void parse_color_scheme(const css_token_vector& value, bool important);
+			void parse_will_change(const css_token_vector& value, bool important);
+			void parse_touch_action(const css_token_vector& value, bool important);
+
+			// add_property_impl's property groups: false if the property is of another one
+			struct declaration;
+			bool add_keyword(const declaration& d);
+			bool add_box(const declaration& d);
+			bool add_overflow(const declaration& d);
+			bool add_containment(const declaration& d);
+			bool add_flex(const declaration& d);
+			bool add_grid(const declaration& d);
+			bool add_border(const declaration& d);
+			bool add_logical_border(const declaration& d);
+			bool add_border_image(const declaration& d);
+			bool add_background(const declaration& d);
+			bool add_font(const declaration& d);
+			bool add_text(const declaration& d);
+			bool add_text_decoration(const declaration& d);
+			bool add_transform(const declaration& d);
+			bool add_effect(const declaration& d);
+			bool add_animation(const declaration& d);
+			bool add_anchor(const declaration& d);
+			bool add_svg(const declaration& d);
+			void add_all(const std::string& ident, bool important);
+			bool add_wide_keyword(string_id name, const std::string& ident, bool custom, bool important);
 
 			void add_parsed_property(string_id name, const property_value& propval);
 			void add_property_impl(string_id name, const css_token_vector& value, const std::string& baseurl, bool important,

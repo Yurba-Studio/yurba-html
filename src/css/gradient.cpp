@@ -80,87 +80,49 @@ namespace yurba::html
 		return index == static_cast<int>(tokens.size());
 	}
 
-	// -webkit-linear-gradient() and -webkit-radial-gradient() (repeating- too) written as the gradient functions of
-	// today. Sheets made before 2013 have only these, and a page with only these had no background. The old linear
-	// gradient names the side it starts at, not the one it goes to, and its angles turn the other way from the right;
-	// the old radial one puts the position first and calls the sizes cover and contain. False if kind is neither.
-	// -webkit-gradient(linear, left top, left bottom, from(red), color-stop(0.5, green), to(blue)) and its radial
-	// form (two circles), the first syntax there was: points instead of a direction, stops as functions in any
-	// order. A point is a side or a percentage of the box, or a number of pixels.
-	static bool oldest_gradient(const css_token_vector& value, std::string& out, bool& corners)
+	namespace
 	{
-		auto list = parse_comma_separated_list(value);
-		if(list.size() < 4 || list[0].size() != 1 || list[0][0].type != IDENT) return false;
-
-		const std::string kind = lowcase(list[0][0].name());
-		const bool radial = kind == "radial";
-		if(!radial && kind != "linear") return false;
-
-		struct coord
+		struct gradient_coord
 		{
 				float v = 0;
 				bool pixels = false;
 		};
+	} // namespace
 
-		auto point = [](const css_token_vector& item, coord& x, coord& y)
+	static bool gradient_point(const css_token_vector& item, gradient_coord& x, gradient_coord& y)
+	{
+		if(item.size() != 2) return false;
+
+		gradient_coord* to[2] = {&x, &y};
+		for(int i = 0; i < 2; i++)
 		{
-			if(item.size() != 2) return false;
-
-			coord* to[2] = {&x, &y};
-			for(int i = 0; i < 2; i++)
+			const css_token& t = item[i];
+			if(t.type == PERCENTAGE)
+				to[i]->v = t.n.number / 100;
+			else if(t.type == NUMBER)
 			{
-				const css_token& t = item[i];
-				if(t.type == PERCENTAGE)
-					to[i]->v = t.n.number / 100;
-				else if(t.type == NUMBER)
-				{
-					to[i]->v = t.n.number;
-					to[i]->pixels = t.n.number != 0;
-				}
-				else if(t.type == IDENT)
-				{
-					const std::string name = lowcase(t.name());
-					if(name == "center")
-						to[i]->v = 0.5f;
-					else if(name == (i ? "bottom" : "right"))
-						to[i]->v = 1;
-					else if(name != (i ? "top" : "left"))
-						return false;
-				}
-				else
+				to[i]->v = t.n.number;
+				to[i]->pixels = t.n.number != 0;
+			}
+			else if(t.type == IDENT)
+			{
+				const std::string name = lowcase(t.name());
+				if(name == "center")
+					to[i]->v = 0.5f;
+				else if(name == (i ? "bottom" : "right"))
+					to[i]->v = 1;
+				else if(name != (i ? "top" : "left"))
 					return false;
 			}
-
-			return true;
-		};
-
-		auto number = [](const css_token_vector& item, float& v)
-		{
-			if(item.size() != 1 || item[0].type != NUMBER) return false;
-			v = item[0].n.number;
-			return true;
-		};
-
-		coord x0;
-		coord y0;
-		coord x1;
-		coord y1;
-		float r0 = 0;
-		float r1 = 0;
-		size_t first;
-		if(radial)
-		{
-			if(list.size() < 6 || !point(list[1], x0, y0) || !number(list[2], r0) || !point(list[3], x1, y1) || !number(list[4], r1))
+			else
 				return false;
-			first = 5;
-		}
-		else
-		{
-			if(!point(list[1], x0, y0) || !point(list[2], x1, y1)) return false;
-			first = 3;
 		}
 
-		std::vector<std::pair<float, std::string>> stops;
+		return true;
+	}
+
+	static bool gradient_stops(const std::vector<css_token_vector>& list, size_t first, std::vector<std::pair<float, std::string>>& stops)
+	{
 		for(size_t i = first; i < list.size(); i++)
 		{
 			if(list[i].size() != 1 || list[i][0].type != CV_FUNCTION) return false;
@@ -184,6 +146,50 @@ namespace yurba::html
 		if(stops.empty()) return false;
 
 		std::stable_sort(stops.begin(), stops.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+		return true;
+	}
+
+	// -webkit-gradient(linear, left top, left bottom, from(red), color-stop(0.5, green), to(blue)) and its radial
+	// form (two circles), the first syntax there was: points instead of a direction, stops as functions in any
+	// order. A point is a side or a percentage of the box, or a number of pixels.
+	static bool oldest_gradient(const css_token_vector& value, std::string& out, bool& corners)
+	{
+		auto list = parse_comma_separated_list(value);
+		if(list.size() < 4 || list[0].size() != 1 || list[0][0].type != IDENT) return false;
+
+		const std::string kind = lowcase(list[0][0].name());
+		const bool radial = kind == "radial";
+		if(!radial && kind != "linear") return false;
+
+		auto number = [](const css_token_vector& item, float& v)
+		{
+			if(item.size() != 1 || item[0].type != NUMBER) return false;
+			v = item[0].n.number;
+			return true;
+		};
+
+		gradient_coord x0;
+		gradient_coord y0;
+		gradient_coord x1;
+		gradient_coord y1;
+		float r0 = 0;
+		float r1 = 0;
+		size_t first;
+		if(radial)
+		{
+			if(list.size() < 6 || !gradient_point(list[1], x0, y0) || !number(list[2], r0) || !gradient_point(list[3], x1, y1) ||
+			   !number(list[4], r1))
+				return false;
+			first = 5;
+		}
+		else
+		{
+			if(!gradient_point(list[1], x0, y0) || !gradient_point(list[2], x1, y1)) return false;
+			first = 3;
+		}
+
+		std::vector<std::pair<float, std::string>> stops;
+		if(!gradient_stops(list, first, stops)) return false;
 
 		// where a stop is on the line of today's gradient: between the two points, in pixels or in parts of the box
 		float from = 0;
@@ -192,7 +198,7 @@ namespace yurba::html
 		char buf[96];
 		if(radial)
 		{
-			auto side = [&](const coord& c)
+			auto side = [&](const gradient_coord& c)
 			{
 				snprintf(buf, sizeof(buf), c.pixels ? "%gpx" : "%g%%", c.pixels ? c.v : c.v * 100);
 				return std::string(buf);
@@ -224,8 +230,8 @@ namespace yurba::html
 			// along one axis the points say where the colours start and end; corner to corner they are the corners
 			if(across != down)
 			{
-				const coord& a = across ? x0 : y0;
-				const coord& b = across ? x1 : y1;
+				const gradient_coord& a = across ? x0 : y0;
+				const gradient_coord& b = across ? x1 : y1;
 				if(a.pixels == b.pixels || a.v == 0 || b.v == 0)
 				{
 					pixels = a.pixels || b.pixels;
@@ -255,6 +261,10 @@ namespace yurba::html
 		return true;
 	}
 
+	// -webkit-linear-gradient() and -webkit-radial-gradient() (repeating- too) written as the gradient functions of
+	// today. Sheets made before 2013 have only these, and a page with only these had no background. The old linear
+	// gradient names the side it starts at, not the one it goes to, and its angles turn the other way from the right;
+	// the old radial one puts the position first and calls the sizes cover and contain. False if kind is neither.
 	static bool modern_gradient(const std::string& kind, const css_token_vector& value, std::string& out, bool& corners)
 	{
 		if(kind == "gradient") return oldest_gradient(value, out, corners);
@@ -932,5 +942,4 @@ namespace yurba::html
 
 		return true;
 	}
-
 } // namespace yurba::html

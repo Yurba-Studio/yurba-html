@@ -141,6 +141,52 @@ namespace yurba::html
 		add_parsed_property(_container_scroll_state_, property_value(scroll_state, important));
 	}
 
+	// a grid line is auto, a name, or an integer and a name with span before or after them; calc() is folded
+	bool parse_grid_line(css_token_vector& tokens)
+	{
+		if(tokens.empty() || tokens.size() > 3) return false;
+		if(tokens.size() == 1 && tokens[0].ident() == "auto") return true;
+
+		int numbers = 0;
+		int names = 0;
+		bool span = false;
+		for(size_t i = 0; i < tokens.size(); i++)
+		{
+			css_token& tok = tokens[i];
+			if(tok.type == CV_FUNCTION)
+			{
+				css_length l;
+				if(!l.from_token(tok, f_integer)) return false;
+
+				const float value = l.calc() ? l.calc()->eval([](float v, css_units) { return v; }) : l.val();
+				const int number = static_cast<int>(std::lround(value));
+				tok = css_token(NUMBER, static_cast<float>(number), css_number_integer, std::to_string(number));
+			}
+
+			if(tok.type == IDENT)
+			{
+				if(tok.ident() == "span")
+				{
+					if(span || (i != 0 && i + 1 != tokens.size())) return false;
+					span = true;
+				}
+				else if(tok.ident() == "auto")
+					return false;
+				else
+					names++;
+			}
+			else
+			{
+				if(tok.type != NUMBER || tok.n.number_type != css_number_integer || tok.n.number == 0) return false;
+				numbers++;
+			}
+		}
+
+		if(span && std::ranges::any_of(tokens, [](const css_token& t) { return t.type == NUMBER && t.n.number < 0; })) return false;
+
+		return numbers < 2 && names < 2 && numbers + names > 0;
+	}
+
 	void style::parse_grid_placement(string_id name, const css_token_vector& tokens, bool important)
 	{
 		auto parts = split_by_slash(tokens);
@@ -406,5 +452,75 @@ namespace yurba::html
 
 		add_property(align, css_token_vector{tokens[0]}, "", important);
 		add_property(justify, css_token_vector{tokens.size() > 1 ? tokens[1] : tokens[0]}, "", important);
+	}
+
+	bool style::add_grid(const declaration& d)
+	{
+		switch(d.name)
+		{
+		case _grid_template_columns_:
+		case _grid_template_rows_:
+		case _grid_auto_columns_:
+		case _grid_auto_rows_:
+			if(grid_tracks_valid(d.value, d.name == _grid_auto_columns_ || d.name == _grid_auto_rows_))
+				add_parsed_property(d.name, property_value(d.value, d.important));
+			break;
+
+		case _grid_template_areas_:
+		{
+			bool ok = true;
+			for(const auto& tok : d.value)
+			{
+				ok = ok && (tok.type == STRING || (d.value.size() == 1 && tok.ident() == "none"));
+			}
+
+			if(ok) add_parsed_property(d.name, property_value(d.value, d.important));
+		}
+
+		break;
+
+		case _grid_auto_flow_:
+		{
+			int flow = grid_auto_flow_row;
+			bool ok = d.value.size() <= 2;
+			for(const auto& tok : d.value)
+			{
+				std::string id = tok.ident();
+				if(id == "column")
+					flow |= grid_auto_flow_column;
+				else if(id == "dense")
+					flow |= grid_auto_flow_dense;
+				else if(id != "row")
+					ok = false;
+			}
+
+			if(ok) add_parsed_property(d.name, property_value(flow, d.important));
+		}
+
+		break;
+
+		case _grid_row_start_:
+		case _grid_row_end_:
+		case _grid_column_start_:
+		case _grid_column_end_:
+		case _grid_area_:
+		case _grid_row_:
+		case _grid_column_:
+			parse_grid_placement(d.name, d.value, d.important);
+			break;
+
+		case _grid_template_:
+			parse_grid_template(d.value, d.important);
+			break;
+
+		case _grid_:
+			parse_grid(d.value, d.important);
+			break;
+
+		default:
+			return false;
+		}
+
+		return true;
 	}
 } // namespace yurba::html

@@ -343,6 +343,134 @@ namespace yurba::html
 		return shape || box;
 	}
 
+	static float pc(const css_length& l, float base)
+	{
+		return (float) l.calc_percent(pixel_t(base));
+	}
+
+	// inset(), rect() and xywh()
+	static void resolve_inset(const css_clip_path& cp, float bx, float by, float w, float h, clip_shape& s)
+	{
+		float t;
+		float r;
+		float b;
+		float l;
+		if(cp.inset_form == css_clip_path::f_xywh)
+		{
+			l = pc(cp.v[0], w);
+			t = pc(cp.v[1], h);
+			r = w - l - pc(cp.v[2], w);
+			b = h - t - pc(cp.v[3], h);
+		}
+		else
+		{
+			t = pc(cp.v[0], h);
+			r = pc(cp.v[1], w);
+			b = pc(cp.v[2], h);
+			l = pc(cp.v[3], w);
+			if(cp.inset_form == css_clip_path::f_rect)
+			{
+				// rect() right and bottom are measured from the left and top
+				r = w - r;
+				b = h - b;
+			}
+		}
+
+		float rw = std::max(0.0f, w - l - r);
+		float rh = std::max(0.0f, h - t - b);
+
+		s.kind = clip_shape::k_rect;
+		s.rect = position(pixel_t(bx + l), pixel_t(by + t), pixel_t(rw), pixel_t(rh));
+
+		if(cp.has_round)
+		{
+			float rx[4];
+			float ry[4];
+			for(int i = 0; i < 4; i++)
+			{
+				rx[i] = pc(cp.round[i], rw);
+				ry[i] = pc(cp.round[4 + i], rh);
+			}
+
+			float f = 1;
+			auto fit = [&](float sum, float size)
+			{
+				if(sum > size && sum > 0) f = std::min(f, size / sum);
+			};
+
+			fit(rx[0] + rx[1], rw);
+			fit(rx[3] + rx[2], rw);
+			fit(ry[0] + ry[3], rh);
+			fit(ry[1] + ry[2], rh);
+
+			s.radius.top_left_x = pixel_t(rx[0] * f);
+			s.radius.top_left_y = pixel_t(ry[0] * f);
+			s.radius.top_right_x = pixel_t(rx[1] * f);
+			s.radius.top_right_y = pixel_t(ry[1] * f);
+			s.radius.bottom_right_x = pixel_t(rx[2] * f);
+			s.radius.bottom_right_y = pixel_t(ry[2] * f);
+			s.radius.bottom_left_x = pixel_t(rx[3] * f);
+			s.radius.bottom_left_y = pixel_t(ry[3] * f);
+		}
+	}
+
+	static void resolve_ellipse(const css_clip_path& cp, float bx, float by, float w, float h, clip_shape& s)
+	{
+		s.kind = clip_shape::k_ellipse;
+		s.cx = bx + pc(cp.at_x, w);
+		s.cy = by + pc(cp.at_y, h);
+
+		float dx1 = std::fabs(s.cx - bx);
+		float dx2 = std::fabs(bx + w - s.cx);
+		float dy1 = std::fabs(s.cy - by);
+		float dy2 = std::fabs(by + h - s.cy);
+
+		if(cp.kind == css_clip_path::k_circle)
+		{
+			float r = cp.radius_kind[0] == css_clip_path::r_closest_side    ? std::min({dx1, dx2, dy1, dy2})
+			          : cp.radius_kind[0] == css_clip_path::r_farthest_side ? std::max({dx1, dx2, dy1, dy2})
+			                                                                : pc(cp.v[0], std::sqrt(w * w + h * h) / std::sqrt(2.0f));
+			s.rx = s.ry = r;
+		}
+		else
+		{
+			s.rx = cp.radius_kind[0] == css_clip_path::r_closest_side    ? std::min(dx1, dx2)
+			       : cp.radius_kind[0] == css_clip_path::r_farthest_side ? std::max(dx1, dx2)
+			                                                             : pc(cp.v[0], w);
+			s.ry = cp.radius_kind[1] == css_clip_path::r_closest_side    ? std::min(dy1, dy2)
+			       : cp.radius_kind[1] == css_clip_path::r_farthest_side ? std::max(dy1, dy2)
+			                                                             : pc(cp.v[1], h);
+		}
+	}
+
+	// radius shrinks for inner boxes and grows for the margin box, unless 0
+	static void resolve_box(const position& box, const position& border_box, const border_radiuses& radius, clip_shape& s)
+	{
+		s.kind = clip_shape::k_rect;
+		s.rect = box;
+
+		float dl = (float) (box.x - border_box.x);
+		float dt = (float) (box.y - border_box.y);
+		float dr = (float) (border_box.right() - box.right());
+		float db = (float) (border_box.bottom() - box.bottom());
+
+		auto adj = [](pixel_t r, float d)
+		{
+			float v = (float) r;
+			if(v <= 0) return pixel_t(0);
+			return pixel_t(std::max(0.0f, v - d));
+		};
+
+		s.radius.top_left_x = adj(radius.top_left_x, dl);
+		s.radius.top_left_y = adj(radius.top_left_y, dt);
+		s.radius.top_right_x = adj(radius.top_right_x, dr);
+		s.radius.top_right_y = adj(radius.top_right_y, dt);
+		s.radius.bottom_right_x = adj(radius.bottom_right_x, dr);
+		s.radius.bottom_right_y = adj(radius.bottom_right_y, db);
+		s.radius.bottom_left_x = adj(radius.bottom_left_x, dl);
+		s.radius.bottom_left_y = adj(radius.bottom_left_y, db);
+	}
+
 	clip_shape resolve_clip_path(const css_clip_path& cp, const position& border_box, const position& padding_box,
 	                             const position& content_box, const position& margin_box, const border_radiuses& radius)
 	{
@@ -359,110 +487,17 @@ namespace yurba::html
 		clip_shape s;
 		s.evenodd = cp.evenodd;
 
-		auto pc = [](const css_length& l, float base)
-		{
-			return (float) l.calc_percent(pixel_t(base));
-		};
-
 		switch(cp.kind)
 		{
 		case css_clip_path::k_inset:
-		{
-			float t;
-			float r;
-			float b;
-			float l;
-			if(cp.inset_form == css_clip_path::f_xywh)
-			{
-				l = pc(cp.v[0], w);
-				t = pc(cp.v[1], h);
-				r = w - l - pc(cp.v[2], w);
-				b = h - t - pc(cp.v[3], h);
-			}
-			else
-			{
-				t = pc(cp.v[0], h);
-				r = pc(cp.v[1], w);
-				b = pc(cp.v[2], h);
-				l = pc(cp.v[3], w);
-				if(cp.inset_form == css_clip_path::f_rect)
-				{
-					// rect() right and bottom are measured from the left and top
-					r = w - r;
-					b = h - b;
-				}
-			}
+			resolve_inset(cp, bx, by, w, h, s);
+			break;
 
-			float rw = std::max(0.0f, w - l - r);
-			float rh = std::max(0.0f, h - t - b);
-
-			s.kind = clip_shape::k_rect;
-			s.rect = position(pixel_t(bx + l), pixel_t(by + t), pixel_t(rw), pixel_t(rh));
-
-			if(cp.has_round)
-			{
-				float rx[4];
-				float ry[4];
-				for(int i = 0; i < 4; i++)
-				{
-					rx[i] = pc(cp.round[i], rw);
-					ry[i] = pc(cp.round[4 + i], rh);
-				}
-
-				float f = 1;
-				auto fit = [&](float sum, float size)
-				{
-					if(sum > size && sum > 0) f = std::min(f, size / sum);
-				};
-
-				fit(rx[0] + rx[1], rw);
-				fit(rx[3] + rx[2], rw);
-				fit(ry[0] + ry[3], rh);
-				fit(ry[1] + ry[2], rh);
-
-				s.radius.top_left_x = pixel_t(rx[0] * f);
-				s.radius.top_left_y = pixel_t(ry[0] * f);
-				s.radius.top_right_x = pixel_t(rx[1] * f);
-				s.radius.top_right_y = pixel_t(ry[1] * f);
-				s.radius.bottom_right_x = pixel_t(rx[2] * f);
-				s.radius.bottom_right_y = pixel_t(ry[2] * f);
-				s.radius.bottom_left_x = pixel_t(rx[3] * f);
-				s.radius.bottom_left_y = pixel_t(ry[3] * f);
-			}
-		}
-
-		break;
 		case css_clip_path::k_circle:
 		case css_clip_path::k_ellipse:
-		{
-			s.kind = clip_shape::k_ellipse;
-			s.cx = bx + pc(cp.at_x, w);
-			s.cy = by + pc(cp.at_y, h);
+			resolve_ellipse(cp, bx, by, w, h, s);
+			break;
 
-			float dx1 = std::fabs(s.cx - bx);
-			float dx2 = std::fabs(bx + w - s.cx);
-			float dy1 = std::fabs(s.cy - by);
-			float dy2 = std::fabs(by + h - s.cy);
-
-			if(cp.kind == css_clip_path::k_circle)
-			{
-				float r = cp.radius_kind[0] == css_clip_path::r_closest_side    ? std::min({dx1, dx2, dy1, dy2})
-				          : cp.radius_kind[0] == css_clip_path::r_farthest_side ? std::max({dx1, dx2, dy1, dy2})
-				                                                                : pc(cp.v[0], std::sqrt(w * w + h * h) / std::sqrt(2.0f));
-				s.rx = s.ry = r;
-			}
-			else
-			{
-				s.rx = cp.radius_kind[0] == css_clip_path::r_closest_side    ? std::min(dx1, dx2)
-				       : cp.radius_kind[0] == css_clip_path::r_farthest_side ? std::max(dx1, dx2)
-				                                                             : pc(cp.v[0], w);
-				s.ry = cp.radius_kind[1] == css_clip_path::r_closest_side    ? std::min(dy1, dy2)
-				       : cp.radius_kind[1] == css_clip_path::r_farthest_side ? std::max(dy1, dy2)
-				                                                             : pc(cp.v[1], h);
-			}
-		}
-
-		break;
 		case css_clip_path::k_polygon:
 			s.kind = clip_shape::k_polygon;
 			for(size_t i = 0; i + 1 < cp.points.size(); i += 2)
@@ -481,34 +516,8 @@ namespace yurba::html
 			break;
 
 		default:
-		{
-			// radius shrinks for inner boxes and grows for the margin box, unless 0
-			s.kind = clip_shape::k_rect;
-			s.rect = box;
-
-			float dl = (float) (box.x - border_box.x);
-			float dt = (float) (box.y - border_box.y);
-			float dr = (float) (border_box.right() - box.right());
-			float db = (float) (border_box.bottom() - box.bottom());
-
-			auto adj = [](pixel_t r, float d)
-			{
-				float v = (float) r;
-				if(v <= 0) return pixel_t(0);
-				return pixel_t(std::max(0.0f, v - d));
-			};
-
-			s.radius.top_left_x = adj(radius.top_left_x, dl);
-			s.radius.top_left_y = adj(radius.top_left_y, dt);
-			s.radius.top_right_x = adj(radius.top_right_x, dr);
-			s.radius.top_right_y = adj(radius.top_right_y, dt);
-			s.radius.bottom_right_x = adj(radius.bottom_right_x, dr);
-			s.radius.bottom_right_y = adj(radius.bottom_right_y, db);
-			s.radius.bottom_left_x = adj(radius.bottom_left_x, dl);
-			s.radius.bottom_left_y = adj(radius.bottom_left_y, db);
-		}
-
-		break;
+			resolve_box(box, border_box, radius, s);
+			break;
 		}
 
 		return s;

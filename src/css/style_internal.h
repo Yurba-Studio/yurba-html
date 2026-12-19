@@ -12,6 +12,19 @@ namespace yurba::html
 	// Set while a logical declaration is added, so its physical longhands are stored as logical ones.
 	inline thread_local bool s_logical_declaration = false;
 
+	// a declaration past the steps every property shares (add_property_impl)
+	struct style::declaration
+	{
+			string_id name;
+			const css_token_vector& value;
+			const css_token& val;     // the only token of value, empty if there are more
+			const std::string& ident; // val's keyword, aliases replaced
+			const std::string& baseurl;
+			bool important;
+			document_container* container;
+			int content_safe; // content_position_safe for "safe <position>"
+	};
+
 	// longhands of each shorthand, in style.cpp
 	extern std::map<string_id, std::vector<string_id>> shorthands;
 
@@ -37,6 +50,8 @@ namespace yurba::html
 	int parse_mask_composite(const std::string& ident);
 	bool parse_position_axis(const css_token_vector& tokens, bool x_axis, css_length& out);
 	bool is_logical_declaration(string_id name);
+	bool parse_border_helper(const css_token_vector& tokens, document_container* container, css_length& width, border_style& style,
+	                         web_color& color);
 
 	// returns the number of values, 0 on error
 	template<class T, class... Args>

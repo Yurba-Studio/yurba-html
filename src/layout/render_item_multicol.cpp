@@ -152,6 +152,128 @@ namespace
 
 		collect_sibling_breaks(const_cast<render_item*>(r)->children(), content_top, b, depth + 1);
 	}
+
+	// where the columns of one content end
+	struct column_cutter
+	{
+			column_breaks b;
+			std::vector<std::pair<float, float>> merged; // the ranges no break may end inside
+			std::vector<float> breaks;
+			float first = 0; // the column set's content
+			float total = 0;
+
+			// total is the end of the content
+			void prepare()
+			{
+				std::sort(b.forbid.begin(), b.forbid.end());
+				for(const auto& f : b.forbid)
+				{
+					if(!merged.empty() && f.first < merged.back().second)
+						merged.back().second = std::max(merged.back().second, f.second);
+					else
+						merged.push_back(f);
+				}
+
+				for(float c : b.candidates)
+				{
+					if(c > 0 && c < total && !inside(c)) breaks.push_back(c);
+				}
+
+				std::sort(breaks.begin(), breaks.end());
+				breaks.erase(std::unique(breaks.begin(), breaks.end(), [](float a, float c) { return std::fabs(a - c) < 0.01f; }),
+				             breaks.end());
+				std::sort(b.forced.begin(), b.forced.end());
+				std::sort(b.edges.begin(), b.edges.end());
+			}
+
+			bool inside(float y) const
+			{
+				auto it = std::upper_bound(merged.begin(), merged.end(), std::make_pair(y, 1e30f));
+				if(it == merged.begin()) return false;
+
+				--it;
+				return y > it->first + 0.01f && y < it->second - 0.01f;
+			}
+
+			// inside an empty box's content with nothing unbreakable there
+			bool sliced(float y) const
+			{
+				if(inside(y)) return false;
+
+				for(const auto& s : b.slices)
+				{
+					if(y > s.first && y < s.second) return true;
+				}
+
+				return false;
+			}
+
+			// each column ends at the last break that fits, a forced one, or a cut
+			void fill(float h, std::vector<float>& starts, std::vector<float>& ends) const
+			{
+				starts.clear();
+				ends.clear();
+
+				float start = first;
+				while(start < total - 0.5f && starts.size() < 2000)
+				{
+					float limit = start + h;
+					float end = std::min(limit, total);
+					auto forced = std::upper_bound(b.forced.begin(), b.forced.end(), start + 0.5f);
+					if(forced != b.forced.end() && *forced < limit && *forced < total)
+					{
+						end = *forced;
+					}
+					else if(limit < total)
+					{
+						auto it = std::upper_bound(breaks.begin(), breaks.end(), limit);
+						if(it != breaks.begin() && *(it - 1) > start + 0.5f) end = *(it - 1);
+
+						// nothing fits: cut an empty box, or overflow with the unbreakable content
+						else if(!sliced(limit))
+							end = it != breaks.end() ? std::min(*it, total) : total;
+					}
+
+					// trailing margins stay in this column rather than making an empty one
+					auto edge = std::upper_bound(b.edges.begin(), b.edges.end(), end + 0.5f);
+					if(edge == b.edges.end() || *edge > total + 0.5f) end = total;
+
+					starts.push_back(start);
+					ends.push_back(end);
+					start = end;
+				}
+
+				if(starts.empty())
+				{
+					starts.push_back(first);
+					ends.push_back(total);
+				}
+			}
+
+			// balanced: the smallest height that fits in count columns
+			void balance(float room, int count, std::vector<float>& starts, std::vector<float>& ends) const
+			{
+				float lo = (total - first) / (float) std::max(1, count);
+				float hi = total - first;
+				if(room > 0) hi = std::min(hi, room);
+
+				fill(hi, starts, ends);
+				if((int) starts.size() <= count)
+				{
+					for(int i = 0; i < 20 && hi - lo > 0.5f; i++)
+					{
+						float mid = (lo + hi) / 2;
+						fill(mid, starts, ends);
+						if((int) starts.size() <= count)
+							hi = mid;
+						else
+							lo = mid;
+					}
+				}
+
+				fill(hi, starts, ends);
+			}
+	};
 } // namespace
 
 bool yurba::html::render_item::is_column_spanner(const render_item& child)
@@ -183,8 +305,8 @@ void yurba::html::render_item::multicol_map(pixel_t& x, pixel_t& y, pixel_t heig
 void yurba::html::render_item::layout_columns(pixel_t content_height, int count, pixel_t width, pixel_t gap, pixel_t max_height,
                                               bool balance)
 {
-	column_breaks b;
-	collect_content_breaks(*this, 0, b, -1);
+	column_cutter cut;
+	collect_content_breaks(*this, 0, cut.b, -1);
 	const float content_total = std::max(0.0f, (float) content_height);
 
 	// spanners split the content into column sets
@@ -196,95 +318,8 @@ void yurba::html::render_item::layout_columns(pixel_t content_height, int count,
 		spans.emplace_back((float) c->top(), (float) c->bottom());
 	}
 
-	float total = content_total;
-
-	// merge the ranges no break may end inside
-	std::sort(b.forbid.begin(), b.forbid.end());
-	std::vector<std::pair<float, float>> merged;
-	for(const auto& f : b.forbid)
-	{
-		if(!merged.empty() && f.first < merged.back().second)
-			merged.back().second = std::max(merged.back().second, f.second);
-		else
-			merged.push_back(f);
-	}
-
-	auto inside = [&](float y)
-	{
-		auto it = std::upper_bound(merged.begin(), merged.end(), std::make_pair(y, 1e30f));
-		if(it == merged.begin()) return false;
-
-		--it;
-		return y > it->first + 0.01f && y < it->second - 0.01f;
-	};
-
-	std::vector<float> breaks;
-	for(float c : b.candidates)
-	{
-		if(c > 0 && c < total && !inside(c)) breaks.push_back(c);
-	}
-
-	std::sort(breaks.begin(), breaks.end());
-	breaks.erase(std::unique(breaks.begin(), breaks.end(), [](float a, float c) { return std::fabs(a - c) < 0.01f; }), breaks.end());
-	std::sort(b.forced.begin(), b.forced.end());
-	std::sort(b.edges.begin(), b.edges.end());
-
-	// inside an empty box's content with nothing unbreakable there
-	auto sliced = [&](float y)
-	{
-		if(inside(y)) return false;
-
-		for(const auto& s : b.slices)
-		{
-			if(y > s.first && y < s.second) return true;
-		}
-
-		return false;
-	};
-
-	// each column ends at the last break that fits, a forced one, or a cut
-	float first = 0; // start of the column set
-
-	auto fill = [&](float h, std::vector<float>& starts, std::vector<float>& ends)
-	{
-		starts.clear();
-		ends.clear();
-
-		float start = first;
-		while(start < total - 0.5f && starts.size() < 2000)
-		{
-			float limit = start + h;
-			float end = std::min(limit, total);
-			auto forced = std::upper_bound(b.forced.begin(), b.forced.end(), start + 0.5f);
-			if(forced != b.forced.end() && *forced < limit && *forced < total)
-			{
-				end = *forced;
-			}
-			else if(limit < total)
-			{
-				auto it = std::upper_bound(breaks.begin(), breaks.end(), limit);
-				if(it != breaks.begin() && *(it - 1) > start + 0.5f) end = *(it - 1);
-
-				// nothing fits: cut an empty box, or overflow with the unbreakable content
-				else if(!sliced(limit))
-					end = it != breaks.end() ? std::min(*it, total) : total;
-			}
-
-			// trailing margins stay in this column rather than making an empty one
-			auto edge = std::upper_bound(b.edges.begin(), b.edges.end(), end + 0.5f);
-			if(edge == b.edges.end() || *edge > total + 0.5f) end = total;
-
-			starts.push_back(start);
-			ends.push_back(end);
-			start = end;
-		}
-
-		if(starts.empty())
-		{
-			starts.push_back(first);
-			ends.push_back(total);
-		}
-	};
+	cut.total = content_total;
+	cut.prepare();
 
 	fxw().m_multicol = std::make_shared<multicol_layout>();
 	fx().m_multicol->width = width;
@@ -293,38 +328,15 @@ void yurba::html::render_item::layout_columns(pixel_t content_height, int count,
 
 	auto column_set = [&](bool last)
 	{
-		if(total - first < 0.5f) return;
+		if(cut.total - cut.first < 0.5f) return;
 
 		std::vector<float> starts;
 		std::vector<float> ends;
 		float room = max_height > 0_px ? std::max(1.0f, (float) max_height - shown) : 0;
 		if(balance || !last || room <= 0)
-		{
-			// balanced: the smallest height that fits in count columns
-			float lo = (total - first) / (float) std::max(1, count);
-			float hi = total - first;
-			if(room > 0) hi = std::min(hi, room);
-
-			fill(hi, starts, ends);
-			if((int) starts.size() <= count)
-			{
-				for(int i = 0; i < 20 && hi - lo > 0.5f; i++)
-				{
-					float mid = (lo + hi) / 2;
-					fill(mid, starts, ends);
-					if((int) starts.size() <= count)
-						hi = mid;
-					else
-						lo = mid;
-				}
-			}
-
-			fill(hi, starts, ends);
-		}
+			cut.balance(room, count, starts, ends);
 		else
-		{
-			fill(room, starts, ends);
-		}
+			cut.fill(room, starts, ends);
 
 		// the margin before a break is dropped
 		multicol_set set;
@@ -345,8 +357,8 @@ void yurba::html::render_item::layout_columns(pixel_t content_height, int count,
 			float used = ends[i] - starts[i];
 			if(i + 1 < starts.size() || !last)
 			{
-				auto it = std::upper_bound(b.edges.begin(), b.edges.end(), ends[i] + 0.5f);
-				if(it != b.edges.begin() && *(it - 1) > starts[i]) used = std::min(used, *(it - 1) - starts[i]);
+				auto it = std::upper_bound(cut.b.edges.begin(), cut.b.edges.end(), ends[i] + 0.5f);
+				if(it != cut.b.edges.begin() && *(it - 1) > starts[i]) used = std::min(used, *(it - 1) - starts[i]);
 			}
 
 			h = std::max(h, used);
@@ -359,7 +371,7 @@ void yurba::html::render_item::layout_columns(pixel_t content_height, int count,
 
 	for(const auto& s : spans)
 	{
-		total = s.first;
+		cut.total = s.first;
 		column_set(false);
 
 		multicol_part p;
@@ -370,10 +382,10 @@ void yurba::html::render_item::layout_columns(pixel_t content_height, int count,
 		fx().m_multicol->parts.push_back(p);
 
 		shown += s.second - s.first;
-		first = s.second;
+		cut.first = s.second;
 	}
 
-	total = content_total;
+	cut.total = content_total;
 	column_set(true);
 	fx().m_multicol->height = pixel_t(shown);
 }

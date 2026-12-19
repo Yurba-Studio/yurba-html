@@ -669,6 +669,7 @@ namespace yurba::html
 			virtual bool is_body() const;
 			virtual bool is_break() const;
 			virtual bool is_text() const;
+			struct child_boxes;
 			// for display: contents
 			void add_children_render_items(const std::shared_ptr<render_item>& ret) const;
 

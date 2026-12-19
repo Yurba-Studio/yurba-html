@@ -174,6 +174,82 @@ namespace yurba::html
 
 			return false;
 		}
+
+		// these three answer as html_tag::validity
+		int required_select_validity(const html_tag* el)
+		{
+			std::vector<const element*> options;
+			options_of(el, options);
+
+			const bool list = el->get_attr("multiple") || atoi(el->get_attr("size", "1")) > 1;
+			const element* chosen = nullptr;
+			for(const element* o : options)
+			{
+				if(!o->get_attr("selected")) continue;
+				// a list box is filled by any selected option
+				if(list) return 0;
+				chosen = o;
+			}
+
+			if(list) return 1;
+			if(!chosen && !options.empty()) chosen = options[0];
+			if(!chosen) return 1;
+
+			// the first option with an empty value is the "choose one" label, not a choice
+			const char* v = chosen->get_attr("value");
+			return chosen == options[0] && chosen->parent().get() == el && v && !*v ? 1 : 0;
+		}
+
+		int number_validity(const html_tag* el, const std::string& type, const std::string& value, const char* min, const char* max,
+		                    int* range)
+		{
+			double v = 0;
+			double lo = 0;
+			double hi = 0;
+			// text that is no number is what the field shows as empty
+			if(!to_number(value, v)) return type == "number" ? 1 : 0;
+
+			const bool has_lo = min && to_number(min, lo);
+			const bool has_hi = max && to_number(max, hi);
+			if(has_lo || has_hi)
+			{
+				const bool out = (has_lo && v < lo) || (has_hi && v > hi);
+				if(range) *range = out ? 0 : 1;
+				if(out) return type == "number" ? 1 : 0;
+			}
+
+			if(type == "number")
+			{
+				const std::string step_text = attr_lower(el, "step");
+				if(step_text == "any") return 0;
+
+				double step = 1;
+				double base = 0;
+				if(!to_number(step_text, step) || step <= 0) step = 1;
+				if(!has_lo && !to_number(el->get_attr("value", ""), base)) base = 0;
+				if(has_lo) base = lo;
+
+				const double steps = (v - base) / step;
+				if(std::fabs(steps - std::round(steps)) > 1e-7 * std::max(1.0, std::fabs(steps))) return 1;
+			}
+
+			return 0;
+		}
+
+		int date_validity(const std::string& value, const char* min, const char* max, int* range)
+		{
+			// values of one of these types are written so that text order is time order
+			const bool has_lo = min && *min;
+			const bool has_hi = max && *max;
+			if(has_lo || has_hi)
+			{
+				const bool out = (has_lo && value < min) || (has_hi && value > max);
+				if(range) *range = out ? 0 : 1;
+				if(out) return 1;
+			}
+
+			return 0;
+		}
 	} // namespace
 
 	int html_tag::validity(int* range) const
@@ -206,31 +282,7 @@ namespace yurba::html
 
 		const bool required = get_attr("required") != nullptr;
 
-		if(m_tag == _select_)
-		{
-			if(!required) return 0;
-
-			std::vector<const element*> options;
-			options_of(this, options);
-
-			const bool list = get_attr("multiple") || atoi(get_attr("size", "1")) > 1;
-			const element* chosen = nullptr;
-			for(const element* o : options)
-			{
-				if(!o->get_attr("selected")) continue;
-				// a list box is filled by any selected option
-				if(list) return 0;
-				chosen = o;
-			}
-
-			if(list) return 1;
-			if(!chosen && !options.empty()) chosen = options[0];
-			if(!chosen) return 1;
-
-			// the first option with an empty value is the "choose one" label, not a choice
-			const char* v = chosen->get_attr("value");
-			return chosen == options[0] && chosen->parent().get() == this && v && !*v ? 1 : 0;
-		}
+		if(m_tag == _select_) return required ? required_select_validity(this) : 0;
 
 		if(checkable)
 		{
@@ -284,53 +336,10 @@ namespace yurba::html
 		const char* min = get_attr("min");
 		const char* max = get_attr("max");
 
-		if(type == "number" || type == "range")
-		{
-			double v = 0;
-			double lo = 0;
-			double hi = 0;
-			// text that is no number is what the field shows as empty
-			if(!to_number(value, v)) return type == "number" ? 1 : 0;
-
-			const bool has_lo = min && to_number(min, lo);
-			const bool has_hi = max && to_number(max, hi);
-			if(has_lo || has_hi)
-			{
-				const bool out = (has_lo && v < lo) || (has_hi && v > hi);
-				if(range) *range = out ? 0 : 1;
-				if(out) return type == "number" ? 1 : 0;
-			}
-
-			if(type == "number")
-			{
-				const std::string step_text = attr_lower(this, "step");
-				if(step_text == "any") return 0;
-
-				double step = 1;
-				double base = 0;
-				if(!to_number(step_text, step) || step <= 0) step = 1;
-				if(!has_lo && !to_number(get_attr("value", ""), base)) base = 0;
-				if(has_lo) base = lo;
-
-				const double steps = (v - base) / step;
-				if(std::fabs(steps - std::round(steps)) > 1e-7 * std::max(1.0, std::fabs(steps))) return 1;
-			}
-
-			return 0;
-		}
+		if(type == "number" || type == "range") return number_validity(this, type, value, min, max, range);
 
 		if(type == "date" || type == "month" || type == "week" || type == "time" || type == "datetime-local")
-		{
-			// values of one of these types are written so that text order is time order
-			const bool has_lo = min && *min;
-			const bool has_hi = max && *max;
-			if(has_lo || has_hi)
-			{
-				const bool out = (has_lo && value < min) || (has_hi && value > max);
-				if(range) *range = out ? 0 : 1;
-				if(out) return 1;
-			}
-		}
+			return date_validity(value, min, max, range);
 
 		return 0;
 	}

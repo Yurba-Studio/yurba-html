@@ -122,6 +122,14 @@ namespace yurba::html
 			void direction_specific_init(const html::containing_block_context& self_size, html::formatting_context* fmt_ctx) override;
 			void align_stretch(flex_line& ln, const containing_block_context& self_size, formatting_context* fmt_ctx) override;
 			void align_baseline(flex_line& ln, const containing_block_context& self_size, formatting_context* fmt_ctx) override;
+
+		private:
+			// the width an image gets from the height it is stretched to, or a negative value
+			pixel_t stretched_ratio_width(const containing_block_context& self_size, formatting_context* fmt_ctx);
+			// these two set base_size
+			void content_basis(pixel_t ratio_width, const containing_block_context& self_size, formatting_context* fmt_ctx);
+			void keyword_basis(int predef, bool measuring, pixel_t ratio_width, def_value<pixel_t> content_size,
+			                   const containing_block_context& self_size, formatting_context* fmt_ctx);
 	};
 
 	class flex_item_column_direction : public flex_item
@@ -140,6 +148,14 @@ namespace yurba::html
 			void direction_specific_init(const html::containing_block_context& self_size, html::formatting_context* fmt_ctx) override;
 			void align_stretch(flex_line& ln, const containing_block_context& self_size, formatting_context* fmt_ctx) override;
 			void align_baseline(flex_line& ln, const containing_block_context& self_size, formatting_context* fmt_ctx) override;
+
+		private:
+			pixel_t content_height(const containing_block_context& self_size, formatting_context* fmt_ctx);
+			// sets min_size for min-height: auto, gives the height it measured
+			pixel_t auto_min_size(const containing_block_context& self_size, formatting_context* fmt_ctx, bool& min_fills_width);
+			// sets base_size
+			void keyword_basis(int predef, bool min_fills_width, pixel_t min_measured, const containing_block_context& self_size,
+			                   formatting_context* fmt_ctx);
 	};
 } // namespace yurba::html
 

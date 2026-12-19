@@ -1,0 +1,500 @@
+#include "html.h"
+#include "el_text.h"
+#include "el_text_internal.h"
+#include "render_item.h"
+#include "document_container.h"
+#include "render_inline.h"
+#include "utf8_strings.h"
+#include "line_break.h"
+#include <cstring>
+#include <map>
+#include <optional>
+#include <string_view>
+
+namespace yurba::html
+{
+	namespace el_text_detail
+	{
+		std::vector<code_point> decode_utf8(const std::string& s)
+		{
+			std::vector<code_point> out;
+			for(size_t i = 0; i < s.size();)
+			{
+				unsigned char b = static_cast<unsigned char>(s[i]);
+				size_t len = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
+				if(i + len > s.size()) len = 1;
+				char32_t c = len == 1 ? b : len == 2 ? (b & 0x1F) : len == 3 ? (b & 0x0F) : (b & 0x07);
+				for(size_t k = 1; k < len; k++)
+					c = (c << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+
+				out.push_back({c, i, len});
+				i += len;
+			}
+
+			return out;
+		}
+	} // namespace el_text_detail
+
+	namespace
+	{
+		char32_t lower(char32_t c)
+		{
+			if(c >= 'A' && c <= 'Z') return c + 32;
+			if(c >= 0x410 && c <= 0x42F) return c + 0x20;
+			if(c == 0x401) return 0x451; // Ё
+			if(c == 0x406) return 0x456; // І
+			if(c == 0x407) return 0x457; // Ї
+			if(c == 0x404) return 0x454; // Є
+			return c;
+		}
+
+		enum letter_class
+		{
+			lc_none,
+			lc_vowel,
+			lc_consonant,
+			lc_sign, // й ь ъ
+		};
+
+		letter_class classify(char32_t c)
+		{
+			c = lower(c);
+
+			if(c >= 'a' && c <= 'z')
+			{
+				return std::u32string_view(U"aeiouy").find(c) != std::u32string_view::npos ? lc_vowel : lc_consonant;
+			}
+
+			if((c >= 0x430 && c <= 0x44F) || c == 0x451 || c == 0x456 || c == 0x457 || c == 0x454)
+			{
+				if(c == 0x439 || c == 0x44C || c == 0x44A) return lc_sign;
+
+				static const std::u32string_view vowels = U"аеёиоуыэюяіїє";
+				return vowels.find(c) != std::u32string_view::npos ? lc_vowel : lc_consonant;
+			}
+
+			return lc_none;
+		}
+
+		// P. Khmelev's rules for Russian, also used for Latin; outputs letter indexes a break goes before
+		void hyphenation_points(const std::vector<code_point>& cps, std::vector<size_t>& out)
+		{
+			size_t n = cps.size();
+			if(n < 5) return;
+
+			std::vector<letter_class> k(n);
+			for(size_t i = 0; i < n; i++)
+			{
+				k[i] = classify(cps[i].c);
+				if(k[i] == lc_none) return;
+			}
+
+			auto is = [&](size_t i, letter_class c)
+			{
+				return i < n && k[i] == c;
+			};
+
+			auto digraph = [&](size_t i)
+			{
+				char32_t a = lower(cps[i - 1].c);
+				char32_t b = lower(cps[i].c);
+				static const char* const pairs[] = {"ch", "sh", "th", "ph", "wh", "gh", "ck", "qu"};
+				for(const char* p : pairs)
+				{
+					if(a == (char32_t) p[0] && b == (char32_t) p[1]) return true;
+				}
+
+				return false;
+			};
+
+			for(size_t i = 2; i + 2 <= n; i++)
+			{
+				bool b = false;
+
+				// (й|ь|ъ)(any any)
+				b = b || (is(i - 1, lc_sign) && i + 1 < n);
+
+				// (vowel)(vowel any), Cyrillic only
+				b = b || (is(i - 1, lc_vowel) && is(i, lc_vowel) && i + 1 < n && cps[i].c >= 0x400);
+
+				// (vowel consonant)(consonant vowel)
+				b = b || (is(i - 2, lc_vowel) && is(i - 1, lc_consonant) && is(i, lc_consonant) && is(i + 1, lc_vowel));
+
+				// (consonant vowel)(consonant vowel)
+				b = b || (is(i - 2, lc_consonant) && is(i - 1, lc_vowel) && is(i, lc_consonant) && is(i + 1, lc_vowel));
+
+				// (vowel consonant)(consonant consonant vowel)
+				b = b || (is(i - 2, lc_vowel) && is(i - 1, lc_consonant) && is(i, lc_consonant) && is(i + 1, lc_consonant) &&
+				          is(i + 2, lc_vowel));
+
+				// (vowel consonant consonant)(consonant consonant vowel)
+				b = b || (i >= 3 && is(i - 3, lc_vowel) && is(i - 2, lc_consonant) && is(i - 1, lc_consonant) && is(i, lc_consonant) &&
+				          is(i + 1, lc_consonant) && is(i + 2, lc_vowel));
+
+				// A sign letter can't start a line, and digraphs aren't split.
+				if(b && (k[i] == lc_sign || digraph(i))) b = false;
+				if(b) out.push_back(i);
+			}
+		}
+
+		std::string element_lang(element::ptr el)
+		{
+			for(; el; el = el->parent())
+			{
+				if(const char* lang = el->get_attr("lang")) return lowcase(lang);
+			}
+
+			return {};
+		}
+
+		bool hyphenation_language(const std::string& lang)
+		{
+			for(const char* l : {"ru", "uk", "be", "en"})
+			{
+				size_t len = strlen(l);
+				if(lang.compare(0, len, l) == 0 && (lang.size() == len || lang[len] == '-')) return true;
+			}
+
+			return false;
+		}
+	} // namespace
+
+	line_break_options el_text::break_options(const element* par)
+	{
+		line_break_options opt;
+		if(!par) return opt;
+
+		opt.line_break = par->css().get_line_break();
+		opt.word_break = par->css().get_word_break();
+
+		std::string lang;
+		for(auto el = par; el; el = el->parent().get())
+		{
+			if(const char* l = el->get_attr("lang"))
+			{
+				lang = lowcase(l);
+				break;
+			}
+		}
+
+		opt.cjk = lang.starts_with("ja") || lang.starts_with("zh");
+		return opt;
+	}
+
+	const std::vector<uint8_t>& el_text::line_breaks() const
+	{
+		const std::string& text = display_text();
+		const line_break_options opt = break_options(parent().get());
+
+		char key[96];
+		snprintf(key, sizeof(key), "%p %zu %d %d %d %08x", (const void*) text.data(), text.size(), opt.line_break, opt.word_break,
+		         opt.cjk ? 1 : 0, (unsigned) std::hash<std::string_view>()(std::string_view(text).substr(0, 256)));
+		if(m_breaks_key == key && m_breaks.size() == text.size() + 1) return m_breaks;
+
+		m_breaks_key = key;
+
+		std::u32string cps;
+		std::vector<size_t> offsets;
+		cps.reserve(text.size());
+		offsets.reserve(text.size());
+		for(const auto& cp : decode_utf8(text))
+		{
+			cps.push_back(cp.c);
+			offsets.push_back(cp.pos);
+		}
+
+		std::vector<uint8_t> out;
+		yurba::html::line_breaks(cps, out, opt);
+
+		m_breaks.assign(text.size() + 1, lb_no_break);
+		for(size_t k = 0; k < cps.size(); k++)
+			m_breaks[offsets[k]] = out[k];
+
+		m_breaks[text.size()] = lb_mandatory;
+		return m_breaks;
+	}
+
+	void el_text::add_render_items(const std::shared_ptr<render_item>& parent_ri)
+	{
+		// empty text nodes get no box, so they don't add a line
+		if(m_text.empty()) return;
+
+		auto ri = create_render_item(parent_ri);
+		if(!ri) return;
+
+		const std::string& text = display_text();
+		if(!m_pieces || !dynamic_cast<render_text*>(ri.get()))
+		{
+			if(!dynamic_cast<render_text*>(ri.get()) || is_white_space() || is_break())
+			{
+				parent_ri->add_child(ri);
+				return;
+			}
+
+			add_word_items(parent_ri, ri, 0, text.size());
+			return;
+		}
+
+		struct span
+		{
+				size_t b;
+				size_t e;
+				bool space;
+		};
+
+		std::vector<span> spans;
+		document_container::text_pieces(text, [&](size_t b, size_t e, bool space) { spans.push_back({b, e, space}); });
+
+		// one piece stays as long as the text; more are joined into line items. White space alone is often on no line.
+		const bool scratch = spans.size() > 1 && !is_white_space();
+		if(scratch)
+		{
+			ri = render_text::new_piece(shared_from_this());
+			ri->parent(parent_ri);
+		}
+
+		bool first = true;
+		for(const auto& [b, e, space] : spans)
+		{
+			std::shared_ptr<render_item> item = ri;
+			if(!first)
+			{
+				item = scratch ? render_text::new_piece(shared_from_this()) : new_render<render_text>(shared_from_this());
+				item->parent(parent_ri);
+			}
+
+			first = false;
+
+			auto* t = item->as_text();
+			t->m_piece_begin = b;
+			t->m_piece_end = e;
+
+			char c = text[b];
+			t->m_piece = !space      ? render_text::piece_word
+			             : c == '\t' ? render_text::piece_tab
+			             : c == '\n' ? render_text::piece_newline
+			                         : render_text::piece_space;
+
+			if(space)
+				parent_ri->add_child(item);
+			else
+				add_word_items(parent_ri, item, b, e, scratch);
+		}
+	}
+
+	namespace
+	{
+		// the last character an item puts on the line; 0: a space, a line break or a box; none: nothing of the line's
+		std::optional<char32_t> last_character(const std::shared_ptr<render_item>& ri)
+		{
+			using namespace yurba::html;
+			const auto& css = ri->src_el()->css();
+			if(css.get_display() == display_none || css.get_float() != float_none ||
+			   is_one_of(css.get_position(), element_position_absolute, element_position_fixed))
+			{
+				return std::nullopt;
+			}
+
+			if(ri->is_break() || ri->is_space()) return 0;
+
+			if(auto* text = dynamic_cast<el_text*>(ri->src_el().get()))
+			{
+				auto* piece = ri->as_text();
+				const std::string s = piece && piece->has_piece() ? text->piece_text(ri.get()) : text->display_text();
+				if(s.empty()) return std::nullopt;
+
+				int at = (int) s.size();
+				prev_utf8_char(s, at);
+				return read_utf8_char(s, at);
+			}
+
+			if(css.get_display() != display_inline || ri->src_el()->is_replaced()) return 0;
+
+			for(auto it = ri->children().rbegin(); it != ri->children().rend(); ++it)
+			{
+				if(auto c = last_character(*it)) return c;
+			}
+
+			return std::nullopt;
+		}
+
+		// the character right before the next item of box, through the starts of inline boxes; 0: none
+		char32_t character_before(const std::shared_ptr<render_item>& box)
+		{
+			std::shared_ptr<render_item> child;
+			for(auto up = box; up; child = up, up = up->parent())
+			{
+				for(auto it = up->children().rbegin(); it != up->children().rend(); ++it)
+				{
+					if(*it == child) continue;
+					if(auto c = last_character(*it)) return *c;
+				}
+
+				if(up->src_el()->css().get_display() != display_inline) break;
+			}
+
+			return 0;
+		}
+	} // namespace
+
+	namespace
+	{
+		enum break_point
+		{
+			k_break = 0,  // a break opportunity
+			k_hyphen = 1, // hyphenation point, hyphen at the end of the line
+			k_glue = 2,   // only if the word doesn't fit in a line
+		};
+	} // namespace
+
+	// points: byte offset of the break -> break_point, the strongest wins. Returns whether the word ends in a soft hyphen that shows.
+	bool el_text::word_breaks(const element::ptr& par, const std::shared_ptr<render_item>& parent_ri, size_t begin, size_t end,
+	                          std::map<size_t, int>& points) const
+	{
+		const std::string& text = display_text();
+		const auto& pcss = par->css();
+
+		auto add = [&](size_t at, int kind)
+		{
+			if(at <= begin || at >= end) return;
+
+			auto it = points.find(at);
+			if(it == points.end() || kind < it->second) points[at] = kind;
+		};
+
+		std::vector<code_point> cps = decode_utf8(text.substr(begin, end - begin));
+		for(auto& cp : cps)
+			cp.pos += begin;
+
+		int hyphens = pcss.get_hyphens();
+		bool has_shy = false;
+		for(const auto& cp : cps)
+		{
+			if(cp.c == 0xAD)
+			{
+				has_shy = true;
+				if(hyphens != hyphens_none) add(cp.pos + cp.len, k_hyphen);
+			}
+		}
+
+		if(hyphens == hyphens_auto && !has_shy && cps.size() >= 5 && hyphenation_language(element_lang(par)))
+		{
+			std::vector<size_t> at;
+			hyphenation_points(cps, at);
+			for(size_t i : at)
+				add(cps[i].pos, k_hyphen);
+		}
+
+		// UAX #14 break opportunities inside a word
+		{
+			const std::vector<uint8_t>& breaks = line_breaks();
+			for(size_t i = 1; i < cps.size(); i++)
+			{
+				if(cps[i - 1].c == 0xAD) continue;
+
+				size_t at = cps[i].pos;
+				if(at < breaks.size() && breaks[at] != lb_no_break) add(at, k_break);
+			}
+
+			// A hyphen that starts the text ends the word before it ("<a>ten</a>-year"): the break after it is there only
+			// with that word in view (LB20a, and a number after a minus sign).
+			if(begin == 0 && cps.size() > 1 && is_one_of((int) cps[0].c, '-', 0x2010) && !points.contains(cps[1].pos))
+			{
+				if(const char32_t before = character_before(parent_ri))
+				{
+					std::u32string around(1, before);
+					for(size_t i = 0; i < cps.size() && i < 4; i++)
+						around.push_back(cps[i].c);
+
+					std::vector<uint8_t> out;
+					yurba::html::line_breaks(around, out, break_options(par.get()));
+					if(out[2] != lb_no_break) add(cps[1].pos, k_break);
+				}
+			}
+		}
+
+		// overflow-wrap only splits a word that doesn't fit on a line
+		if(pcss.get_word_break() == word_break_break_all)
+		{
+			for(size_t i = 1; i < cps.size(); i++)
+			{
+				if(extends(cps[i].c) || cps[i - 1].c == 0x200D) continue;
+
+				add(cps[i].pos, k_break);
+			}
+		}
+
+		// a soft hyphen that ends the text shows its hyphen when it ends the block's last line, as in Chrome
+		return hyphens != hyphens_none && !cps.empty() && cps.back().c == 0xAD;
+	}
+
+	void el_text::add_word_items(const std::shared_ptr<render_item>& parent_ri, std::shared_ptr<render_item> ri, size_t begin, size_t end,
+	                             bool scratch)
+	{
+		auto par = parent();
+		auto* first = dynamic_cast<render_text*>(ri.get());
+		if(!first || !par || end - begin < 2)
+		{
+			parent_ri->add_child(ri);
+			return;
+		}
+
+		const auto& pcss = par->css();
+		white_space ws = pcss.get_white_space();
+		if(ws == white_space_nowrap || ws == white_space_pre)
+		{
+			parent_ri->add_child(ri);
+			return;
+		}
+
+		std::map<size_t, int> points;
+		const bool trailing_shy = word_breaks(par, parent_ri, begin, end, points);
+		if(points.empty() && !trailing_shy)
+		{
+			parent_ri->add_child(ri);
+			return;
+		}
+
+		size_t from = begin;
+		int next_glue = render_text::frag_none;
+		render_text* run_start = nullptr; // first fragment of the glued ones
+		std::shared_ptr<render_text> frag = std::static_pointer_cast<render_text>(ri);
+
+		auto emit = [&](size_t to, int flags)
+		{
+			if(!frag)
+			{
+				frag = scratch ? render_text::new_piece(shared_from_this()) : new_render<render_text>(shared_from_this());
+				frag->parent(parent_ri);
+				frag->m_piece_begin = first->m_piece_begin;
+				frag->m_piece_end = first->m_piece_end;
+				frag->m_piece = first->m_piece;
+			}
+
+			frag->m_frag_begin = from;
+			frag->m_frag_end = to;
+			frag->m_frag_flags = static_cast<uint8_t>(flags | next_glue);
+
+			if(next_glue && run_start)
+			{
+				run_start->add_glue(frag);
+			}
+			else
+			{
+				run_start = frag.get();
+			}
+
+			parent_ri->add_child(frag);
+			frag.reset();
+			from = to;
+		};
+
+		for(const auto& p : points)
+		{
+			emit(p.first, p.second == k_hyphen ? render_text::frag_hyphen : render_text::frag_none);
+			next_glue = p.second == k_glue ? render_text::frag_glue : render_text::frag_none;
+		}
+
+		emit(end, trailing_shy ? render_text::frag_hyphen : render_text::frag_none);
+	}
+} // namespace yurba::html

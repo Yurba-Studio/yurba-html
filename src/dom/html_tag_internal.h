@@ -182,6 +182,26 @@ namespace yurba::html
 				~rule_scope_guard() { t_rule_scope = saved; }
 		};
 
+		// matching another element's compound; a :has() there needs its subtree restyled
+		inline thread_local int t_left_level = 0;
+		// same, through a sibling combinator
+		inline thread_local int t_sibling_level = 0;
+
+		inline void mark_structure(const element::ptr& el, uint16_t flags)
+		{
+			if(auto tag = el ? el->as_html_tag() : nullptr)
+			{
+				if((tag->structure_flags() & flags) != flags)
+				{
+					tag->add_structure_flags(flags);
+					if(flags & (html_tag::sf_has_self | html_tag::sf_has_subtree))
+					{
+						if(auto doc = tag->get_document()) doc->note_has_subjects();
+					}
+				}
+			}
+		}
+
 		// remake_presentational_hints(): the element's own hints only
 		inline thread_local bool t_own_hints_only = false;
 	} // namespace html_tag_detail

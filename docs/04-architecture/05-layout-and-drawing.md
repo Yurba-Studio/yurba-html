@@ -43,6 +43,8 @@ each tree update. A list is sorted by z-index only when it is out of order.
 
 A flex item that a row will stretch is only measured at first (`flex_item::stretched_in_row`) and laid out once at its
 stretched height, so both of its layouts stay cached.
+An image in a one-line row of a known height gets its width from the stretched height first
+(`flex_item_row_direction::stretched_ratio_width`).
 
 A table cell with `vertical-align: middle` or `bottom` moves its content into place after its layout
 (`apply_vertical_align`): lines in an inline formatting context, its in-flow blocks in a block one
@@ -65,10 +67,18 @@ After a layout, `collect_layout_damage` gathers what each changed box needs repa
 `layout_damage`). Damage that can't be bounded makes it repaint everything; `layout_damage::set_full` keeps the first
 reason and box for `YURBA_HTML_DAMAGE_FULL_LOG`. A box whose ink is huge (a closed drawer moved far out of view, as in
 YouTube's guide) asks for everything only when something in it really changed, not on every layout that passes by it.
+A box that paints nothing itself keeps its place as an empty area: its layout can come from the cache with nothing under
+it marked, and the place is what shows that its children moved too.
 A subtree that paints nothing before and after a layout (`opacity: 0`, or `visibility: hidden` on the box and on every
 box under it, `render_item::subtree_invisible`) is quiet: changes inside it add no damage, and a fixed or sticky box
 like that doesn't repaint the view when it moves or its children change. YouTube fills its closed guide drawer while
 the page scrolls, and each change repainted the whole view.
+
+### Scroll snapping
+
+`document::on_scroll` scrolls the box under the wheel, then `snap_scroll` moves it to a `scroll-snap-align` position. A
+notch that ends nearest to where it began goes to the next position in its direction. For `mandatory` boxes
+`snap_position` adds up steps smaller than a notch (touchpads) and takes one position per 300 ms.
 
 ## Drawing
 
