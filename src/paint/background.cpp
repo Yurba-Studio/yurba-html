@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -19,6 +20,7 @@ namespace yurba::html
 		html::size img_new_sz = img_size;
 		pixel_t img_ar_width = img_size.width / img_size.height;
 		pixel_t img_ar_height = img_size.height / img_size.width;
+
 		if(size.width.is_predefined())
 		{
 			switch(keyword)
@@ -115,6 +117,7 @@ namespace yurba::html
 		position content_box = pos;
 		position padding_box = pos;
 		padding_box += ri->get_paddings();
+
 		position border_box = padding_box;
 		border_box += ri->get_borders();
 
@@ -144,9 +147,12 @@ namespace yurba::html
 			                                        : static_cast<background_attachment>(m_attachment[idx % m_attachment.size()]);
 			layer.repeat = m_repeat.empty() ? background_repeat_repeat : static_cast<background_repeat>(m_repeat[idx % m_repeat.size()]);
 			clip = m_clip.empty() ? background_box_border : m_clip[idx % m_clip.size()];
+
 			int origin = m_origin.empty() ? background_box_padding : m_origin[idx % m_origin.size()];
+
 			const css_size auto_auto(css_length::predef_value(background_size_auto), css_length::predef_value(background_size_auto));
 			size = m_size.empty() ? auto_auto : m_size[idx % m_size.size()];
+
 			position_x = m_position_x.empty() ? css_length(0, css_units_percentage) : m_position_x[idx % m_position_x.size()];
 			position_y = m_position_y.empty() ? css_length(0, css_units_percentage) : m_position_y[idx % m_position_y.size()];
 
@@ -221,6 +227,7 @@ namespace yurba::html
 		new_origin_box.height = bg_size.height;
 		new_origin_box.x = layer.origin_box.x + position_x.calc_percent(layer.origin_box.width - bg_size.width);
 		new_origin_box.y = layer.origin_box.y + position_y.calc_percent(layer.origin_box.height - bg_size.height);
+
 		layer.origin_box = new_origin_box;
 
 		return true;
@@ -414,19 +421,10 @@ namespace yurba::html
 
 	static inline html::pointF find_corner(const html::pointF& center, const html::position& box, bool farthest)
 	{
-		struct descr
-		{
-				float distance;
-				float x;
-				float y;
-
-				descr(float _distance, float _x, float _y) : distance(_distance), x(_x), y(_y) {}
-		};
-
 		html::pointF ret;
-
 		ret.x = static_cast<float>(box.left());
 		ret.y = static_cast<float>(box.top());
+
 		auto dist = distance(center, {static_cast<float>(box.left()), static_cast<float>(box.top())});
 
 		auto next_dist = distance(center, {static_cast<float>(box.right()), static_cast<float>(box.top())});
@@ -628,7 +626,7 @@ namespace yurba::html
 		}
 		else if(!m_image[idx].m_gradient.radial_radius_x.is_predefined())
 		{
-			// one length is the radius of a circle (it was a circle of no height: the last colour everywhere)
+			// one length is the radius of a circle
 			ret->radius.y = ret->radius.x;
 		}
 
@@ -844,6 +842,7 @@ namespace yurba::html
 
 		const int kb = static_cast<int>(before);
 		const int ka = static_cast<int>(after);
+
 		std::vector<point> result;
 		result.reserve(static_cast<size_t>(kb + ka + 1) * n);
 
@@ -891,6 +890,85 @@ namespace yurba::html
 			{
 				for(size_t i = 0; i < (k == ka ? end + 1 : n); i++)
 					add(i, k);
+			}
+		}
+
+		color_points.swap(result);
+	}
+
+	// A hint is where the middle colour goes; the colour follows a power curve through it. As Chrome, nine stops
+	// stand in for the curve.
+	static void expand_color_hints(std::vector<html::background_layer::color_point>& color_points)
+	{
+		using point = html::background_layer::color_point;
+
+		if(std::ranges::none_of(color_points, [](const point& pt) { return pt.hint.has_value(); })) return;
+
+		std::vector<point> result;
+		result.reserve(color_points.size() + 9);
+
+		for(size_t i = 0; i < color_points.size(); i++)
+		{
+			const point& from = color_points[i];
+			result.emplace_back(from.offset, from.color);
+
+			if(!from.hint || i + 1 == color_points.size()) continue;
+
+			const point& to = color_points[i + 1];
+			const float hint = *from.hint;
+			const float left = hint - from.offset;
+			const float right = to.offset - hint;
+			const float total = left + right;
+
+			if(!(total > 0) || std::abs(left - right) < 1e-6f) continue;
+
+			// a hint on a stop is a hard edge
+			if(!(left > 0) || !(right > 0))
+			{
+				result.emplace_back(hint, left > 0 ? from.color : to.color);
+				continue;
+			}
+
+			// more of them where the curve bends most, on the longer side of the hint
+			float offsets[9];
+			if(left > right)
+			{
+				for(int k = 0; k < 7; k++)
+					offsets[k] = from.offset + left * static_cast<float>(7 + k) / 13;
+
+				offsets[7] = hint + right / 3;
+				offsets[8] = hint + right * 2 / 3;
+			}
+			else
+			{
+				offsets[0] = from.offset + left / 3;
+				offsets[1] = from.offset + left * 2 / 3;
+				for(int k = 0; k < 7; k++)
+					offsets[k + 2] = hint + right * static_cast<float>(k) / 13;
+			}
+
+			const float power = std::log(0.5f) / std::log(left / total);
+			for(float offset : offsets)
+			{
+				const float t = std::pow((offset - from.offset) / total, power);
+
+				// premultiplied, as the stops are blended
+				const float alpha_from = static_cast<float>(from.color.alpha) * (1 - t);
+				const float alpha_to = static_cast<float>(to.color.alpha) * t;
+				const float alpha = alpha_from + alpha_to;
+
+				auto channel = [&](byte a, byte b)
+				{
+					if(!(alpha > 0)) return b;
+
+					const float value = (static_cast<float>(a) * alpha_from + static_cast<float>(b) * alpha_to) / alpha;
+					return static_cast<byte>(std::min(std::round(value), 255.0f));
+				};
+
+				const web_color color(channel(from.color.red, to.color.red), channel(from.color.green, to.color.green),
+				                      channel(from.color.blue, to.color.blue), static_cast<byte>(std::min(std::round(alpha), 255.0f)));
+
+				result.emplace_back(offset, color);
 			}
 		}
 
@@ -947,6 +1025,7 @@ namespace yurba::html
 		if(length.calc())
 		{
 			if(pixel_t(line_len) == 0_px) return 0;
+
 			return static_cast<float>(length.calc_percent(pixel_t(line_len))) / line_len;
 		}
 
@@ -1011,29 +1090,38 @@ namespace yurba::html
 		float max_offset = color_points.front().offset;
 		for(auto& pt : color_points)
 		{
-			if(std::isnan(pt.offset)) continue;
-			if(pt.offset < max_offset) pt.offset = max_offset;
-			max_offset = pt.offset;
+			if(!std::isnan(pt.offset))
+			{
+				if(pt.offset < max_offset) pt.offset = max_offset;
+				max_offset = pt.offset;
+			}
+
+			if(pt.hint)
+			{
+				pt.hint = std::max(*pt.hint, max_offset);
+				max_offset = *pt.hint;
+			}
 		}
 
-		// unpositioned stops are spaced evenly
+		// unpositioned stops are spaced evenly between their positioned neighbours, a hint is one as well
 		for(size_t i = 1; i < color_points.size(); i++)
 		{
 			if(!std::isnan(color_points[i].offset)) continue;
 
 			size_t j = i + 1;
-			while(std::isnan(color_points[j].offset))
+			while(std::isnan(color_points[j].offset) && !color_points[j - 1].hint)
 				j++;
 
-			float start = color_points[i - 1].offset;
-			float step = (color_points[j].offset - start) / static_cast<float>(j - i + 1);
+			const float start = color_points[i - 1].hint.value_or(color_points[i - 1].offset);
+			const float end = color_points[j - 1].hint.value_or(color_points[j].offset);
+			const float step = (end - start) / static_cast<float>(j - i + 1);
 
 			for(size_t k = i; k < j; k++)
 			{
 				color_points[k].offset = start + step * static_cast<float>(k - i + 1);
 			}
 
-			i = j;
+			i = j - 1;
 		}
 
 		if(!repeating)
@@ -1047,6 +1135,8 @@ namespace yurba::html
 				color_points.emplace_back(1.0f, color_points.back().color);
 			}
 		}
+
+		expand_color_hints(color_points);
 
 		if(has_transparent)
 		{

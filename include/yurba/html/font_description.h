@@ -60,6 +60,7 @@ namespace yurba::html
 				{
 					out.append(reinterpret_cast<const char*>(&v), sizeof(v));
 				};
+
 				auto color = [&out](const web_color& c)
 				{
 					const char b[5] = {(char) c.red, (char) c.green, (char) c.blue, (char) c.alpha, (char) c.is_current_color};

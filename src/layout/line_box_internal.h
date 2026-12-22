@@ -13,6 +13,7 @@ namespace yurba::html
 		const auto& el = ri->src_el();
 		const auto display = el->css().get_display();
 		const bool atomic = el->is_replaced() || (display != display_inline_text && display != display_inline);
+
 		if(atomic && !el->is_break() && el->parent())
 		{
 			return el->parent()->css().get_white_space();

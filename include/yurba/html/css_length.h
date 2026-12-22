@@ -1,6 +1,7 @@
 #ifndef YURBA_HTML_CSS_LENGTH_H
 #define YURBA_HTML_CSS_LENGTH_H
 
+#include <algorithm>
 #include <string>
 #include "css_tokenizer.h"
 #include "css_values.h"
@@ -20,6 +21,22 @@ namespace yurba::html
 		f_integer = 8,
 		f_positive = 16 // non-negative
 	};
+
+	// Chrome keeps lengths in 1/64 px in an int and cuts longer ones to this. A NaN passes: it is an unresolved anchor()
+	constexpr float css_max_length = 33554428.0f;
+
+	inline float clamp_length(float value)
+	{
+		return std::min(std::max(value, -css_max_length), css_max_length);
+	}
+
+	// the largest number that still fits an int
+	constexpr float css_max_number = 2147483520.0f;
+
+	inline float clamp_number(float value)
+	{
+		return std::min(std::max(value, -css_max_number), css_max_number);
+	}
 
 	// one pointer, heap only when there is an expression: a computed style holds over a hundred lengths
 	class calc_ref
@@ -90,13 +107,14 @@ namespace yurba::html
 			css_units m_units = css_units_none;
 			bool m_is_predefined = false;
 			int8_t m_size_basis = -1;  // calc_size_basis_*, -1 if none
-			uint8_t m_basis_flags = 0; // any_basis, percent_basis
+			uint8_t m_basis_flags = 0; // flag_*
 			calc_ref m_calc;           // set iff m_units == css_units_calc
 
 			enum : uint8_t
 			{
 				flag_any_basis = 1,
-				flag_percent_basis = 2
+				flag_percent_basis = 2,
+				flag_non_negative = 4
 			};
 
 		public:
@@ -132,7 +150,10 @@ namespace yurba::html
 			// doesn't interpolate with the keywords
 			bool percent_basis() const { return m_basis_flags & flag_percent_basis; }
 
-			void set_percent_basis() { m_basis_flags = flag_percent_basis; }
+			void set_percent_basis() { m_basis_flags = (m_basis_flags & flag_non_negative) | flag_percent_basis; }
+
+			// a negative result of the math expression is 0
+			bool non_negative() const { return m_basis_flags & flag_non_negative; }
 
 			// an interpolated calc-size() stays one even when nothing of the size is left
 			void keep_calc(const calc_expr::ptr& expr) { m_calc = expr; }
@@ -192,6 +213,7 @@ namespace yurba::html
 		{
 			return m_predef;
 		}
+
 		return 0;
 	}
 
@@ -209,6 +231,7 @@ namespace yurba::html
 		{
 			return m_value;
 		}
+
 		return 0;
 	}
 
@@ -223,7 +246,7 @@ namespace yurba::html
 		{
 			if(units() == css_units_percentage)
 			{
-				return width * m_value / 100.0_px;
+				return clamp_length((width * m_value / 100.0_px).value());
 			}
 
 			if(units() == css_units_calc)

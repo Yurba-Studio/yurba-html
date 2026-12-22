@@ -11,6 +11,7 @@ namespace yurba::html
 	namespace grid
 	{
 		constexpr float infinite = std::numeric_limits<float>::infinity();
+
 		// lines are clamped to +-10000, and so is the track count
 		constexpr int max_tracks = 10000;
 
@@ -59,6 +60,7 @@ namespace yurba::html
 				void add_names(const line_names& n)
 				{
 					if(names.size() < tracks.size() + 1) names.resize(tracks.size() + 1);
+
 					auto& dst = names[tracks.size()];
 					dst.insert(dst.end(), n.begin(), n.end());
 				}
@@ -93,6 +95,7 @@ namespace yurba::html
 				int find_line(const std::string& name, int n) const
 				{
 					if(n == 0) n = 1;
+
 					if(n > 0)
 					{
 						for(size_t i = 0; i < names.size(); i++)
@@ -137,6 +140,7 @@ namespace yurba::html
 				int src_order = 0;
 				placement row;
 				placement col;
+
 				// baseline from the margin box top
 				bool baseline = false;
 				bool last_baseline = false;
@@ -152,10 +156,9 @@ namespace yurba::html
 				float height = 0;     // for the current column widths
 				float min_height = 0; // the row's minimum contribution: only the edges for a scroll container
 
-				// The layout at the column width gives the height for the rows. It is a measure() where it can be: a grid
-				// with one changed item then takes the others' heights from their caches instead of laying each out
-				// again (a footer of 24 cards whose texts a script types took 50 ms per frame). If the rows give the
-				// item no other layout, this one is made its final layout.
+				// measure() where it can be: a grid with one changed item then takes the others' heights from their caches
+				// (a footer of 24 cards whose texts a script types took 50 ms per frame). If the rows give the item no other
+				// layout, this one is made its final layout.
 				containing_block_context first_cb;
 				bool first_measured = false;
 		};

@@ -10,6 +10,7 @@ namespace yurba::html
 	bool line_box::is_word(const std::unique_ptr<line_box_item>& item)
 	{
 		if(item->get_type() != line_box_item::type_text_part) return false;
+
 		const auto& src = item->get_el()->src_el();
 		return src->is_text() && !item->get_el()->is_white_space() && !item->get_el()->is_break();
 	}
@@ -80,6 +81,7 @@ namespace yurba::html
 		{
 			std::u32string tail;
 			int i = (int) a.size();
+
 			for(int k = 0; k < 6 && i > 0; k++)
 				prev_utf8_char(a, i);
 
@@ -104,6 +106,7 @@ namespace yurba::html
 
 		std::vector<uint8_t> out;
 		line_breaks(cps, out, el_text::break_options(par.get()));
+
 		return out[junction] != lb_no_break;
 	}
 
@@ -186,6 +189,7 @@ namespace yurba::html
 		{
 			--it;
 			if((*it)->get_type() != line_box_item::type_text_part) continue;
+
 			if(opportunity((*it)->get_el(), after, word_before(it), (*it)->m_wraps_after)) return true;
 
 			after = (*it)->get_el();
@@ -198,6 +202,7 @@ namespace yurba::html
 	std::list<std::unique_ptr<line_box_item>> line_box::take_glued_tail(const std::unique_ptr<line_box_item>& next)
 	{
 		if(!is_word(next) && !is_atomic(next->get_el())) return {};
+
 		return take_tail(next->get_el(), m_items.end());
 	}
 
@@ -225,6 +230,7 @@ namespace yurba::html
 	{
 		std::list<std::unique_ptr<line_box_item>> tail;
 		bool found = false;
+
 		while(it != m_items.begin())
 		{
 			auto prev = std::prev(it);

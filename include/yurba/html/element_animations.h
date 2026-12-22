@@ -145,7 +145,8 @@ namespace yurba::html
 			{
 					css_animation def;
 					keyframes_rule::ptr rule;
-					double start = -1;      // ms; < 0 until the first update
+					// ms, NaN until the first update; finish() can put it before the document's own start
+					double start = std::numeric_limits<double>::quiet_NaN();
 					double pause_time = -1; // ms, when the animation was paused
 					std::vector<track_point> tracks[ap_count];
 					std::map<string_id, std::vector<custom_point>> custom_tracks;
@@ -183,8 +184,8 @@ namespace yurba::html
 			static bool scroll_progress(const html_tag* el, const css_animation& def, double& t);
 
 			static void snapshot(const css_properties& css, anim_value* values);
-			// old_values: displayed before the change, nullptr on the first computation
-			// the values before: old_values (all of them), or read from old_css only for the properties with a transition
+			// The values displayed before the change: old_values holds all of them, or old_css is read for the properties
+			// with a transition. Both null on the first computation.
 			void style_changed(html_tag* el, const anim_value* old_values, double now, const css_properties* old_css = nullptr);
 			// changed gets a (1 << anim_property) bit per changed property
 			bool apply(html_tag* el, double now, uint64_t* changed = nullptr);
@@ -203,8 +204,9 @@ namespace yurba::html
 			struct info
 			{
 					bool transition = false;
-					std::string name;    // animation-name, or the transition's property
-					double start = -1;   // ms of document::animation_time(), < 0 until the first update
+					std::string name; // animation-name, or the transition's property
+					// ms of document::animation_time(), NaN until the first update
+					double start = std::numeric_limits<double>::quiet_NaN();
 					double duration = 0; // ms
 					double delay = 0;    // ms
 					double iterations = 1;

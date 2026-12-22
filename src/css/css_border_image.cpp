@@ -54,6 +54,7 @@ namespace yurba::html
 	bool parse_border_image_source(const css_token_vector& tokens, image& out, document_container* container)
 	{
 		if(tokens.size() != 1) return false;
+
 		out = image();
 		return parse_bg_image(tokens[0], out, container);
 	}
@@ -105,6 +106,7 @@ namespace yurba::html
 		{
 			css_length l;
 			if(!l.from_token(t, f_length | f_number | f_positive)) return false;
+
 			v.push_back(l);
 		}
 
@@ -157,6 +159,7 @@ namespace yurba::html
 				has_slice = true;
 				while(i < tokens.size() && slice_token(tokens[i]))
 					parts[1].push_back(tokens[i++]);
+
 				if(i < tokens.size() && is_slash(tokens[i]))
 				{
 					i++;
@@ -278,6 +281,7 @@ namespace yurba::html
 				void draw(const position& src, const position& dst, const position& clip) const
 				{
 					if(src.width <= 0_px || src.height <= 0_px || dst.width <= 0_px || dst.height <= 0_px) return;
+
 					if(bi.source.type == image::type_url)
 					{
 						container->draw_image_slice(hdc, bi.source.url, bi.baseurl, src, dst, clip, image_rendering);
@@ -292,6 +296,7 @@ namespace yurba::html
 					if(c.width <= 0_px || c.height <= 0_px) return;
 
 					transform_matrix t(kx, 0, 0, ky, (float) dst.x - (float) src.x * kx, (float) dst.y - (float) src.y * ky);
+
 					background_layer layer;
 					layer.image_rendering = image_rendering;
 					layer.repeat = background_repeat_no_repeat;
@@ -352,8 +357,10 @@ namespace yurba::html
 			return std::clamp(v, 0.0f, size);
 		};
 
-		float st = slice_px(bi.slice[0], ih), sr = slice_px(bi.slice[1], iw), sb = slice_px(bi.slice[2], ih),
-			  sl = slice_px(bi.slice[3], iw);
+		float st = slice_px(bi.slice[0], ih);
+		float sr = slice_px(bi.slice[1], iw);
+		float sb = slice_px(bi.slice[2], ih);
+		float sl = slice_px(bi.slice[3], iw);
 
 		float wt = side_width(bi.width[0], borders.top, ah, st);
 		float wr = side_width(bi.width[1], borders.right, aw, sr);
@@ -363,6 +370,7 @@ namespace yurba::html
 		float f = 1;
 		if(wl + wr > aw) f = std::min(f, aw / (wl + wr));
 		if(wt + wb > ah) f = std::min(f, ah / (wt + wb));
+
 		wt *= f;
 		wr *= f;
 		wb *= f;
@@ -400,6 +408,7 @@ namespace yurba::html
 				position src(SX[ix], SY[iy], SX[ix + 1] - SX[ix], SY[iy + 1] - SY[iy]);
 				position dst(X[ix], Y[iy], X[ix + 1] - X[ix], Y[iy + 1] - Y[iy]);
 				if(src.width <= 0_px || src.height <= 0_px || dst.width <= 0_px || dst.height <= 0_px) continue;
+
 				if(ix != 1 && iy != 1)
 				{
 					painter.draw(src, dst, dst); // corners are stretched
@@ -418,6 +427,7 @@ namespace yurba::html
 						k = (X[1] - X[0]) / sl;
 					else if(sr > 0 && X[3] > X[2])
 						k = (X[3] - X[2]) / sr;
+
 					scale_y = k > 0 ? k : 1;
 				}
 
@@ -430,6 +440,7 @@ namespace yurba::html
 						k = (Y[1] - Y[0]) / st;
 					else if(sb > 0 && Y[3] > Y[2])
 						k = (Y[3] - Y[2]) / sb;
+
 					scale_x = k > 0 ? k : 1;
 				}
 
@@ -454,6 +465,7 @@ namespace yurba::html
 						float x1 = std::round((float) dst.x + xx.first + xx.second);
 						float y0 = std::round((float) dst.y + yy.first);
 						float y1 = std::round((float) dst.y + yy.first + yy.second);
+
 						position tile(x0, y0, x1 - x0, y1 - y0);
 						painter.draw(src, tile, dst);
 					}

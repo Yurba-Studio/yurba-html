@@ -108,6 +108,7 @@ namespace yurba::html
 			bool line_baseline(bool last, pixel_t& bl) override
 			{
 				if(m_line_boxes.empty()) return false;
+
 				bl = last ? get_last_baseline() : get_first_baseline();
 				return true;
 			}

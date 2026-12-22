@@ -15,6 +15,7 @@ void yurba::html::layout_damage::add(const position& r, bool in_fixed)
 	if(full || quiet || r.width <= 0_px || r.height <= 0_px) return;
 
 	adds++;
+
 	if(touched_layers)
 	{
 		// consecutive areas are mostly in the same boxes
@@ -22,6 +23,7 @@ void yurba::html::layout_damage::add(const position& r, bool in_fixed)
 		{
 			const element* el = ri->src_el().get();
 			auto from = touched_layers->size() > 8 ? touched_layers->end() - 8 : touched_layers->begin();
+
 			if(std::find(from, touched_layers->end(), el) == touched_layers->end()) touched_layers->push_back(el);
 		}
 	}
@@ -93,6 +95,7 @@ uint64_t yurba::html::render_item::filter_content_version() const
 		if(++boxes > 32) return false;
 
 		const auto& el = ri->src_el();
+
 		if(!el || el->is_text() || el->is_animated() || ri->has_scrollbars()) return false;
 
 		auto tag = el->as_html_tag();
@@ -172,8 +175,10 @@ size_t yurba::html::render_item::subtree_paint_signature() const
 	mix(c.has_mask() ? 1 : 0);
 	mix(c.get_backdrop_filter().size());
 	if(is_one_of(src_el()->tag(), _html_, _body_))
+
 	{
 		const auto& bg = c.get_bg();
+
 		mix(((size_t) bg.m_color.red << 24) | ((size_t) bg.m_color.green << 16) | ((size_t) bg.m_color.blue << 8) | bg.m_color.alpha);
 		mix(bg.m_image.size());
 		for(const auto& img : bg.m_image)
@@ -243,6 +248,7 @@ yurba::html::position yurba::html::render_item::update_damage(layout_damage& d, 
 	// a damage unit's descendants paint outside their boxes, so it's repainted whole
 	bool unit = !css().get_transform().empty() || !css().get_filter().empty() || fx().m_vertical != 0 ||
 	            (src_el()->css().get_display() == display_inline && pos_type != element_position_static);
+
 	size_t sig = dmg_children_sig(nullptr);
 
 	position self;
@@ -352,6 +358,7 @@ yurba::html::position yurba::html::render_item::damage_step::run()
 	if(restyle_tree && is_one_of(ri.src_el()->tag(), _html_, _body_)) d.set_full("root restyled", &ri);
 
 	overlay_tree = overlay;
+
 	if(unit)
 	{
 		inner.out = &inner_out;
@@ -440,6 +447,7 @@ void yurba::html::render_item::damage_step::visit_children()
 
 		bool was = valid && child->m_dmg_epoch == d.epoch;
 		position t = child->update_damage(cd, cx, cy, in_fixed, child_fresh);
+
 		if(!was && kids && ri.m_dmg_kids_known)
 		{
 			for(const auto& k : ri.bx().m_dmg_kids)
@@ -494,6 +502,7 @@ void yurba::html::render_item::damage_step::drop_removed_children()
 	{
 		// many children (Google's AI mode appends its answer to <body>): only those that held layer boxes count
 		bool removed = ri.m_dmg_overlay && !ri.m_dmg_overlay_kids_known;
+
 		for(const auto& k : ri.bx().m_dmg_kids)
 		{
 			if(removed) break;
@@ -503,6 +512,7 @@ void yurba::html::render_item::damage_step::drop_removed_children()
 		}
 
 		if(removed) d.set_full("removed layer box", &ri);
+
 		cd.add(ri.dmg_tree(), ri.m_dmg_in_fixed);
 	}
 	else
@@ -522,6 +532,7 @@ void yurba::html::render_item::damage_step::drop_removed_children()
 			if(still) continue;
 
 			if(k.overlay) d.set_full("removed layer child", &ri);
+
 			cd.add(k.tree, k.in_fixed);
 		}
 	}
@@ -531,6 +542,7 @@ void yurba::html::render_item::damage_step::store()
 {
 	ri.m_dmg_kids_known = kids_known;
 	ri.m_dmg_overlay_kids_known = kids_known || overlay_kids_known;
+
 	if(!kids_known)
 	{
 		std::erase_if(kids_now, [](const dmg_kid& k) { return !k.overlay; });
@@ -564,6 +576,7 @@ size_t yurba::html::render_item::dmg_children_sig(const std::unordered_map<const
 {
 	size_t sig = 0;
 	uint32_t prev = 0;
+
 	for(const auto& child : m_children)
 	{
 		if(child->m_skip || child->src_el()->css().get_display() == display_none) continue;
@@ -659,6 +672,7 @@ void yurba::html::render_item::clear_damage_marks()
 {
 	m_dmg_dirty = false;
 	m_dmg_restyled = false;
+
 	for(const auto& child : m_children)
 	{
 		if(child->m_dmg_dirty) child->clear_damage_marks();

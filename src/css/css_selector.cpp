@@ -51,6 +51,7 @@ namespace yurba::html
 						ret += max_specificity(attr.selector_list());
 						break;
 					}
+
 					if(attr.name == _nth_child_ || attr.name == _nth_last_child_ || !attr.selector_list().empty())
 					{
 						ret += max_specificity(attr.selector_list());
@@ -135,6 +136,7 @@ namespace yurba::html
 		auto* items = body->attrs_w();
 		for(uint16_t i = 0; i < body->m_attr_count; i++)
 			items[i].~css_attribute_selector();
+
 		body->~css_selector_body();
 		::operator delete(body);
 	}
@@ -144,6 +146,7 @@ namespace yurba::html
 		size_t attrs = 0;
 		for(const auto& c : compounds)
 			attrs += c.m_attrs.size();
+
 		if(compounds.empty() || compounds.size() > 0xFFFF || attrs > 0xFFFF) return ptr();
 
 		css_selector_body* body = allocate(compounds.size(), attrs);
@@ -193,6 +196,7 @@ namespace yurba::html
 			std::vector<css_compound_builder> one(1);
 			return make(one);
 		}();
+
 		return *none.get();
 	}
 

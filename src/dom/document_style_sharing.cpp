@@ -103,6 +103,7 @@ namespace yurba::html
 		size_t base = m_styles.removal_version() * 1000003 + m_master_css.version() * 1009 + m_user_css.version();
 		bool full = base != m_share_base_key || m_selector_attrs.empty();
 		m_share_base_key = base;
+
 		if(full)
 		{
 			m_selector_attrs.clear();
@@ -231,7 +232,7 @@ namespace yurba::html
 						}
 
 						sensitive = true;
-						if(getenv("LH_SHARE_DEBUG") && sel->source())
+						if(getenv("YURBA_HTML_SHARE_DEBUG") && sel->source())
 							fprintf(stderr, "share: <%s> sensitive by %s\n", tag->get_tagName(), sel->source()->selector().c_str());
 					}
 				}
@@ -323,6 +324,7 @@ namespace yurba::html
 		auto se = s->children().end();
 		auto di = d->children().begin();
 		auto de = d->children().end();
+
 		auto pseudo = [](const element::ptr& e)
 		{
 			return e->tag() == __tag_before_ || e->tag() == __tag_after_;
@@ -362,6 +364,7 @@ namespace yurba::html
 
 		auto& src = cached->second;
 		std::string now;
+
 		if(!src.root->parent() && src.root->as_html_tag()->m_style_epoch == src.epoch)
 		{
 			shape_signature(src.root, now);
@@ -412,6 +415,7 @@ namespace yurba::html
 			{
 				last_parent = parent;
 				collect_share_context(parent, context);
+
 				first_child = last_child = nullptr;
 				for(const auto& sib : parent->children())
 				{
@@ -461,7 +465,8 @@ namespace yurba::html
 						m_share_sources[sig] = share_source{el, body, tag->m_style_epoch};
 					}
 
-					if(getenv("LH_SHARE_DEBUG")) fprintf(stderr, "share: new shape <%s> shareable %d\n", el->get_tagName(), ok ? 1 : 0);
+					if(getenv("YURBA_HTML_SHARE_DEBUG"))
+						fprintf(stderr, "share: new shape <%s> shareable %d\n", el->get_tagName(), ok ? 1 : 0);
 					continue;
 				}
 			}

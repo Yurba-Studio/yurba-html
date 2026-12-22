@@ -40,6 +40,7 @@ namespace yurba::html
 				f.el = weak;
 
 				auto el = weak.lock();
+
 				// a block of its own, whatever its display
 				if(el && el->css().get_display() != display_none)
 				{
@@ -94,6 +95,7 @@ namespace yurba::html
 			clip_shape viewport;
 			viewport.rect = position(x, y, m_pos.width, m_pos.height);
 			container->set_clip_shape(viewport);
+
 			for(const auto& c : f.geometry.outer_clips)
 			{
 				clip_shape shape;
@@ -128,6 +130,7 @@ namespace yurba::html
 			const transform_matrix& m = f.geometry.matrix;
 			const float w = static_cast<float>(f.geometry.width);
 			const float h = static_cast<float>(f.geometry.height);
+
 			float xs[4];
 			float ys[4];
 			const float corners[4][2] = {{0, 0}, {w, 0}, {0, h}, {w, h}};
@@ -174,6 +177,7 @@ namespace yurba::html
 		container->set_clip_shape(box);
 
 		f.ri->draw_layer(content_hdc, 0_px, 0_px, nullptr);
+
 		for(size_t k = 0; k <= f.geometry.clips.size(); k++)
 			container->del_clip();
 		container->pop_layer(content_hdc);
@@ -200,7 +204,9 @@ namespace yurba::html
 		const pixel_t lx = pixel_t(static_cast<float>(to_box.a * fx + to_box.c * fy + to_box.e));
 		const pixel_t ly = pixel_t(static_cast<float>(to_box.b * fx + to_box.d * fy + to_box.f));
 		if(lx < 0_px || ly < 0_px || lx >= f.geometry.width || ly >= f.geometry.height) return nullptr;
+
 		if(element::ptr hit = f.ri->get_element_by_point(lx, ly, lx, ly, nullptr)) return hit;
+
 		return f.ri->is_point_inside(lx, ly) ? f.ri->src_el() : nullptr;
 	}
 

@@ -21,6 +21,7 @@ static yurba::html::rendered_width measure_cell(const std::shared_ptr<yurba::htm
 yurba::html::pixel_t yurba::html::render_item_table::width_spacing() const
 {
 	pixel_t table_width_spacing = 0_px;
+
 	if(src_el()->css().get_border_collapse() == border_collapse_separate)
 	{
 		table_width_spacing = m_border_spacing_x * pixel_t(m_grid->cols_count() + 1);
@@ -47,6 +48,7 @@ yurba::html::pixel_t yurba::html::render_item_table::width_spacing() const
 yurba::html::pixel_t yurba::html::render_item_table::height_spacing() const
 {
 	pixel_t table_height_spacing = 0_px;
+
 	if(src_el()->css().get_border_collapse() == border_collapse_separate)
 	{
 		table_height_spacing = m_border_spacing_y * pixel_t(m_grid->rows_count() + 1);
@@ -111,6 +113,7 @@ static void measure_cells(yurba::html::table_grid& grid, const yurba::html::cont
 						// matches Chrome: the width is a maximum, the minimum comes from the content
 						pixel_t min_w =
 							measure_cell(cell->el, self_size.new_width(cell->el->content_offset_width()), fmt_ctx).natural_width;
+
 						cell->min_width = min_w;
 						cell->max_width = std::max(css_w, min_w);
 					}
@@ -134,6 +137,7 @@ static void set_column_widths(yurba::html::table_grid& grid, const yurba::html::
 	{
 		grid.column(col).max_width = 0;
 		grid.column(col).min_width = 0;
+
 		for(int row = 0; row < grid.rows_count(); row++)
 		{
 			if(grid.cell(col, row)->colspan <= 1)
@@ -284,6 +288,7 @@ static yurba::html::pixel_t place_cells(yurba::html::table_grid& grid)
 				cell->el->pos().y = grid.row(row).top + cell->el->content_offset_top();
 				cell->el->pos().height =
 					grid.row(span_row).bottom - grid.row(row).top - cell->el->content_offset_top() - cell->el->content_offset_bottom();
+
 				table_height = std::max(table_height, grid.row(span_row).bottom);
 
 				if(cell->el->fx().m_vertical)
@@ -327,15 +332,15 @@ yurba::html::pixel_t yurba::html::render_item_table::place_top_captions(const co
 		}
 	}
 
+	top_captions += border_top();
+	m_grid->top_captions_height(top_captions);
+
 	if(top_captions != 0_px)
 	{
-		top_captions += border_top();
-
-		m_grid->top_captions_height(top_captions);
-
 		for(int row = 0; row < m_grid->rows_count(); row++)
 		{
 			m_grid->row(row).el_row->pos().y += top_captions;
+
 			for(int col = 0; col < m_grid->cols_count(); col++)
 			{
 				table_cell* cell = m_grid->cell(col, row);
@@ -378,6 +383,7 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 	bool fixed_layout = css().get_table_layout() == table_layout_fixed &&
 	                    self_size.width.type != containing_block_context::cbc_value_type_auto &&
 	                    (containing_block_size.size_mode & containing_block_context::size_mode_content) == 0;
+
 	if(fixed_layout)
 	{
 		table_width =
@@ -470,6 +476,11 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 	return {table_width + content_offset_width(), table_width + content_offset_width()};
 }
 
+void yurba::html::render_item_table::before_rebuild()
+{
+	if(m_grid) m_grid->restore_css_widths();
+}
+
 std::shared_ptr<yurba::html::render_item> yurba::html::render_item_table::init()
 {
 	if(m_reused)
@@ -523,11 +534,13 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_table::init()
 		{
 			const char* s = e->get_attr("span");
 			int n = s ? atoi(s) : 1;
+
 			return std::max(1, std::min(n, 1000));
 		};
 
 		const css_length& group_width = el->src_el()->css().get_width();
 		bool has_cols = false;
+
 		if(d == display_table_column_group)
 		{
 			for(const auto& c : el->src_el()->children())
@@ -535,6 +548,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_table::init()
 				if(c->css().get_display() != display_table_column) continue;
 
 				has_cols = true;
+
 				const css_length& w = c->css().get_width();
 				for(int i = span_of(c); i > 0; i--)
 					m_grid->col_widths().push_back(w.is_predefined() ? group_width : w);
@@ -597,6 +611,7 @@ void yurba::html::render_item_table::draw_children(uint_ptr hdc, pixel_t x, pixe
 	for(int row = 0; row < m_grid->rows_count(); row++)
 	{
 		const bool row_visible = m_grid->row(row).el_row->is_visible();
+
 		if(row_visible && flag == draw_block)
 		{
 			m_grid->row(row).el_row->src_el()->draw_background(hdc, pos.x, pos.y, clip, m_grid->row(row).el_row);
@@ -616,6 +631,7 @@ void yurba::html::render_item_table::draw_children(uint_ptr hdc, pixel_t x, pixe
 				{
 					auto* container = src_el()->get_document()->container();
 					transform_matrix t = cell->el->vertical_matrix(pos.x, pos.y);
+
 					container->push_layer(hdc, 1.0f, &t, false);
 					cell->el->draw_children(hdc, pos.x, pos.y, nullptr, flag, zindex);
 					container->pop_layer(hdc);
@@ -635,6 +651,7 @@ yurba::html::pixel_t yurba::html::render_item_table::get_draw_vertical_offset()
 	{
 		return m_grid->top_captions_height();
 	}
+
 	return 0_px;
 }
 
@@ -643,6 +660,7 @@ bool yurba::html::render_item_table_row::for_inline_boxes(
 {
 	std::optional<position> prev_pos;
 	bool first = true;
+
 	for(const auto& el : m_children)
 	{
 		if(el->src_el()->css().get_display() == display_table_cell)

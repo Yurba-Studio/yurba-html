@@ -9,7 +9,6 @@
 
 namespace yurba::html
 {
-
 	const web_color web_color::transparent = web_color(0, 0, 0, 0);
 	const web_color web_color::black = web_color(0, 0, 0, 255);
 	const web_color web_color::white = web_color(255, 255, 255, 255);
@@ -84,6 +83,8 @@ namespace yurba::html
 		{"GreenYellow", "#ADFF2F"},
 		{"HoneyDew", "#F0FFF0"},
 		{"HotPink", "#FF69B4"},
+		{"IndianRed", "#CD5C5C"},
+		{"Indigo", "#4B0082"},
 		{"Ivory", "#FFFFF0"},
 		{"Khaki", "#F0E68C"},
 		{"Lavender", "#E6E6FA"},
@@ -113,7 +114,7 @@ namespace yurba::html
 		{"MediumAquaMarine", "#66CDAA"},
 		{"MediumBlue", "#0000CD"},
 		{"MediumOrchid", "#BA55D3"},
-		{"MediumPurple", "#9370D8"},
+		{"MediumPurple", "#9370DB"},
 		{"MediumSeaGreen", "#3CB371"},
 		{"MediumSlateBlue", "#7B68EE"},
 		{"MediumSpringGreen", "#00FA9A"},
@@ -134,7 +135,7 @@ namespace yurba::html
 		{"PaleGoldenRod", "#EEE8AA"},
 		{"PaleGreen", "#98FB98"},
 		{"PaleTurquoise", "#AFEEEE"},
-		{"PaleVioletRed", "#D87093"},
+		{"PaleVioletRed", "#DB7093"},
 		{"PapayaWhip", "#FFEFD5"},
 		{"PeachPuff", "#FFDAB9"},
 		{"Peru", "#CD853F"},
@@ -142,6 +143,7 @@ namespace yurba::html
 		{"Plum", "#DDA0DD"},
 		{"PowderBlue", "#B0E0E6"},
 		{"Purple", "#800080"},
+		{"RebeccaPurple", "#663399"},
 		{"Red", "#FF0000"},
 		{"RosyBrown", "#BC8F8F"},
 		{"RoyalBlue", "#4169E1"},
@@ -198,6 +200,7 @@ namespace yurba::html
 		std::string g;
 		std::string b;
 		std::string a = "ff";
+
 		if(len == 3 || len == 4)
 		{
 			r = {s[0], s[0]};
@@ -250,6 +253,7 @@ namespace yurba::html
 		{
 			return false;
 		}
+
 		if(is_hsl)
 		{
 			if(!x.from_token(tokens[0], f_number, none_val))
@@ -267,6 +271,7 @@ namespace yurba::html
 		{
 			return false;
 		}
+
 		if(!y.from_token(tokens[1], f_number | f_percentage, none_val))
 		{
 			return false;
@@ -275,6 +280,7 @@ namespace yurba::html
 		{
 			return false;
 		}
+
 		if(n == 5)
 		{
 			if(tokens[3].ch != '/')
@@ -330,6 +336,7 @@ namespace yurba::html
 		css_length g;
 		css_length b;
 		css_length a(1, css_units_none);
+
 		if(n != 1)
 		{
 			for(const auto& item : list)
@@ -415,6 +422,7 @@ namespace yurba::html
 		css_length s;
 		css_length l;
 		css_length a(1, css_units_none);
+
 		if(n != 1)
 		{
 			for(const auto& item : list)
@@ -427,6 +435,7 @@ namespace yurba::html
 
 			const auto& tok0 = list[0][0];
 			float hue;
+
 			if(tok0.type == NUMBER)
 			{
 				hue = tok0.n.number;
@@ -588,6 +597,7 @@ namespace yurba::html
 		{
 			return false;
 		}
+
 		if(tok.ident() == "currentcolor")
 		{
 			color = web_color::current_color;

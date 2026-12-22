@@ -5,6 +5,7 @@
 #include "document_container.h"
 #include "css_animation.h"
 #include <unordered_set>
+#include <utility>
 
 namespace yurba::html
 {
@@ -123,6 +124,7 @@ namespace yurba::html
 		css_token_vector prelude = rule->prelude;
 		remove_whitespace(prelude);
 		registered_property prop;
+
 		if(prelude.size() == 1 && prelude[0].type == IDENT && prelude[0].name().starts_with("--") &&
 		   parse_property_rule(rule->block.value, prop, doc->container()))
 		{
@@ -138,6 +140,7 @@ namespace yurba::html
 		{
 			t_imports.done.clear();
 		}
+
 		if(doc && media)
 		{
 			doc->add_media_list(media);
@@ -184,6 +187,7 @@ namespace yurba::html
 			{
 				at_name = "keyframes";
 			}
+
 			if(at_name == "property")
 			{
 				add_property_rule(rule, doc);
@@ -292,6 +296,7 @@ namespace yurba::html
 			css_parse_error("invalid @import rule");
 			return;
 		}
+
 		if(t_imports.chain.size() >= max_import_depth)
 		{
 			css_parse_error("@import nested too deep");
@@ -299,10 +304,12 @@ namespace yurba::html
 		}
 
 		document_container* container = doc->container();
+
 		std::string css_text;
 		std::string css_baseurl = baseurl;
 		container->import_css(css_text, url, css_baseurl);
 		decode_stylesheet(css_text);
+
 		if(css_text.empty())
 		{
 			return;
@@ -315,12 +322,14 @@ namespace yurba::html
 			css_parse_error("@import cycle: " + key);
 			return;
 		}
+
 		if(!t_imports.done.insert(key).second)
 		{
 			return;
 		}
 
 		auto new_media = media;
+
 		tokens = slice(tokens, index + 1);
 		auto mq_list = parse_media_query_list(tokens, doc);
 		if(!mq_list.empty())
@@ -342,15 +351,14 @@ namespace yurba::html
 	int css::declare_layer(const std::string& name)
 	{
 		// outer layers first: a, then a.b
-		for(size_t dot = name.find('.'); dot != std::string::npos; dot = name.find('.', dot + 1))
+		for(size_t dot = name.find('.');; dot = name.find('.', dot + 1))
 		{
-			declare_layer(name.substr(0, dot));
-		}
+			auto& info = m_layers[name.substr(0, dot)];
+			if(!info.id) info.id = ++m_layer_keys;
+			info.decl.try_emplace(m_parsing_sheet, ++m_layer_seq);
 
-		auto& info = m_layers[name];
-		if(!info.id) info.id = ++m_layer_keys;
-		info.decl.try_emplace(m_parsing_sheet, ++m_layer_seq);
-		return info.id;
+			if(dot == std::string::npos) return info.id;
+		}
 	}
 
 	int css::layer_order(const std::string& name) const
@@ -418,6 +426,7 @@ namespace yurba::html
 		}
 
 		m_layer_rank = std::move(rank);
+
 		for(const auto& sel : m_selectors)
 		{
 			if(!sel->decls()) continue;
@@ -445,6 +454,7 @@ namespace yurba::html
 
 		// the id until rank_layers runs after parsing
 		int id = layer_id(m_layer);
+
 		auto it = m_layer_rank.find(id);
 		return it != m_layer_rank.end() ? it->second : id;
 	}
@@ -486,6 +496,7 @@ namespace yurba::html
 		}
 
 		int rank = cascade_order(m_origin, current_layer_index());
+
 		auto info = std::make_shared<css_rule_info>();
 		rule_source* source = &info->source;
 		source->url_text = shared_text(m_url_shared, baseurl);
@@ -528,6 +539,7 @@ namespace yurba::html
 		}
 
 		if(rule->nested) parse_nested_rules(rule->prelude, *rule->nested, baseurl, doc, media);
+
 		return true;
 	}
 
@@ -557,17 +569,27 @@ namespace yurba::html
 								out += is;
 							else
 								out += c;
+
+							if(out.size() > css_max_expanded_selector) break;
 						}
 					}
 					else
 					{
 						out = is + " " + s;
 					}
+
 					if(!sel.empty()) sel += ", ";
 					sel += out;
+
+					if(sel.size() > css_max_expanded_selector) break;
 				}
 
 				if(sel.empty()) continue;
+				if(sel.size() > css_max_expanded_selector)
+				{
+					css_parse_error("nested selector too long");
+					continue;
+				}
 
 				auto parsed = css_parser::parse_stylesheet(sel + " {}", false);
 				if(parsed.empty() || parsed[0]->type != raw_rule::qualified) continue;
@@ -593,7 +615,14 @@ namespace yurba::html
 				at->block = r->block;
 				at->pre_block = std::make_shared<raw_rule::vector>(raw_rule::vector{inner});
 
+				// the parent already carries the scope
+				std::string scope_root = std::exchange(m_scope_root, {});
+				std::string scope_limit = std::exchange(m_scope_limit, {});
+
 				parse_css_rules({at}, baseurl, doc, media, false);
+
+				m_scope_root = std::move(scope_root);
+				m_scope_limit = std::move(scope_limit);
 			}
 		}
 	}
@@ -609,6 +638,7 @@ namespace yurba::html
 
 			std::string sel;
 			bool rooted = false;
+
 			for(size_t i = 0; i < s.size();)
 			{
 				if(s.compare(i, 6, ":scope") == 0 && (i + 6 >= s.size() || !(isalnum((unsigned char) s[i + 6]) || s[i + 6] == '-')))
@@ -627,6 +657,8 @@ namespace yurba::html
 				{
 					sel += s[i++];
 				}
+
+				if(sel.size() > css_max_expanded_selector) return {};
 			}
 
 			if(!rooted) sel = m_scope_root + " " + sel;
@@ -634,11 +666,13 @@ namespace yurba::html
 			// the subject must be the root or inside it; :scope + .a is not
 			std::string conditions = rooted ? ":where(" + m_scope_root + ", " + m_scope_root + " *)" : std::string();
 			if(!m_scope_limit.empty()) conditions += ":not(" + m_scope_limit + ", " + m_scope_limit + " *)";
+
 			if(!conditions.empty())
 			{
 				// before a pseudo-element, so it applies to the element
 				std::string not_limit = conditions;
 				size_t pseudo = sel.rfind("::");
+
 				if(pseudo != std::string::npos && sel.find_first_of(" >+~)", pseudo) == std::string::npos)
 					sel.insert(pseudo, not_limit);
 				else
@@ -647,6 +681,8 @@ namespace yurba::html
 
 			if(!out.empty()) out += ", ";
 			out += sel;
+
+			if(out.size() > css_max_expanded_selector) return {};
 		}
 
 		return out;

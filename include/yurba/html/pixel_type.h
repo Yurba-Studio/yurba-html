@@ -231,6 +231,5 @@ namespace yurba::html
 	}
 
 	using pixel_t = pixel_float_t;
-
 } // namespace yurba::html
 #endif // YURBA_HTML_PIXEL_TYPE_H

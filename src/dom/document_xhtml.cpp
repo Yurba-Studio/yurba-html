@@ -1,4 +1,7 @@
+#include <cstring>
+#include <map>
 #include <set>
+#include "attr_key.h"
 #include "document.h"
 #include "html_tag.h"
 #include "render_item.h"
@@ -14,6 +17,7 @@ namespace yurba::html
 		{
 			static const std::pair<const char*, const char*> names[] = {
 				{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&apos;", "'"}, {"&amp;", "&"}};
+
 			for(const auto& [from, to] : names)
 			{
 				size_t len = strlen(from);
@@ -78,6 +82,7 @@ namespace yurba::html
 		void xhtml_rewriter::cdata_section()
 		{
 			size_t end = s.find("]]>", i + 9);
+
 			for(size_t c = i + 9; c < std::min(end, n); c++)
 			{
 				if(s[c] == '&')
@@ -96,6 +101,7 @@ namespace yurba::html
 		{
 			size_t close = s.find("</" + name, i);
 			if(close == std::string::npos) close = n;
+
 			while(i < close)
 			{
 				size_t cdata = s.find("<![CDATA[", i);
@@ -107,8 +113,10 @@ namespace yurba::html
 				else
 				{
 					out += unescape(s.substr(i, cdata - i));
+
 					size_t cend = s.find("]]>", cdata);
 					if(cend == std::string::npos || cend > close) cend = close;
+
 					out.append(s, cdata + 9, cend - cdata - 9);
 					i = std::min(close, cend + 3);
 				}
@@ -202,6 +210,7 @@ namespace yurba::html
 				{
 					size_t end = s.find('>', i);
 					if(end == std::string::npos) end = n - 1;
+
 					std::string name = s.substr(i + 2, end - i - 2);
 					while(!name.empty() && isspace((unsigned char) name.back()))
 						name.pop_back();
@@ -222,7 +231,101 @@ namespace yurba::html
 
 			return std::move(out); // a member, so it would be copied
 		}
+
+		// The prefixed attribute names of the source that have capitals, by their lower case: the parser lost it.
+		std::map<std::string, std::string> cased_names(const std::string& text)
+		{
+			std::map<std::string, std::string> names;
+			for(size_t eq = text.find('='); eq != std::string::npos; eq = text.find('=', eq + 1))
+			{
+				size_t end = eq;
+				while(end > 0 && isspace((unsigned char) text[end - 1]))
+					end--;
+
+				size_t start = end;
+				while(start > 0 && !isspace((unsigned char) text[start - 1]) && !strchr("<>/\"'=", text[start - 1]))
+					start--;
+
+				std::string name = text.substr(start, end - start);
+				if(!name.contains(':')) continue;
+
+				std::string lower = lowcase(name);
+				if(lower != name) names.emplace(std::move(lower), std::move(name));
+			}
+
+			return names;
+		}
+
+		struct xml_attribute_namer
+		{
+				std::map<std::string, std::string> cased;
+				std::vector<std::pair<std::string, std::string>> scope; // prefix, namespace; the innermost last
+
+				std::string_view namespace_of(std::string_view name) const;
+				void name_attributes(html_tag& tag);
+				void name_all(const element::ptr& el);
+		};
+
+		std::string_view xml_attribute_namer::namespace_of(std::string_view name) const
+		{
+			if(name == "xmlns" || name.starts_with("xmlns:")) return attr_key::k_xmlns_uri;
+			if(name.starts_with("xml:")) return attr_key::k_xml_uri;
+
+			const size_t colon = name.find(':');
+			if(colon == std::string_view::npos) return {};
+
+			const std::string_view prefix = name.substr(0, colon);
+			for(auto it = scope.rbegin(); it != scope.rend(); ++it)
+			{
+				if(it->first == prefix) return it->second;
+			}
+
+			return {};
+		}
+
+		void xml_attribute_namer::name_attributes(html_tag& tag)
+		{
+			constexpr std::string_view declaration = "xmlns:";
+			for(const auto& [key, value] : tag.attrs())
+			{
+				const std::string_view name = attr_key::qualified(key);
+				if(name.starts_with(declaration)) scope.emplace_back(std::string(name.substr(declaration.size())), value);
+			}
+
+			std::vector<std::pair<std::string, std::string>> renamed;
+			for(const auto& [key, value] : tag.attrs())
+			{
+				if(attr_key::encoded(key)) continue;
+
+				const std::string_view ns = namespace_of(key);
+				if(ns.empty()) continue;
+
+				auto it = cased.find(key);
+				renamed.emplace_back(key, attr_key::make(ns, it == cased.end() ? key : it->second));
+			}
+
+			for(auto& [from, to] : renamed)
+				tag.rename_attr(from, std::move(to));
+		}
+
+		void xml_attribute_namer::name_all(const element::ptr& el)
+		{
+			const size_t outer = scope.size();
+			if(auto tag = el->as_html_tag()) name_attributes(*tag);
+
+			for(const auto& child : el->children())
+				name_all(child);
+
+			scope.erase(scope.begin() + (ptrdiff_t) outer, scope.end());
+		}
 	} // namespace
+
+	void name_xml_attributes(const element::ptr& root, const std::string& text)
+	{
+		xml_attribute_namer namer;
+		namer.cased = cased_names(text);
+		namer.name_all(root);
+	}
 
 	// XHTML goes through the HTML parser, so XML-only syntax is rewritten the HTML way
 	std::string document_detail::xml_to_html(const std::string& s)

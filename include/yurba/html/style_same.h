@@ -1,7 +1,7 @@
 #ifndef YURBA_HTML_STYLE_SAME_H
 #define YURBA_HTML_STYLE_SAME_H
 
-// style_same(a, b): the computed values are equal, so style groups holding them can be shared (css_style_groups.h).
+// style_same(a, b): the computed values are equal, so style groups holding them can be shared (style_groups.h).
 // A false "different" (separate calc() objects, token lists compared as written, animation lists) only loses
 // sharing; a false "same" is a bug. Struct overloads list every field; the size checks catch new ones.
 
@@ -66,6 +66,7 @@ namespace yurba::html
 		{
 			if(!style_same(a[i], b[i])) return false;
 		}
+
 		return true;
 	}
 

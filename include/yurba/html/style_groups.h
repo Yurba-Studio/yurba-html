@@ -19,7 +19,6 @@
 
 namespace yurba::html
 {
-	// as specified
 	// scrollbar-color: auto. A value no color is likely to be: transparent stays a color of its own.
 	inline const web_color scrollbar_color_auto = web_color(1, 2, 3, 0);
 
@@ -541,7 +540,6 @@ namespace yurba::html
 	// transitions and animations: not inherited
 	struct style_anim
 	{
-			// timeline names are dashed idents, empty for none
 			css_token_vector m_animation_timeline_tokens[4]; // timeline, range start and end, composition
 			css_token_vector m_timeline_tokens[6];           // as specified (inheritance offsets)
 
@@ -560,9 +558,8 @@ namespace yurba::html
 		       style_same(a.m_animation_tokens, b.m_animation_tokens);
 	}
 
-	// rarely set and not inherited: transforms, filters, clipping, masks, border images, columns, anchors, timelines
-	// A group of its own: a map gives each marker and tile its own transform, and each restyle then copied the
-	// whole of style_rare for it
+	// transforms, not inherited. A group of its own: a map gives each marker and tile its own transform, and each
+	// restyle then copied the whole of style_rare for it.
 	struct style_xform
 	{
 			css_token_vector m_transform_tokens; // as specified, for inheritance
@@ -583,6 +580,7 @@ namespace yurba::html
 		       style_same(a.m_transform_origin_x, b.m_transform_origin_x) && style_same(a.m_transform_origin_y, b.m_transform_origin_y);
 	}
 
+	// rarely set and not inherited: filters, clipping, masks, border images, columns, anchors, timelines
 	struct style_rare
 	{
 			std::vector<std::string> m_container_names;
@@ -604,17 +602,18 @@ namespace yurba::html
 			css_filter m_backdrop_filter;              // empty if none, lengths in px
 			css_token_vector m_clip_path_tokens;       // as specified
 			css_clip_path m_clip_path;                 // clip-path, lengths in px (percentages stay)
+			// timeline names are dashed idents, empty for none
 			std::string m_scroll_timeline_name;
 			int m_scroll_timeline_axis = 0;
 			std::string m_view_timeline_name;
 			int m_view_timeline_axis = 0;
 			css_length m_view_timeline_inset[2];
 			std::string m_view_transition_name;
-			// position-area per axis: 0 none, 1 start, 2 center, 3 end, 4 span-start, 5 span-end, 6 span-all
 			css_token_vector m_anchor_tokens[4];
 			int m_position_visibility = position_visibility_anchors_visible;
 			std::vector<std::string> m_anchor_names;
 			std::string m_position_anchor;
+			// position-area per axis: 0 none, 1 start, 2 center, 3 end, 4 span-start, 5 span-end, 6 span-all
 			int m_position_area_x = 0;
 			int m_position_area_y = 0;
 			css_token_vector m_border_image_source_tokens; // border-image-* longhands as specified

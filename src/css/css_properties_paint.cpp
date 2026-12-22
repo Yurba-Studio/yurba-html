@@ -11,6 +11,7 @@ namespace yurba::html
 	void css_properties::compute_shadows(const html_tag* el, const document::ptr& doc)
 	{
 		static const css_token_vector none;
+
 		g_paint().m_box_shadow_tokens = el->get_property<css_token_vector>(_box_shadow_, false, none, goffset(paint, m_box_shadow_tokens));
 		g_paint().m_box_shadows.clear();
 		if(!g_paint().m_box_shadow_tokens.empty() &&
@@ -52,6 +53,7 @@ namespace yurba::html
 		css_box_shadow shadow;
 		int lengths = 0;
 		bool has_color = false;
+
 		auto finish = [&]()
 		{
 			if(lengths < 2) return false;
@@ -112,6 +114,7 @@ namespace yurba::html
 		css_text_shadow shadow;
 		int lengths = 0;
 		bool has_color = false;
+
 		auto finish = [&]()
 		{
 			if(lengths < 2) return false;
@@ -215,8 +218,10 @@ namespace yurba::html
 	void css_properties::compute_border_image(const html_tag* el, const document::ptr& doc)
 	{
 		static const css_token_vector initial;
+
 		g_rare().m_border_image_source_tokens =
 			el->get_property<css_token_vector>(_border_image_source_, false, initial, goffset(rare, m_border_image_source_tokens));
+
 		g_rare().m_border_image = css_border_image();
 		if(!g_rare().m_border_image_source_tokens.empty() &&
 		   parse_border_image_source(g_rare().m_border_image_source_tokens, g_rare().m_border_image.source, doc->container()) &&
@@ -237,6 +242,7 @@ namespace yurba::html
 			css_border_image& bi = g_rare().m_border_image;
 			css_length l4[4];
 			bool fill = false;
+
 			if(!g_rare().m_border_image_slice_tokens.empty() && parse_border_image_slice(g_rare().m_border_image_slice_tokens, l4, fill))
 			{
 				std::copy(l4, l4 + 4, bi.slice);
@@ -259,6 +265,7 @@ namespace yurba::html
 				{
 					doc->cvt_units(bi.width[i], g_text().m_font_metrics, 0_px);
 				}
+
 				if(bi.outset[i].units() != css_units_none) doc->cvt_units(bi.outset[i], g_text().m_font_metrics, 0_px);
 			}
 
@@ -306,6 +313,7 @@ namespace yurba::html
 			el->get_property<int_vector>(_background_repeat_, false, {background_repeat_repeat}, goffset(paint, m_bg.m_repeat));
 		for(auto& v : g_paint().m_bg.m_repeat)
 			v &= background_repeat_drawn;
+
 		g_paint().m_bg.m_clip =
 			el->get_property<int_vector>(_background_clip_, false, {background_box_border}, goffset(paint, m_bg.m_clip));
 		g_paint().m_bg.m_origin =
@@ -394,6 +402,7 @@ namespace yurba::html
 			v &= background_repeat_drawn;
 		for(auto& v : g_rare().m_mask_composite)
 			v &= mask_composite_drawn;
+
 		for(auto* boxes : {&g_rare().m_mask.m_clip, &g_rare().m_mask.m_origin})
 		{
 			for(auto& v : *boxes)
@@ -451,6 +460,7 @@ namespace yurba::html
 				{
 					const std::string u = t.unit();
 					const char* s = u.c_str();
+
 					if(t_strcasecmp(s, "px") && t_strcasecmp(s, "deg") && t_strcasecmp(s, "rad") && t_strcasecmp(s, "grad") &&
 					   t_strcasecmp(s, "turn"))
 					{
@@ -532,6 +542,7 @@ namespace yurba::html
 			bool moves_only = true;
 			for(const auto& fn : std::as_const(*this).g_xform().m_transform)
 				moves_only = moves_only && fn.kind == css_transform_function::k_translate;
+
 			if(!moves_only) transform_linear_3d(all, own);
 
 			float m3d[9];
@@ -569,6 +580,7 @@ namespace yurba::html
 
 			// written only when it differs: the group stays shared
 			if(!style_same(self.g_xform().m_transform_origin, origin)) g_xform().m_transform_origin = origin;
+
 			if(origin.size() >= 2)
 			{
 				css_length x = origin[0];
@@ -604,10 +616,11 @@ namespace yurba::html
 			const property_value& value = el->get_declared_property(id);
 			if(!value.is<std::string>())
 			{
-				continue; // Not set, or inherit.
+				continue; // not set, or inherit
 			}
 
 			std::string decl = ";" + _s(id) + ":";
+
 			auto pos = g_text().m_svg_paint.find(decl);
 			if(pos != std::string::npos)
 			{
@@ -617,6 +630,7 @@ namespace yurba::html
 
 			std::string val = value.get<std::string>();
 			std::string lower_val = lowcase(val);
+
 			if(lower_val == "initial" || lower_val == "unset" || lower_val == "revert" || val.empty())
 			{
 				continue;

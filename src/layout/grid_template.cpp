@@ -10,6 +10,7 @@ namespace yurba::html
 		static std::vector<css_token_vector> split_args(const css_token_vector& tokens)
 		{
 			std::vector<css_token_vector> ret(1);
+
 			for(const auto& tok : tokens)
 			{
 				if(tok.type == COMMA)
@@ -39,6 +40,7 @@ namespace yurba::html
 			if(tok.type == IDENT)
 			{
 				std::string id = tok.ident();
+
 				if(id == "auto")
 					out.kind = track_breadth::k_auto;
 				else if(id == "min-content")
@@ -67,6 +69,7 @@ namespace yurba::html
 			if(tok.type == CV_FUNCTION)
 			{
 				std::string name = lowcase(tok.name());
+
 				if(name == "minmax")
 				{
 					auto args = split_args(tok.value);
@@ -123,6 +126,7 @@ namespace yurba::html
 		{
 			out = track_list();
 			out.names.resize(1);
+
 			if(tokens.empty() ||
 			   (tokens.size() == 1 && (tokens[0].ident() == "none" || tokens[0].ident() == "subgrid" || tokens[0].ident() == "masonry")))
 			{
@@ -289,6 +293,7 @@ namespace yurba::html
 			bool end_definite = !end.is_auto && !end.is_span;
 			int s = start_definite ? resolve_line(start, true, axis) : -1;
 			int e = end_definite ? resolve_line(end, false, axis) : -1;
+
 			if(s < 0) start_definite = false;
 			if(e < 0) end_definite = false;
 
@@ -297,6 +302,7 @@ namespace yurba::html
 				if(e < s) std::swap(s, e);
 				if(e == s) e = s + 1;
 				ret.definite = true;
+
 				ret.start = s;
 				ret.span = e - s;
 			}
@@ -305,6 +311,7 @@ namespace yurba::html
 				ret.definite = true;
 				ret.start = s;
 				ret.span = end.is_span && end.name.empty() ? end.number : 1;
+
 				if(end.is_span && !end.name.empty())
 				{
 					// lines past the explicit grid all have the name
@@ -324,6 +331,7 @@ namespace yurba::html
 			{
 				ret.definite = true;
 				ret.span = start.is_span && start.name.empty() ? start.number : 1;
+
 				if(start.is_span && !start.name.empty())
 				{
 					int n = std::max(1, start.number);
@@ -349,7 +357,7 @@ namespace yurba::html
 					ret.span = end.number;
 			}
 
-			ret.span = std::max(1, std::min(ret.span, 1000));
+			ret.span = std::max(1, std::min(ret.span, max_tracks));
 			if(ret.definite)
 			{
 				ret.start = std::max(0, std::min(ret.start, max_tracks - 1));
@@ -363,12 +371,14 @@ namespace yurba::html
 		{
 			rows = cols = 0;
 			std::vector<std::vector<std::string>> grid;
+
 			for(const auto& tok : tokens)
 			{
 				if(tok.type != STRING) continue;
 
 				std::vector<std::string> row;
 				const std::string& s = tok.str();
+
 				size_t i = 0;
 				while(i < s.size())
 				{
@@ -442,6 +452,7 @@ namespace yurba::html
 
 				float most = px(t.max);
 				float least = px(t.min);
+
 				return most >= 0 ? std::max(most, least) : std::max(least, 0.0f);
 			};
 
@@ -502,6 +513,7 @@ namespace yurba::html
 				}
 
 				if(i < list.names.size()) add_names(list.names[i]);
+
 				if(i < list.tracks.size())
 				{
 					expanded.tracks.push_back(list.tracks[i]);
@@ -569,6 +581,7 @@ namespace yurba::html
 			std::vector<line_names> after;
 			bool seen_fill = false;
 			bool seen_subgrid = false;
+
 			for(const auto& tok : tokens)
 			{
 				if(tok.type == WHITESPACE) continue;
@@ -580,6 +593,7 @@ namespace yurba::html
 				}
 
 				auto& dst = seen_fill ? after : before;
+
 				if(tok.type == SQUARE_BLOCK)
 					dst.push_back(parse_line_names(tok));
 				else if(tok.type == CV_FUNCTION && lowcase(tok.name()) == "repeat")
@@ -628,6 +642,7 @@ namespace yurba::html
 		{
 			list = track_list();
 			int n = sizes.empty() ? span : static_cast<int>(sizes.size());
+
 			for(int i = 0; i < n; i++)
 			{
 				track_size ts;
@@ -649,6 +664,7 @@ namespace yurba::html
 	bool grid_tracks_valid(const css_token_vector& tokens, bool auto_tracks)
 	{
 		if(!auto_tracks && is_subgrid_value(tokens)) return true;
+
 		track_list list;
 		return parse_track_list(tokens, list, !auto_tracks);
 	}

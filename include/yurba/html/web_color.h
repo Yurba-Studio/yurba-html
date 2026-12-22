@@ -35,7 +35,10 @@ namespace yurba::html
 
 			bool operator==(web_color color) const
 			{
-				return red == color.red && green == color.green && blue == color.blue && alpha == color.alpha;
+				return red == color.red && green == color.green && blue == color.blue && alpha == color.alpha &&
+				       is_current_color == color.is_current_color && has_dark == color.has_dark &&
+				       (!has_dark || (dark_red == color.dark_red && dark_green == color.dark_green && dark_blue == color.dark_blue &&
+				                      dark_alpha == color.dark_alpha));
 			}
 
 			bool operator!=(web_color color) const { return !(*this == color); }

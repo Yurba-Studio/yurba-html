@@ -156,6 +156,8 @@ namespace yurba::html
 			void finish();
 			void refresh_css_widths();
 			void apply_css_widths();
+			// the cells get their own widths back, which the next grid reads
+			void restore_css_widths();
 			table_cell* cell(int t_col, int t_row);
 
 			table_column& column(int c) { return m_columns[c]; }

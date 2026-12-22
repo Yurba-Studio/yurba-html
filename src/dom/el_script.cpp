@@ -29,6 +29,7 @@ std::string yurba::html::el_script::text() const
 	{
 		if(c->is_text()) c->get_text(out);
 	}
+
 	return out;
 }
 

@@ -54,6 +54,7 @@ namespace yurba::html
 		{
 			count = static_cast<int>(vec.size()) - index;
 		}
+
 		return {vec.begin() + index, vec.begin() + index + count};
 	}
 
@@ -118,6 +119,7 @@ namespace yurba::html
 		{
 			return false;
 		}
+
 		return t_strncasecmp(s1.c_str(), s2.c_str(), s1.size()) == 0;
 	}
 
@@ -182,6 +184,7 @@ namespace yurba::html
 		{
 			c = static_cast<char>(t_tolower(c));
 		}
+
 		return str;
 	}
 

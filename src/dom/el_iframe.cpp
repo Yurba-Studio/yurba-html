@@ -74,6 +74,7 @@ void yurba::html::el_iframe::draw(uint_ptr hdc, pixel_t x, pixel_t y, const posi
 	position pos = ri->pos();
 	pos.x += x;
 	pos.y += y;
+
 	if(pos.width > 0_px && pos.height > 0_px && (!clip || pos.does_intersect(clip)))
 	{
 		draw_framed(*this, hdc, pos, clip, *ri);

@@ -10,7 +10,6 @@
 
 namespace yurba::html
 {
-
 	// :;,()[]{} token or delim token: type == this char
 	// EOF token: type == EOF (-1)
 	// type may be 0 to indicate an error, see at()
@@ -612,7 +611,6 @@ namespace yurba::html
 	{
 		return css_tokenizer(std::move(str)).tokenize();
 	}
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_CSS_TOKENIZER_H

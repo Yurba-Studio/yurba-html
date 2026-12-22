@@ -27,6 +27,7 @@ namespace yurba::html
 	{
 		x = y = 0_px;
 		std::shared_ptr<render_item> keep;
+
 		for(const render_item* it = r; it;)
 		{
 			x += it->m_pos.x;
@@ -38,6 +39,7 @@ namespace yurba::html
 					x += view_port.x;
 					y += view_port.y;
 				}
+
 				break;
 			}
 
@@ -68,6 +70,7 @@ namespace yurba::html
 		out = position(ax - ari->bx().m_padding.left - ari->bx().m_borders.left, ay - ari->bx().m_padding.top - ari->bx().m_borders.top,
 		               ari->m_pos.width + ari->bx().m_padding.width() + ari->bx().m_borders.width(),
 		               ari->m_pos.height + ari->bx().m_padding.height() + ari->bx().m_borders.height());
+
 		if(fixed_vp)
 		{
 			out.x -= view_port.x;
@@ -82,6 +85,7 @@ namespace yurba::html
 			pixel_t cx;
 			pixel_t cy;
 			abs_origin(block.get(), cx, cy);
+
 			out.x -= cx + inline_cb.x;
 			out.y -= cy + inline_cb.y;
 		}
@@ -90,6 +94,7 @@ namespace yurba::html
 			pixel_t cx;
 			pixel_t cy;
 			abs_origin(&owner, cx, cy);
+
 			out.x -= cx - owner.bx().m_padding.left;
 			out.y -= cy - owner.bx().m_padding.top;
 
@@ -116,6 +121,7 @@ namespace yurba::html
 		{
 			int az = e.anchor_size();
 			bool height = az == calc_expr::az_height || (az == calc_expr::az_default && anchor_axis == 1);
+
 			v = (float) (height ? a.height : a.width);
 			return true;
 		}
@@ -123,6 +129,7 @@ namespace yurba::html
 		float lo = (float) (anchor_axis ? a.y : a.x);
 		float hi = lo + (float) (anchor_axis ? a.height : a.width);
 		float edge;
+
 		switch(e.anchor_side())
 		{
 		case calc_expr::as_left:
@@ -190,6 +197,7 @@ namespace yurba::html
 	static void widen(const css_length& s, const css_length& e, pixel_t start, pixel_t size, pixel_t& lo, pixel_t& hi)
 	{
 		if(s.is_predefined() || e.is_predefined()) return;
+
 		lo = std::min(lo, start + s.calc_percent(size));
 		hi = std::max(hi, start + size - e.calc_percent(size));
 	}
@@ -212,6 +220,7 @@ namespace yurba::html
 
 			const int overflow = self & ~0xFF;
 			self = flex_align_items_center | overflow;
+
 			if(!found) return;
 
 			const pixel_t i0 = start + (s.is_predefined() ? 0_px : s.calc_percent(size));
@@ -238,6 +247,7 @@ namespace yurba::html
 		pixel_t rs = cs;
 		pixel_t re = ce;
 		int al = flex_align_items_center;
+
 		switch(code)
 		{
 		case 1:
@@ -276,6 +286,7 @@ namespace yurba::html
 			const pixel_t room = std::max(std::min(middle - cs, ce - middle), 0_px);
 			rs = middle - room;
 			re = middle + room;
+
 			if(align != flex_align_items_normal && align != flex_align_items_auto)
 			{
 				rs = cs;
@@ -292,6 +303,7 @@ namespace yurba::html
 
 		s = css_length((float) (rs - cs), css_units_px);
 		e = css_length((float) (ce - re), css_units_px);
+
 		if(align == flex_align_items_normal || align == flex_align_items_auto)
 		{
 			align = al;

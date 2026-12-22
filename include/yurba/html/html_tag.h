@@ -12,7 +12,6 @@
 
 namespace yurba::html
 {
-
 	class element_animations;
 	struct pseudo_carry;
 
@@ -284,7 +283,9 @@ namespace yurba::html
 			void add_names(css_bloom& bloom) const override
 			{
 				bloom.add(m_tag);
+
 				if(m_id != empty_id) bloom.add(m_id);
+
 				for(string_id cls : m_classes)
 					bloom.add(cls);
 			}
@@ -299,8 +300,15 @@ namespace yurba::html
 
 			const id_list& classes() const { return m_classes; }
 
-			// in source order, names lowercase
+			// in source order; the names are lowercase, those with a namespace are keys of attr_key.h
 			const string_map& attrs() const { return m_attrs; }
+
+			// the same attribute under another key, in its place
+			void rename_attr(std::string_view from, std::string to)
+			{
+				auto it = m_attrs.find(from);
+				if(it != m_attrs.end() && !m_attrs.contains(to)) it->first = std::move(to);
+			}
 
 			void set_attr(const char* name, const char* val) override;
 
@@ -421,6 +429,9 @@ namespace yurba::html
 
 			unsigned style_epoch() const { return m_style_epoch; }
 
+			// changes with what counter-reset and counter-increment declare, 0 without them
+			uint64_t counter_declarations() const;
+
 			bool has_selector_key(const key_set& keys) const;
 			// call when custom properties change; descendants are resubstituted without rematching
 			void restore_vars();
@@ -493,7 +504,6 @@ namespace yurba::html
 			struct style_pass;
 			std::shared_ptr<html_tag> scrollbar_part_style(const std::shared_ptr<document>& doc, string_id part, int state = 0);
 			void custom_scrollbars(const std::shared_ptr<document>& doc, scrollbar_style& s);
-			void handle_counter_properties(const style& added);
 
 		private:
 			// What few elements use (:has() results, ::first-letter, ::first-line, scrollbar styles), allocated at the
@@ -604,7 +614,6 @@ namespace yurba::html
 
 		return default_value;
 	}
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_HTML_TAG_H

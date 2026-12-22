@@ -26,11 +26,12 @@ namespace yurba::html
 		std::mutex g_preparsed_mutex;
 		std::vector<preparsed_entry> g_preparsed;
 
-		// unclaimed parses expire after 10 s, oldest first past 32 MB of text; under g_preparsed_mutex
+		// unclaimed parses expire after 5 s, oldest first past 32 MB of text; under g_preparsed_mutex
 		void prune_preparsed()
 		{
 			const auto now = std::chrono::steady_clock::now();
 			size_t bytes = 0;
+
 			for(size_t i = g_preparsed.size(); i-- > 0;)
 			{
 				bytes += g_preparsed[i].text->size();
@@ -51,6 +52,7 @@ namespace yurba::html
 			const size_t step = text.size() / parts;
 			size_t next = step;
 			std::string open; // the blocks open at the scan position
+
 			for(size_t i = 0; i < text.size(); i++)
 			{
 				const char c = text[i];
@@ -68,6 +70,7 @@ namespace yurba::html
 
 						i = end + 1;
 					}
+
 					break;
 
 				case '"':
@@ -77,6 +80,7 @@ namespace yurba::html
 					{
 						if(text[i] == '\\') i++;
 					}
+
 					break;
 
 				case '(':
@@ -87,6 +91,7 @@ namespace yurba::html
 						while(j < text.size() &&
 						      (text[j] == ' ' || text[j] == '\t' || text[j] == '\n' || text[j] == '\r' || text[j] == '\f'))
 							j++;
+
 						if(j < text.size() && text[j] != '"' && text[j] != '\'')
 						{
 							for(; j < text.size() && text[j] != ')'; j++)
@@ -121,6 +126,7 @@ namespace yurba::html
 							next = i + 1 + step;
 						}
 					}
+
 					break;
 				}
 			}
@@ -162,8 +168,10 @@ namespace yurba::html
 											  {
 													  ~untag() { set_thread_tag(0); }
 											  } after_done; // destroyed after worker_done
+
 											  set_thread_tag(tag);
 											  worker_done done;
+
 											  return parse(text.substr(from, end - from));
 										  }));
 			}
@@ -188,9 +196,11 @@ namespace yurba::html
 								  {
 										  ~untag() { set_thread_tag(0); }
 								  } after_done; // destroyed after worker_done
+
 								  // allocate under the starting thread's tag, so the memory is charged to the tab
 								  set_thread_tag(tag);
 								  worker_done done;
+
 								  return parse_raw_rules(*text, baseurl, mode, tag);
 							  })
 			    .share();
@@ -205,6 +215,7 @@ namespace yurba::html
 		{
 			std::lock_guard<std::mutex> guard(g_preparsed_mutex);
 			prune_preparsed();
+
 			for(auto it = g_preparsed.begin(); it != g_preparsed.end(); ++it)
 			{
 				if(it->mode == mode && it->text->size() == text.size() && it->baseurl == baseurl && *it->text == text)

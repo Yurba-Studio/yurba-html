@@ -38,6 +38,7 @@ void yurba::html::render_item::init_outlines()
 	margins m;
 	margins p;
 	margins b;
+
 	m.left = doc->to_pixels(src_el()->css().get_margins().left, fm, 0_px);
 	m.right = doc->to_pixels(src_el()->css().get_margins().right, fm, 0_px);
 	m.top = doc->to_pixels(src_el()->css().get_margins().top, fm, 0_px);
@@ -64,6 +65,7 @@ yurba::html::transform_matrix yurba::html::render_item::vertical_matrix(pixel_t 
 {
 	double cx = (double) (float) (x + m_pos.x);
 	double cy = (double) (float) (y + m_pos.y);
+
 	if(fx().m_vertical > 0)
 	{
 		return transform_matrix::translate(cx + (float) fx().m_vlog_height, cy) * transform_matrix::rotate(3.14159265358979 / 2) *
@@ -83,6 +85,7 @@ void yurba::html::render_item::flip_block_axis()
 
 		fxw().m_block_flipped = true;
 		const pixel_t height = m_pos.height;
+
 		if(auto* ic = dynamic_cast<render_item_inline_context*>(this))
 		{
 			for(const auto& lb : ic->line_boxes())
@@ -119,6 +122,7 @@ int yurba::html::render_item::vertical_flow() const
 {
 	const auto& c = src_el()->css();
 	int dir = c.vertical_direction();
+
 	if(!dir || src_el()->is_root() || src_el()->is_replaced() || src_el()->is_text()) return 0;
 
 	if(!is_one_of(c.get_display(), display_block, display_inline_block, display_flex, display_inline_flex, display_grid,
@@ -155,6 +159,7 @@ yurba::html::rendered_width yurba::html::render_item::render(pixel_t x, pixel_t 
 	if(vdir) return render_vertical(x, y, containing_block_size, fmt_ctx, second_pass, vdir);
 
 	if(!fx().m_in_vertical) fx_set(&flow_part::m_vertical, 0);
+
 	calc_outlines(containing_block_size.percent_base >= 0_px ? containing_block_size.percent_base
 	                                                         : static_cast<pixel_t>(containing_block_size.width));
 
@@ -162,7 +167,9 @@ yurba::html::rendered_width yurba::html::render_item::render(pixel_t x, pixel_t 
 	m_pos.move_to(x, y);
 
 	fx_set(&flow_part::m_own_margin_top, bx().m_margins.top);
+
 	if(css().get_position() == element_position_sticky) src_el()->get_document()->add_sticky(shared_from_this());
+
 	fx_set(&flow_part::m_collapsed_through, false);
 	{
 		margin_strut own_bottom;
@@ -211,6 +218,7 @@ yurba::html::rendered_width yurba::html::render_item::render(pixel_t x, pixel_t 
 	fx_set(&flow_part::m_block_flipped, false);
 	auto ret = _render(x, y, containing_block_size, fmt_ctx, second_pass);
 	fmt_ctx->pop_position(x + content_left, y + content_top);
+
 	if(css().get_contain() & (contain_size | contain_inline_size))
 		apply_size_containment(ret, containing_block_size);
 	else if(css().cis_auto_width() || css().cis_auto_height())
@@ -218,6 +226,7 @@ yurba::html::rendered_width yurba::html::render_item::render(pixel_t x, pixel_t 
 
 	check_collapsed_through();
 	m_layout_dirty = false;
+
 	if(in_flow_cache)
 	{
 		auto& lc = cold().layout;
@@ -233,8 +242,10 @@ yurba::html::rendered_width yurba::html::render_item::render_vertical(pixel_t x,
                                                                       formatting_context* fmt_ctx, bool second_pass, int vdir)
 {
 	auto& c = src_el()->css_w();
+
 	position vp;
 	src_el()->get_document()->container()->get_viewport(vp);
+
 	pixel_t avail =
 		containing_block_size.height.type == containing_block_context::cbc_value_type_absolute && containing_block_size.height.value > 0_px
 			? containing_block_size.height.value
@@ -246,6 +257,7 @@ yurba::html::rendered_width yurba::html::render_item::render_vertical(pixel_t x,
 	cb.height = containing_block_context::typed_pixel(containing_block_size.width.value, containing_block_context::cbc_value_type_absolute);
 	cb.min_width = cb.max_width = cb.min_height = cb.max_height =
 		containing_block_context::typed_pixel(0_px, containing_block_context::cbc_value_type_none);
+
 	cb.size_mode &= ~(containing_block_context::size_mode_exact_width | containing_block_context::size_mode_exact_height);
 
 	fxw().m_in_vertical = true;
@@ -267,6 +279,7 @@ yurba::html::rendered_width yurba::html::render_item::render_vertical(pixel_t x,
 
 	// vertical-lr: laid out as vertical-rl, then mirrored in the block axis
 	if(c.get_writing_mode() == writing_mode_vertical_lr && vdir > 0) flip_block_axis();
+
 	c.rotate_axes(-vdir);
 	fxw().m_in_vertical = false;
 
@@ -297,9 +310,8 @@ yurba::html::rendered_width yurba::html::render_item::render_vertical(pixel_t x,
 	turn(bxw().m_padding);
 	turn(bxw().m_borders);
 
-	// the margin struts the parent collapses with were set in the turned layout: its physical bottom margin was
-	// lost (a vertical-rl div's margin-bottom: 10px moved the next block 0px); a vertical box is a formatting
-	// context of its own, so they are just its own margins
+	// The margin struts the parent collapses with were set in the turned layout. A vertical box is a formatting context
+	// of its own, so they are just its own margins (a vertical-rl div's margin-bottom: 10px moved the next block 0px).
 	fx_set(&flow_part::m_own_margin_top, bx().m_margins.top);
 	fx_set(&flow_part::m_collapsed_through, false);
 	{
@@ -312,6 +324,7 @@ yurba::html::rendered_width yurba::html::render_item::render_vertical(pixel_t x,
 	m_pos.height = fx().m_vlog_width;
 	m_pos.x = x + content_offset_left();
 	m_pos.y = y + content_offset_top();
+
 	ret.natural_width = ret.min_width = width();
 	return ret;
 }
@@ -330,6 +343,7 @@ yurba::html::rendered_width yurba::html::render_item::render_own_context(pixel_t
 	}
 
 	formatting_context fmt;
+
 	auto log_start = layout_log_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 	char log_gen[64] = {};
 	if(layout_log_on() && !m_layout_dirty && lc.generation != src_el()->get_document()->layout_generation())
@@ -355,6 +369,7 @@ yurba::html::rendered_width yurba::html::render_item::render_own_context(pixel_t
 
 	fx_set(&flow_part::m_block_flipped, false);
 	auto ret = _render(x, y, containing_block_size, &fmt, second_pass);
+
 	if(layout_log_on())
 	{
 		double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - log_start).count();
@@ -401,11 +416,13 @@ void yurba::html::render_item::store_layout(layout_cache& lc, pixel_t x, pixel_t
 	lc.cb = cb;
 	lc.x = x;
 	lc.y = y;
+
 	lc.pos = m_pos;
 	lc.margin_box = bx().m_margins;
 	lc.padding_box = bx().m_padding;
 	lc.border_box = bx().m_borders;
 	lc.ret = ret;
+
 	lc.bottom_strut_pos = fx().m_bottom_strut.pos;
 	lc.bottom_strut_neg = fx().m_bottom_strut.neg;
 	lc.collapsed_through = fx().m_collapsed_through;
@@ -502,6 +519,7 @@ thread_local int yurba::html::render_item::s_scrollbar_probe_depth = 0;
 bool yurba::html::render_item::margins_adjoin_children(bool top, const containing_block_context* self_size) const
 {
 	const auto& el = src_el();
+
 	if(is_root() || !el->in_normal_flow() || el->css().get_float() != float_none || is_flex_item() || is_grid_item())
 	{
 		return false;
@@ -577,6 +595,7 @@ yurba::html::rendered_width yurba::html::render_item::measure(pixel_t x, pixel_t
 	bool ignore_heights = (containing_block_size.size_mode & containing_block_context::size_mode_content) != 0 &&
 	                      !css().get_height().has_percentage() && !css().get_min_height().has_percentage() &&
 	                      !css().get_max_height().has_percentage();
+
 	for(const auto& c : cold_or_empty().measure)
 	{
 		if(restore_layout(c, x, y, containing_block_size, second_pass, ignore_heights)) return c.ret;
@@ -604,6 +623,7 @@ yurba::html::rendered_width yurba::html::render_item::measure(pixel_t x, pixel_t
 	const size_t max_entries = 64;
 	auto& cache = cold();
 	if(cache.measure.size() >= max_entries) cache.measure.erase(cache.measure.begin());
+
 	cache.measure.push_back(cache.layout);
 	return ret;
 }
@@ -613,6 +633,7 @@ void yurba::html::render_item::calc_outlines(pixel_t parent_width)
 	margins m;
 	margins p;
 	margins b;
+
 	p.left = m_element->css().get_padding().left.calc_percent(parent_width);
 	p.right = m_element->css().get_padding().right.calc_percent(parent_width);
 
@@ -631,6 +652,7 @@ void yurba::html::render_item::calc_outlines(pixel_t parent_width)
 
 	p.top = m_element->css().get_padding().top.calc_percent(parent_width);
 	p.bottom = m_element->css().get_padding().bottom.calc_percent(parent_width);
+
 	if(bx().m_no_start_edge || bx().m_no_end_edge)
 	{
 		const bool rtl = m_element->css().get_direction() == direction_rtl;
@@ -661,6 +683,7 @@ void yurba::html::render_item::add_scrollbar_room()
 	if(!is_one_of(c.get_display(), display_block, display_inline_block, display_flex, display_inline_flex, display_grid,
 	              display_inline_grid, display_list_item, display_flow_root))
 		return;
+
 	if(src_el()->is_replaced() || src_el()->is_anonymous()) return;
 
 	auto* tag = dynamic_cast<html_tag*>(src_el().get());
@@ -669,6 +692,7 @@ void yurba::html::render_item::add_scrollbar_room()
 	const auto& sb = tag->scrollbars();
 	const int ox = c.overflow_x();
 	const int oy = c.overflow_y();
+
 	const bool both = c.get_scrollbar_gutter() == scrollbar_gutter_stable_both;
 	const bool stable = c.get_scrollbar_gutter() == scrollbar_gutter_stable || both;
 
@@ -678,7 +702,9 @@ void yurba::html::render_item::add_scrollbar_room()
 	fxw().m_sb_rtl = c.get_direction() == direction_rtl;
 	fxw().m_sb_v = fx().m_sb_vw * (both && stable ? 2_px : 1_px);
 	fxw().m_sb_vl = fx().m_sb_rtl || both ? fx().m_sb_vw : 0_px;
+
 	if(ox == overflow_scroll || (ox == overflow_auto && fx().m_sb_h_on)) fxw().m_sb_h = sb.horizontal;
+
 	fxw().m_sb_v_auto = oy == overflow_auto && sb.vertical > 0_px;
 	fxw().m_sb_h_auto = ox == overflow_auto && sb.horizontal > 0_px;
 
@@ -701,9 +727,11 @@ int yurba::html::render_item::resizer_axes() const
 
 	if((c.overflow_x() == overflow_visible && c.overflow_y() == overflow_visible) || fx().m_vertical || fx().m_in_vertical || is_root())
 		return 0;
+
 	if(!is_one_of(c.get_display(), display_block, display_inline_block, display_flex, display_inline_flex, display_grid,
 	              display_inline_grid, display_list_item, display_flow_root))
 		return 0;
+
 	if(src_el()->is_replaced() || src_el()->is_anonymous()) return 0;
 
 	// both; horizontal, inline; vertical, block
@@ -769,6 +797,7 @@ yurba::html::pixel_t yurba::html::render_item::calc_auto_margins(pixel_t parent_
 		if(src_el()->css().get_margins().left.is_predefined() && src_el()->css().get_margins().right.is_predefined())
 		{
 			pixel_t el_width = m_pos.width + bx().m_borders.left + bx().m_borders.right + bx().m_padding.left + bx().m_padding.right;
+
 			if(el_width <= parent_width)
 			{
 				bxw().m_margins.left = (parent_width - el_width) / 2_px;
@@ -787,8 +816,10 @@ yurba::html::pixel_t yurba::html::render_item::calc_auto_margins(pixel_t parent_
 		{
 			pixel_t el_width = m_pos.width + bx().m_borders.left + bx().m_borders.right + bx().m_padding.left + bx().m_padding.right +
 			                   bx().m_margins.right;
+
 			bxw().m_margins.left = parent_width - el_width;
 			bxw().m_margins.left = std::max<pixel_t>(bx().m_margins.left, 0_px);
+
 			return bx().m_margins.left;
 		}
 
@@ -796,8 +827,10 @@ yurba::html::pixel_t yurba::html::render_item::calc_auto_margins(pixel_t parent_
 		{
 			pixel_t el_width =
 				m_pos.width + bx().m_borders.left + bx().m_borders.right + bx().m_padding.left + bx().m_padding.right + bx().m_margins.left;
+
 			bxw().m_margins.right = parent_width - el_width;
 			bxw().m_margins.right = std::max<pixel_t>(bx().m_margins.right, 0_px);
+
 			return 0_px;
 		}
 
@@ -813,6 +846,7 @@ yurba::html::pixel_t yurba::html::render_item::calc_auto_margins(pixel_t parent_
 			int js = src_el()->css().get_justify_self() & 0xFF;
 			if(js == flex_align_items_auto) js = parent->css().get_justify_items() & 0xFF;
 			if(js == flex_align_items_anchor_center) js = flex_align_items_center;
+
 			pixel_t shift = -1_px;
 
 			// rtl: an over-constrained box goes to the right, CSS 2.2 §10.3.3
@@ -875,6 +909,7 @@ void yurba::html::render_item::apply_relative_shift(const containing_block_conte
 	if(src_el()->css().get_position() == element_position_relative)
 	{
 		css_offsets offsets = src_el()->css().get_offsets();
+
 		if(!offsets.left.is_predefined())
 		{
 			m_pos.x += offsets.left.calc_percent(containing_block_size.width);
@@ -888,6 +923,7 @@ void yurba::html::render_item::apply_relative_shift(const containing_block_conte
 		// is (bing.com's feed has top: calc(100% - 47px) inside a block as tall as the feed)
 		const bool no_height =
 			containing_block_size.height.type == containing_block_context::cbc_value_type_auto || containing_block_size.height_indefinite;
+
 		if(!offsets.top.is_predefined())
 		{
 			if(!no_height || !offsets.top.has_percentage()) m_pos.y += offsets.top.calc_percent(containing_block_size.height);
@@ -905,9 +941,11 @@ yurba::html::render_item::split_inlines()
 	std::tuple<std::shared_ptr<yurba::html::render_item>, std::shared_ptr<yurba::html::render_item>,
 	           std::shared_ptr<yurba::html::render_item>>
 		ret;
+
 	for(const auto& child : m_children)
 	{
 		auto child_position = child->src_el()->css().get_position();
+
 		if(child->src_el()->is_block_box() && child->src_el()->css().get_float() == float_none &&
 		   child_position != element_position_absolute && child_position != element_position_fixed)
 		{
@@ -941,6 +979,7 @@ yurba::html::render_item::split_inlines()
 					std::get<2>(ret)->add_child(ch);
 				}
 			}
+
 			break;
 		}
 
@@ -981,6 +1020,7 @@ yurba::html::render_item::split_inlines()
 
 				std::get<0>(ret)->add_child(std::get<0>(child_split));
 				std::get<2>(ret)->add_child(std::get<2>(child_split));
+
 				break;
 			}
 		}
@@ -1002,6 +1042,7 @@ yurba::html::transform_matrix yurba::html::render_item::own_transform(pixel_t x,
 
 	double ox = static_cast<float>(border_box.x + src_el()->css().get_transform_origin_x().calc_percent(border_box.width));
 	double oy = static_cast<float>(border_box.y + src_el()->css().get_transform_origin_y().calc_percent(border_box.height));
+
 	return transform_matrix::translate(ox, oy) * transform_to_matrix(transform, border_box.width, border_box.height) *
 	       transform_matrix::translate(-ox, -oy);
 }
@@ -1029,8 +1070,10 @@ yurba::html::render_item::element_static_offset(const std::shared_ptr<yurba::htm
 {
 	pixel_t offset_x = 0_px;
 	pixel_t offset_y = 0_px;
+
 	auto cur_el = el->parent();
 	auto this_el = !to_viewport ? shared_from_this() : src_el()->get_document()->root_render();
+
 	while(cur_el && cur_el != this_el)
 	{
 		offset_x += cur_el->m_pos.x;

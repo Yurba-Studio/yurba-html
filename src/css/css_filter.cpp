@@ -31,7 +31,8 @@ namespace yurba::html
 			{
 				css_length len;
 				if(tok.type != CV_FUNCTION || !len.from_token(tok, f_number)) return false;
-				out = len.val();
+
+				out = std::max(0.0f, len.val());
 			}
 
 			return out >= 0;
@@ -44,10 +45,12 @@ namespace yurba::html
 				out = 0;
 				return true;
 			}
+
 			if(tok.type != DIMENSION) return false;
 
 			std::string unit = lowcase(tok.unit());
 			double v = tok.n.number;
+
 			if(unit == "deg")
 				out = static_cast<float>(v);
 			else if(unit == "rad")
@@ -90,6 +93,7 @@ namespace yurba::html
 
 				fn.kind = amount->second;
 				if(!args.empty() && !parse_amount(args[0], fn.amount)) return false;
+
 				if(fn.kind == css_filter_function::k_grayscale || fn.kind == css_filter_function::k_invert ||
 				   fn.kind == css_filter_function::k_opacity || fn.kind == css_filter_function::k_sepia)
 				{

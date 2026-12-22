@@ -139,6 +139,7 @@ namespace yurba::html
 			// a stray '}' at the top ends nothing
 			while(i < text.size() && count < limit)
 				count_style_rules(text, i, count, limit, 0);
+
 			return count;
 		}
 	} // namespace
@@ -148,6 +149,7 @@ namespace yurba::html
 		if(!sheet || scope != 0) return;
 
 		m_sheets_touched = true;
+
 		const bool removed = !strcmp(how, "removed");
 		if(!removed) m_sheet_records[sheet] = {selectors, text_size, other};
 
@@ -160,6 +162,7 @@ namespace yurba::html
 
 		m_sheet_journal.emplace_back(line);
 		if(m_sheet_journal.size() > 40) m_sheet_journal.pop_front();
+
 		journal_line(line);
 	}
 
@@ -263,6 +266,7 @@ namespace yurba::html
 		report += " | before:";
 		for(const auto& line : m_sheet_journal)
 			report += " [" + line + "]";
+
 		return report;
 	}
 
@@ -279,6 +283,7 @@ namespace yurba::html
 		{
 			element::ptr el = stack.back();
 			stack.pop_back();
+
 			html_tag* tag = el->as_html_tag();
 			if(!tag || el->is_text() || el->is_comment() || el->is_anonymous()) continue;
 
@@ -362,6 +367,7 @@ namespace yurba::html
 		for(const auto& sel : m_styles.selectors())
 		{
 			selectors++;
+
 			if(sel->m_scope >= scope_group_base)
 				in_groups++;
 			else if(sel->m_scope > 0)
@@ -421,6 +427,7 @@ namespace yurba::html
 		if(n > 0 && (size_t) n < sizeof buf)
 			snprintf(buf + n, sizeof buf - n, "; groups not used %zu (%zu selectors), groups borrowing %zu", empty_groups, in_empty,
 			         borrowing);
+
 		return buf;
 	}
 

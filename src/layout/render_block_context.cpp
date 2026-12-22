@@ -7,7 +7,9 @@
 static bool floats_inside(const std::shared_ptr<yurba::html::render_item>& el)
 {
 	using namespace yurba::html;
+
 	const unsigned pass = el->src_el()->get_document()->layout_pass();
+
 	auto& memo = el->fxw().m_floats_memo;
 	if(memo.pass == pass) return memo.value;
 
@@ -106,6 +108,7 @@ void yurba::html::render_item_block_context::block_flow::find_top(child& c)
 
 	if(c.separated) c.border_top = cursor + c.joined.sum();
 	c.cleared = c.separated;
+
 	if(el->src_el()->css().get_clear() != clear_none)
 	{
 		pixel_t below = fmt_ctx->get_cleared_top(el, c.border_top);
@@ -115,6 +118,7 @@ void yurba::html::render_item_block_context::block_flow::find_top(child& c)
 			bool empty = el->predict_empty(self_size.width);
 			margin_strut through = strut;
 			if(empty) through.add(el->through_strut(self_size.width));
+
 			pixel_t hypothetical = at_top && top_adj ? cursor : cursor + through.sum();
 			if(!empty || hypothetical < below)
 			{
@@ -131,6 +135,7 @@ void yurba::html::render_item_block_context::block_flow::render(child& c)
 
 	pixel_t predicted = c.el_top.sum();
 	c.rw = el->render(c.child_x, c.border_top - predicted, kids.new_width(c.child_width), fmt_ctx);
+
 	if(el->get_margins().top != predicted)
 	{
 		pixel_t actual = el->get_margins().top;
@@ -319,6 +324,7 @@ yurba::html::rendered_width yurba::html::render_item_block_context::_render_cont
 	for(const auto& el : m_children)
 	{
 		auto el_position = el->src_el()->css().get_position();
+
 		if(second_pass && (el_position == element_position_absolute || el_position == element_position_fixed))
 		{
 			el->set_static_position(0_px, s.flow_top());
@@ -328,6 +334,7 @@ yurba::html::rendered_width yurba::html::render_item_block_context::_render_cont
 		if(el->src_el()->css().get_float() != float_none)
 		{
 			if(s.at_top) s.floats_at_top = true;
+
 			auto rw = place_float(el, s.flow_top(), s.kids, fmt_ctx);
 			s.ret_width.merge(rw);
 			continue;
@@ -348,6 +355,7 @@ yurba::html::rendered_width yurba::html::render_item_block_context::_render_cont
 
 	margin_strut own_bottom;
 	own_bottom.add(bx().m_margins.bottom);
+
 	const bool bottom_adj = margins_adjoin_children(false, &self_size) && !s.strut_cleared;
 
 	// an anonymous box has its parent's height only for its content's percentages
@@ -405,6 +413,7 @@ yurba::html::render_item::margin_strut yurba::html::render_item_block_context::t
 yurba::html::render_item::margin_strut yurba::html::render_item_block_context::top_strut_uncached(pixel_t cb_width)
 {
 	calc_outlines(cb_width);
+
 	margin_strut s;
 	s.add(bx().m_margins.top);
 	if(!margins_adjoin_children(true)) return s;
@@ -412,6 +421,7 @@ yurba::html::render_item::margin_strut yurba::html::render_item_block_context::t
 	pixel_t cw = cb_width - content_offset_width();
 	const auto& w = css().get_width();
 	if(!w.is_predefined()) cw = w.calc_percent(cb_width) - box_sizing_width();
+
 	bool floats = fx().m_floats_before;
 	for(const auto& el : m_children)
 	{
@@ -462,6 +472,7 @@ bool yurba::html::render_item_block_context::predict_empty_uncached(pixel_t cb_w
 	if(!mh.is_predefined() && mh.val() != 0) return false;
 
 	pixel_t cw = is_content_keyword(css().get_width()) ? 0_px : cb_width - content_offset_width();
+
 	for(const auto& el : m_children)
 	{
 		const auto& c = el->src_el()->css();
@@ -581,6 +592,7 @@ void yurba::html::render_item_block_context::compute_intrinsic(const containing_
 		const char* v = getenv("YURBA_HTML_INTRINSIC_BLOCK");
 		return v && *v == '0';
 	}();
+
 	if(off || css().get_writing_mode() != writing_mode_horizontal_tb || vertical_flow() != 0 || fx().m_in_vertical || css().is_multicol())
 	{
 		render_item::compute_intrinsic(cb, fmt_ctx, min_content, max_content, content_min);
@@ -606,6 +618,7 @@ void yurba::html::render_item_block_context::compute_intrinsic(const containing_
 		}
 
 		auto s = child->intrinsic(inner, fmt_ctx);
+
 		if(const char* t = yurba::html::render_item::intrinsic_trace())
 		{
 			std::string p = intrinsic_path(src_el());
@@ -617,6 +630,7 @@ void yurba::html::render_item_block_context::compute_intrinsic(const containing_
 		}
 
 		min_w = std::max(min_w, s.min_content);
+
 		if(c.get_clear() != clear_none)
 		{
 			max_w = std::max(max_w, floats);
@@ -642,6 +656,7 @@ yurba::html::render_item::margin_strut yurba::html::render_item_block_context::t
 {
 	margin_strut s = render_item::through_strut(cb_width);
 	pixel_t cw = is_content_keyword(css().get_width()) ? 0_px : cb_width - content_offset_width();
+
 	for(const auto& el : m_children)
 	{
 		const auto& c = el->src_el()->css();

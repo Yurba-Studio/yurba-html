@@ -3,7 +3,6 @@
 
 #include <atomic>
 #include <span>
-
 #include <algorithm>
 #include <map>
 #include <set>
@@ -17,7 +16,6 @@
 
 namespace yurba::html
 {
-
 	struct raw_declaration
 	{
 			using vector = std::vector<raw_declaration>;
@@ -305,7 +303,6 @@ namespace yurba::html
 			int current_layer_index() const;
 
 			void parse_nested_rules(const css_token_vector& parent, const raw_rule::vector& nested, const std::string& baseurl,
-
 			                        const std::shared_ptr<document>& doc, const media_query_list_list::ptr& media);
 
 			bool parse_style_rule(const raw_rule::ptr& rule, const std::string& baseurl, const std::shared_ptr<document>& doc,
@@ -343,7 +340,6 @@ namespace yurba::html
 		m_index.pending = true;
 		m_version = next_version();
 	}
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_STYLESHEET_H

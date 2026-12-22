@@ -49,6 +49,7 @@ namespace yurba::html
 
 			std::string unit = lowcase(tok.unit());
 			double v = tok.n.number;
+
 			if(unit == "deg")
 				out = v * pi / 180;
 			else if(unit == "rad")
@@ -156,6 +157,7 @@ namespace yurba::html
 
 				css_length tz;
 				if(args.size() == 3 && !tz.from_token(args[2], f_length)) return false;
+
 				if(args.size() > 1)
 				{
 					if(!parse_length(args[1], fn.ty)) return false;
@@ -169,6 +171,7 @@ namespace yurba::html
 			{
 				fn.kind = css_transform_function::k_translate;
 				if(!parse_length(args[0], fn.tx)) return false;
+
 				fn.ty = css_length(0, css_units_px);
 			}
 			else if(name == "translatey" && args.size() == 1)
@@ -198,6 +201,7 @@ namespace yurba::html
 			{
 				fn.kind = css_transform_function::k_scale;
 				if(!parse_number(args[0], fn.v[0])) return false;
+
 				fn.v[1] = 1;
 			}
 			else if(name == "scaley" && args.size() == 1)
@@ -210,7 +214,11 @@ namespace yurba::html
 			{
 				float sz;
 				if(!parse_number(args[0], sz)) return false;
-				continue;
+
+				// nothing to see in 2D, but it can turn the back side to the viewer (transform_linear_3d)
+				fn.kind = css_transform_function::k_scale;
+				fn.v[0] = 1;
+				fn.v[1] = 1;
 			}
 			else if((name == "rotate" || name == "rotatez") && args.size() == 1)
 			{
@@ -225,10 +233,34 @@ namespace yurba::html
 				float a;
 				if(!parse_number(args[0], x) || !parse_number(args[1], y) || !parse_number(args[2], z) || !parse_angle(args[3], a))
 					return false;
-				if(x != 0 || y != 0 || z == 0) continue;
 
-				fn.kind = css_transform_function::k_rotate;
-				fn.v[0] = z > 0 ? a : -a;
+				if(x == 0 && y == 0 && z == 0) continue;
+
+				if(x == 0 && y == 0)
+				{
+					fn.kind = css_transform_function::k_rotate;
+					fn.v[0] = z > 0 ? a : -a;
+				}
+				else if(z == 0 && (x == 0 || y == 0))
+				{
+					// as rotatex and rotatey
+					fn.kind = css_transform_function::k_scale;
+					fn.v[0] = y != 0 ? std::cos(a) : 1;
+					fn.v[1] = x != 0 ? std::cos(a) : 1;
+				}
+				else
+				{
+					float r[9];
+					transform_linear_3d({tok}, r);
+
+					fn.kind = css_transform_function::k_matrix;
+					fn.v[0] = r[0];
+					fn.v[1] = r[3];
+					fn.v[2] = r[1];
+					fn.v[3] = r[4];
+					fn.v[4] = 0;
+					fn.v[5] = 0;
+				}
 			}
 			else if((name == "rotatex" || name == "rotatey") && args.size() == 1)
 			{
@@ -252,6 +284,7 @@ namespace yurba::html
 			{
 				fn.kind = css_transform_function::k_skew;
 				if(!parse_angle(args[0], fn.v[0])) return false;
+
 				fn.v[1] = 0;
 			}
 			else if(name == "skewy" && args.size() == 1)
@@ -294,15 +327,18 @@ namespace yurba::html
 
 		const float identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 		std::copy(identity, identity + 9, out);
+
 		for(const auto& tok : tokens)
 		{
 			if(tok.type != CV_FUNCTION) continue;
 
 			std::string name = lowcase(tok.name());
 			std::vector<css_token> args = function_args(tok);
+
 			float f[9];
 			std::copy(identity, identity + 9, f);
 			float a = 0;
+
 			auto number = [&](size_t i, float& v)
 			{
 				return i < args.size() && parse_number(args[i], v);
@@ -313,6 +349,7 @@ namespace yurba::html
 			{
 				const float c = std::cos(a);
 				const float s = std::sin(a);
+
 				if(name == "rotatex")
 				{
 					f[4] = c;
@@ -354,6 +391,7 @@ namespace yurba::html
 				const float t = 1 - c;
 				const float r[9] = {t * x * x + c,     t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c,
 				                    t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c};
+
 				std::copy(r, r + 9, f);
 			}
 			else if(name == "matrix3d" && args.size() == 16)

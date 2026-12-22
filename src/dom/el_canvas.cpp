@@ -49,6 +49,7 @@ void yurba::html::el_canvas::draw(uint_ptr hdc, pixel_t x, pixel_t y, const posi
 	pos.x += x;
 	pos.y += y;
 	pos.round(device_pixel_ratio());
+
 	if(pos.does_intersect(clip) && pos.width > 0_px && pos.height > 0_px)
 	{
 		get_document()->container()->draw_canvas(hdc, m_canvas, pos);

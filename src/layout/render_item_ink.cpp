@@ -10,8 +10,10 @@
 static bool paints_nothing_itself(const yurba::html::render_item& ri)
 {
 	using namespace yurba::html;
+
 	const auto& el = ri.src_el();
 	const auto& c = ri.css();
+
 	if(!ri.is_visible()) return true;
 
 	if(!is_one_of(c.get_display(), display_block, display_flex, display_grid, display_inline_block, display_inline_flex,
@@ -108,6 +110,8 @@ struct yurba::html::render_item::ink_area
 
 		void add_glyphs();
 		void add_shadows();
+		void add_outline();
+		void add_text_shadows();
 		void add_marker();
 		bool add_children();
 		bool add_escaped(const render_item& from, pixel_t dx, pixel_t dy);
@@ -147,11 +151,47 @@ void yurba::html::render_item::ink_area::add_shadows()
 	}
 }
 
+void yurba::html::render_item::ink_area::add_outline()
+{
+	const auto& css = ri.css();
+	if(css.get_outline_style() == border_style_none || css.get_outline_width().val() <= 0) return;
+
+	// the focus ring of outline-style: auto is 3px whatever the width (html_tag::draw)
+	float width = css.get_outline_width().val();
+	if(css.get_outline_style() == outline_style_auto) width = std::max(width, 3.0f);
+
+	const pixel_t reach = static_cast<pixel_t>(std::max(0.0f, css.get_outline_offset().val()) + width) + 1_px;
+	for(const auto& bx : boxes())
+	{
+		add(position(bx.x - reach, bx.y - reach, bx.width + reach * 2_px, bx.height + reach * 2_px));
+	}
+}
+
+void yurba::html::render_item::ink_area::add_text_shadows()
+{
+	if(!ri.src_el()->is_text() && !is_inline) return;
+
+	for(const auto& sh : ri.css().get_text_shadows())
+	{
+		const pixel_t blur = sh.blur.calc_percent(0_px) * 3_px;
+		const pixel_t dx = sh.x.calc_percent(0_px);
+		const pixel_t dy = sh.y.calc_percent(0_px);
+		const pixel_t gy = ri.css().get_font_size() * 0.35f;
+		const pixel_t gx = ri.css().get_font_size() * 0.2f;
+
+		for(const auto& bx : boxes())
+		{
+			add(position(bx.x + dx - blur - gx, bx.y + dy - blur - gy, bx.width + (blur + gx) * 2_px, bx.height + (blur + gy) * 2_px));
+		}
+	}
+}
+
 void yurba::html::render_item::ink_area::add_marker()
 {
 	if(ri.css().get_display() != display_list_item) return;
 
 	pixel_t marker = ri.css().get_font_size() * 8_px;
+
 	position b = box;
 	b.x -= marker;
 	b.width += marker;
@@ -163,6 +203,7 @@ bool yurba::html::render_item::ink_area::add_children()
 {
 	bool clip_x = ri.css().overflow_clip_x();
 	bool clip_y = ri.css().overflow_clip_y();
+
 	if(!ri.clips_overflow() || is_inline || clip_x || clip_y)
 	{
 		bool clip_one = ri.clips_overflow() && !is_inline;
@@ -277,6 +318,7 @@ bool yurba::html::render_item::ink_area::note_escaping_children(render_item& ri)
 static bool relative_reach(const yurba::html::css_offsets& off, yurba::html::pixel_t& rel_dx, yurba::html::pixel_t& rel_dy)
 {
 	using namespace yurba::html;
+
 	bool known = true;
 
 	auto grow = [&](const css_length& l, pixel_t& d)
@@ -340,34 +382,8 @@ yurba::html::position yurba::html::render_item::self_ink_bounds(bool& unbounded)
 
 	area.add_glyphs();
 	area.add_shadows();
-
-	if(css().get_outline_style() != border_style_none && css().get_outline_width().val() > 0)
-	{
-		pixel_t grow = static_cast<pixel_t>(std::max(0.0f, css().get_outline_offset().val()) + css().get_outline_width().val()) + 1_px;
-		for(const auto& bx : area.boxes())
-		{
-			area.add(position(bx.x - grow, bx.y - grow, bx.width + grow * 2_px, bx.height + grow * 2_px));
-		}
-	}
-
-	if(src_el()->is_text() || area.is_inline)
-	{
-		for(const auto& sh : css().get_text_shadows())
-		{
-			pixel_t blur = sh.blur.calc_percent(0_px) * 3_px;
-			pixel_t dx = sh.x.calc_percent(0_px);
-			pixel_t dy = sh.y.calc_percent(0_px);
-			pixel_t gy = css().get_font_size() * 0.35f;
-			pixel_t gx = css().get_font_size() * 0.2f;
-
-			for(const auto& bx : area.boxes())
-			{
-				area.add(
-					position(bx.x + dx - blur - gx, bx.y + dy - blur - gy, bx.width + (blur + gx) * 2_px, bx.height + (blur + gy) * 2_px));
-			}
-		}
-	}
-
+	area.add_outline();
+	area.add_text_shadows();
 	area.add_marker();
 
 	// antialiased edges can cover one more pixel
@@ -382,6 +398,7 @@ yurba::html::position yurba::html::render_item::self_ink_bounds(bool& unbounded)
 yurba::html::position yurba::html::render_item::ink_bounds(bool local)
 {
 	int generation = src_el()->get_document()->paint_generation();
+
 	if(m_text_leaf)
 	{
 		// cheap to compute, and there's one such item per word: nothing is kept
@@ -466,6 +483,8 @@ void yurba::html::render_item::compute_ink(position& out, position& out_local)
 	ink_area area(*this);
 	area.add_glyphs();
 	area.add_shadows();
+	area.add_outline();
+	area.add_text_shadows();
 	area.add_marker();
 
 	const bool escaping = m_ink_abs && !contains_absolute() && clips_overflow() && !is_inline;
@@ -567,6 +586,7 @@ void yurba::html::render_item::painted_bounds(position& acc, bool& any, pixel_t 
 		if(!c.get_transform().empty() && !host_effects)
 		{
 			position bb = box;
+
 			double ox = (double) (float) (bb.x + c.get_transform_origin_x().calc_percent(bb.width));
 			double oy = (double) (float) (bb.y + c.get_transform_origin_y().calc_percent(bb.height));
 			transform_matrix m = transform_matrix::translate(ox, oy) * transform_to_matrix(c.get_transform(), bb.width, bb.height) *
@@ -601,10 +621,12 @@ void yurba::html::render_item::painted_bounds(position& acc, bool& any, pixel_t 
 	if(is_visible())
 	{
 		const auto& bd = c.get_borders();
+
 		bool bord = (bd.left.width.val() > 0 && bd.left.style > border_style_hidden) ||
 		            (bd.right.width.val() > 0 && bd.right.style > border_style_hidden) ||
 		            (bd.top.width.val() > 0 && bd.top.style > border_style_hidden) ||
 		            (bd.bottom.width.val() > 0 && bd.bottom.style > border_style_hidden);
+
 		bool paints = src_el()->is_replaced() || (src_el()->is_text() && !is_white_space()) || bord || !c.get_bg().is_empty() ||
 		              !c.get_box_shadows().empty() || (c.get_outline_style() > border_style_hidden && c.get_outline_width().val() > 0) ||
 		              is_one_of(src_el()->tag(), _input_, _select_, _textarea_, _button_);
@@ -613,6 +635,7 @@ void yurba::html::render_item::painted_bounds(position& acc, bool& any, pixel_t 
 		{
 			position b = box;
 			pixel_t e = (!c.get_box_shadows().empty() || c.get_outline_style() > border_style_hidden) ? 32_px : 0_px;
+
 			b.x -= e;
 			b.y -= e;
 			b.width += e * 2_px;

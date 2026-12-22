@@ -19,6 +19,7 @@ bool yurba::html::el_media::is_video() const
 void yurba::html::el_media::set_player(std::shared_ptr<media_player> player)
 {
 	m_player = std::move(player);
+
 	if(!m_player)
 		m_composited = false;
 	else if(auto doc = get_document())
@@ -153,6 +154,7 @@ void yurba::html::el_media::draw(uint_ptr hdc, pixel_t x, pixel_t y, const posit
 	pos.x += x;
 	pos.y += y;
 	pos.round(device_pixel_ratio());
+
 	if(!pos.does_intersect(clip) || pos.width <= 0_px || pos.height <= 0_px) return;
 
 	bool controls = get_attr("controls") != nullptr;
@@ -256,8 +258,10 @@ namespace
 	std::string clock(double t)
 	{
 		if(!(t >= 0) || t > 1e7) t = 0;
+
 		long s = static_cast<long>(t);
 		char buf[32];
+
 		if(s >= 3600)
 			snprintf(buf, sizeof(buf), "%ld:%02ld:%02ld", s / 3600, (s / 60) % 60, s % 60);
 		else
@@ -304,6 +308,7 @@ void yurba::html::el_media::draw_controls(uint_ptr hdc, const position& pos)
 	auto image = [&](const std::string& url, const position& box)
 	{
 		container->load_image(url.c_str(), nullptr, true);
+
 		background_layer layer;
 		layer.border_box = layer.clip_box = layer.origin_box = box;
 		layer.repeat = background_repeat_no_repeat;
@@ -390,6 +395,7 @@ void yurba::html::el_media::draw_controls(uint_ptr hdc, const position& pos)
 
 	pixel_t row = pos.bottom() - 18_px;
 	image(icon(toggle, false), position(pos.x + 10_px, row - 12_px, 24_px, 24_px));
+
 	if(pos.width >= 160_px)
 		container->draw_text(hdc, time.c_str(), font, ink, position(pos.x + 44_px, row - fm.height / 2, 120_px, fm.height));
 

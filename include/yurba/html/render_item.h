@@ -87,10 +87,7 @@ namespace yurba::html
 					pixel_t top;
 			};
 
-			// parts of an inline box split around a block
 			bool m_anchored = false;
-			// scrollbar room, part of bx().m_padding
-			// fx().m_sb_vl: the left part of fx().m_sb_v; fx().m_sb_vw: the bar itself
 			bool m_promoted = false;
 			// under a positioned box too tall for a layer: drawn with the content, not as a layer (document::overlay_boxes)
 			bool m_overlay_blocked = false;
@@ -131,7 +128,6 @@ namespace yurba::html
 			bool m_dmg_overlay = false;
 			bool m_dmg_hidden = false;
 
-			// empty when there are too many children; the whole subtree is repainted then
 			struct dmg_kid
 			{
 					const element* el;
@@ -214,7 +210,6 @@ namespace yurba::html
 					}
 			};
 
-			// allocated on first write, so text items (one per word) don't carry it
 			// what calc_document_size found for a large subtree, for these inputs and m_pos
 			struct doc_extent
 			{
@@ -236,9 +231,20 @@ namespace yurba::html
 					int generation = 0;
 			};
 
+			// A fixed box whose containing block is an ancestor with a transform: m_pos is still in viewport coordinates,
+			// those of the viewport as it was scrolled at the layout. The box scrolls with the page from there.
+			struct held_position
+			{
+					bool held = false;
+					pixel_t left = 0_px;
+					pixel_t top = 0_px;
+			};
+
+			// allocated on first write, so text items (one per word) don't carry it
 			struct cold_state
 			{
 					static_render static_pos;
+					held_position held;
 					doc_extent extent;
 					subtree_placed subtree;
 					placement_key placed;
@@ -413,6 +419,7 @@ namespace yurba::html
 					ri->m_ext_dirty = true;
 					ri->m_place_mod = s_place_clock.load(std::memory_order_relaxed);
 					ri->fx_set(&flow_part::m_balance_valid, false);
+
 					if(ri->m_cold)
 					{
 						ri->m_cold->measure.clear();
@@ -468,6 +475,7 @@ namespace yurba::html
 			{
 				pixel_t moved = fx().m_scroll_view ? fx().m_scroll_view->h_scroll(dx) : 0_px;
 				if(moved != 0_px) scrolled();
+
 				return moved;
 			}
 
@@ -475,6 +483,7 @@ namespace yurba::html
 			{
 				pixel_t moved = fx().m_scroll_view ? fx().m_scroll_view->v_scroll(dy) : 0_px;
 				if(moved != 0_px) scrolled();
+
 				return moved;
 			}
 
@@ -573,6 +582,7 @@ namespace yurba::html
 				{
 					return bx().m_margins.left + bx().m_borders.left + bx().m_padding.left;
 				}
+
 				return bx().m_margins.left;
 			}
 
@@ -582,6 +592,7 @@ namespace yurba::html
 				{
 					return bx().m_margins.right + bx().m_borders.right + bx().m_padding.right;
 				}
+
 				return bx().m_margins.right;
 			}
 
@@ -593,6 +604,7 @@ namespace yurba::html
 				{
 					return bx().m_margins.top + bx().m_borders.top + bx().m_padding.top;
 				}
+
 				return bx().m_margins.top;
 			}
 
@@ -602,6 +614,7 @@ namespace yurba::html
 				{
 					return bx().m_margins.bottom + bx().m_borders.bottom + bx().m_padding.bottom;
 				}
+
 				return bx().m_margins.bottom;
 			}
 
@@ -613,6 +626,7 @@ namespace yurba::html
 				{
 					return bx().m_padding.left + bx().m_borders.left;
 				}
+
 				return fx().m_sb_vl;
 			}
 
@@ -622,6 +636,7 @@ namespace yurba::html
 				{
 					return bx().m_padding.right + bx().m_borders.right;
 				}
+
 				// a scrollbar takes its room from the content box
 				return fx().m_sb_v - fx().m_sb_vl;
 			}
@@ -634,6 +649,7 @@ namespace yurba::html
 				{
 					return bx().m_padding.top + bx().m_borders.top;
 				}
+
 				return 0_px;
 			}
 
@@ -643,6 +659,7 @@ namespace yurba::html
 				{
 					return bx().m_padding.bottom + bx().m_borders.bottom;
 				}
+
 				return fx().m_sb_h;
 			}
 
@@ -701,6 +718,7 @@ namespace yurba::html
 				const element* el = src_el().get();
 				while(el->is_anonymous() && el->parent())
 					el = el->parent().get();
+
 				return el->css().get_visibility() == visibility_visible;
 			}
 
@@ -772,6 +790,7 @@ namespace yurba::html
 			{
 				// the top layer is ordered by when elements were shown
 				if(src_el()->top_layer_box()) return INT_MAX;
+
 				return src_el()->is_positioned() || is_z_index_item() ? src_el()->css().get_z_index() : 0;
 			}
 
@@ -782,6 +801,7 @@ namespace yurba::html
 				auto position = src_el()->css().get_position();
 				if(position == element_position_fixed || position == element_position_sticky) return true;
 				if(src_el()->css().contains_layout() || src_el()->css().extra_stacking_context()) return true;
+
 				return (src_el()->is_positioned() && !src_el()->css().is_z_index_auto()) || is_z_index_item();
 			}
 
@@ -802,7 +822,9 @@ namespace yurba::html
 			struct z_passes;
 			std::shared_ptr<z_passes> z_pass(int zindex, bool tree_order, const z_pass_list*& list);
 			void draw_layer(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip);
-			void draw_layer_content(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, bool masked);
+			void draw_layer_content(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip);
+			void set_clip_path(pixel_t x, pixel_t y);
+			void draw_mask(uint_ptr hdc, pixel_t x, pixel_t y);
 			// m_pos coordinates, shadows and transforms included
 			position ink_bounds(bool local = false);
 			bool in_flow_cacheable() const;
@@ -934,17 +956,15 @@ namespace yurba::html
 					bool operator==(const margin_strut& o) const { return pos == o.pos && neg == o.neg; }
 			};
 
-			// margins adjoining the bottom margin edge, set by the block's layout
 			bool m_clamp_ellipsis = false;
 			bool m_clamp_hidden = false;
+
 			// margins adjoining the top margin edge, known before layout
 			virtual margin_strut top_strut(pixel_t cb_width);
 			virtual bool predict_empty(pixel_t cb_width);
 			virtual margin_strut through_strut(pixel_t cb_width);
 			bool margins_adjoin_children(bool top, const containing_block_context* self_size = nullptr) const;
 
-			// before children's margins collapse into it
-			// set by the parent before layout
 			// per layout pass; without it a deep chain of empty boxes takes quadratic time
 			struct pass_memo
 			{
@@ -1012,6 +1032,9 @@ namespace yurba::html
 			pixel_t calc_auto_margins(pixel_t parent_width); // returns left margin
 
 			virtual std::shared_ptr<render_item> init();
+
+			// the tree is made anew without this item: styles that layout changed in the elements go back
+			virtual void before_rebuild() {}
 
 			virtual void apply_vertical_align() {}
 
@@ -1115,7 +1138,6 @@ namespace yurba::html
 					std::vector<multicol_set> sets;
 			};
 
-			// during a multicol layout, 0 otherwise
 			// without balance, the last set fills up to max_height
 			void layout_columns(pixel_t content_height, int count, pixel_t width, pixel_t gap, pixel_t max_height, bool balance);
 			// picks the part a little below the top: an inline box's top may be above its line
@@ -1157,6 +1179,10 @@ namespace yurba::html
 			position get_placement(bool sticky = true) const;
 			// box in this item's coordinates, like m_pos
 			position placement_of(position box, bool sticky = true) const;
+			// of a fixed box: the document position its m_pos starts from
+			void fixed_origin(pixel_t& x, pixel_t& y) const;
+			// of a fixed box: how far it has scrolled in the viewport since its layout, 0 unless an ancestor holds it
+			void fixed_shift(pixel_t& x, pixel_t& y) const;
 			position border_box_placement(bool sticky = true) const;
 			void sticky_offset(pixel_t& dx, pixel_t& dy) const;
 
@@ -1220,6 +1246,8 @@ namespace yurba::html
 
 					std::vector<std::shared_ptr<render_item>> m_positioned;
 					std::shared_ptr<scroll_view> m_scroll_view;
+
+					// scrollbar room, part of the padding; m_sb_vl: the left part of m_sb_v, m_sb_vw: the bar itself
 					pixel_t m_sb_v = 0_px;
 					pixel_t m_sb_h = 0_px;
 					pixel_t m_sb_vl = 0_px;
@@ -1252,9 +1280,12 @@ namespace yurba::html
 					pixel_t m_vlog_width = 0;
 					pixel_t m_vlog_height = 0;
 
+					// margins adjoining the bottom margin edge, set by the block's layout
 					margin_strut m_bottom_strut;
 					bool m_collapsed_through = false;
+					// before children's margins collapse into it
 					pixel_t m_own_margin_top = 0_px;
+					// set by the parent before layout
 					bool m_floats_before = false;
 					pass_memo m_strut_memo;
 					pass_memo m_empty_memo;
@@ -1262,6 +1293,7 @@ namespace yurba::html
 
 					std::shared_ptr<multicol_layout> m_multicol;
 					bool m_drawing_column = false;
+					// during a multicol layout, 0 otherwise
 					pixel_t m_span_width = 0_px;
 
 					pixel_t m_dmg_scroll_x = 0_px;
@@ -1273,6 +1305,7 @@ namespace yurba::html
 			// children, margin collapsing, columns and vertical flows are in m_flow (fx(), fxw(), fx_set()).
 			struct box_part
 			{
+					// parts of an inline box split around a block
 					bool m_no_start_edge = false;
 					bool m_no_end_edge = false;
 					margins m_margins = {};
@@ -1280,6 +1313,7 @@ namespace yurba::html
 					margins m_borders = {};
 
 					size_t m_dmg_children = 0;
+					// empty when there are too many children; the whole subtree is repainted then
 					std::vector<dmg_kid> m_dmg_kids;
 
 					// an inline box's boxes, one per line
@@ -1324,6 +1358,7 @@ namespace yurba::html
 
 			bool has_flow() const { return m_box && m_box->m_flow; }
 
+			// fx_set and bx_set: a write that leaves a missing part missing when the value is the default one
 			template<class T, class V>
 			void fx_set(T flow_part::* field, const V& value)
 			{
@@ -1331,7 +1366,6 @@ namespace yurba::html
 				fxw().*field = T(value);
 			}
 
-			// a write that leaves a missing part missing when the value is the default one
 			template<class T, class V>
 			void bx_set(T box_part::* field, const V& value)
 			{
@@ -1347,6 +1381,7 @@ namespace yurba::html
 			position dmg_tree() const
 			{
 				if(m_text_leaf) return m_dmg_hidden ? position() : m_dmg_self;
+
 				return bx().m_dmg_tree;
 			}
 

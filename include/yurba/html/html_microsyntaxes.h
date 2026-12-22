@@ -5,7 +5,6 @@
 
 namespace yurba::html
 {
-
 	bool html_parse_integer(const std::string& str, int& val);
 	bool html_parse_non_negative_integer(const std::string& str, int& val);
 
@@ -17,7 +16,6 @@ namespace yurba::html
 
 	bool html_parse_dimension_value(const std::string& str, float& val, html_dimension_type& type);
 	bool html_parse_nonzero_dimension_value(const std::string& str, float& val, html_dimension_type& type);
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_HTML_MICROSYNTAXES_H

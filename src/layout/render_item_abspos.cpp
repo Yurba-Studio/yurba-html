@@ -21,6 +21,7 @@ namespace yurba::html
 		auto back = [&](margins& x)
 		{
 			margins ph = x;
+
 			if(ri->fx().m_vertical > 0)
 			{
 				x.top = ph.right;
@@ -141,6 +142,7 @@ namespace yurba::html
 			for(ri = ri->parent(); ri && ri->src_el()->css().get_display() == display_inline; ri = ri->parent())
 			{
 			}
+
 			return ri;
 		}
 
@@ -197,6 +199,7 @@ namespace yurba::html
 		pixel_t el_x = 0_px;
 		pixel_t el_y = 0_px;
 		if(!blocks.empty()) origin(el, el_x, el_y);
+
 		for(const auto& ri : blocks)
 		{
 			pixel_t x;
@@ -209,6 +212,7 @@ namespace yurba::html
 			box.x = x - el_x;
 			box.y += y - el_y;
 			if(auto line = holder(ri)) box.width = line->m_pos.width;
+
 			fragments.add(box);
 		}
 
@@ -267,6 +271,7 @@ namespace yurba::html
 			// overflow-y: scroll box sat under its scrollbar and made it scroll sideways
 			cb = position(owner.fx().m_sb_vl, 0_px, owner.m_pos.width + owner.bx().m_padding.width() - owner.fx().m_sb_v,
 			              owner.m_pos.height + owner.bx().m_padding.height() - owner.fx().m_sb_h);
+
 			position area;
 			if(owner.containing_block_area(el, area))
 			{
@@ -299,6 +304,7 @@ namespace yurba::html
 		auto doc_ptr = owner.src_el()->get_document();
 		key.valid = true;
 		key.generation = doc_ptr->layout_generation();
+
 		if(auto tag = el->src_el()->as_html_tag()) key.epoch = tag->style_epoch();
 
 		auto par0 = el->parent();
@@ -314,6 +320,7 @@ namespace yurba::html
 		key.off_y = off_y;
 		key.static_x = el->cold_or_empty().static_pos.x;
 		key.static_y = el->cold_or_empty().static_pos.y;
+
 		if(!fixed_vp)
 		{
 			for(auto p = el->parent(); p && p.get() != &owner; p = p->parent())
@@ -404,6 +411,7 @@ namespace yurba::html
 	void render_item::abspos::align_in_grid(const css_properties& pc, int self_v)
 	{
 		int self_h = (css().get_justify_self() & 0xFF) == flex_align_items_auto ? pc.get_justify_items() : css().get_justify_self();
+
 		spot.ah = start_if_normal(align_of(self_h));
 		spot.av = start_if_normal(align_of(self_v));
 
@@ -414,6 +422,7 @@ namespace yurba::html
 
 		spot.safe_h = safe_of(self_h);
 		spot.safe_v = safe_of(self_v);
+
 		if(pc.get_direction() == direction_rtl && !is_one_of(self_h & 0xFF, flex_align_items_left, flex_align_items_right) && spot.ah != 1)
 		{
 			spot.ah = 2 - spot.ah;
@@ -452,6 +461,7 @@ namespace yurba::html
 	{
 		bool row = is_one_of(pc.get_flex_direction(), flex_direction_row, flex_direction_row_reverse);
 		bool reverse = is_one_of(pc.get_flex_direction(), flex_direction_row_reverse, flex_direction_column_reverse);
+
 		const int main = flex_main_align(pc, reverse);
 
 		int cross = start_if_normal(align_of(self_v));
@@ -506,6 +516,7 @@ namespace yurba::html
 		bool me_auto = a.margin_end.is_predefined();
 		const bool unsafe = (a.self & flex_align_items_unsafe) != 0;
 		const int self = align_of(a.self);
+
 		const axis_range range = range_of(a);
 		int align = range.align;
 
@@ -515,8 +526,10 @@ namespace yurba::html
 
 		// a table doesn't stretch: it's as big as its content
 		bool stretch = !s_auto && !e_auto && self >= 3 && !is_one_of(css().get_display(), display_table, display_inline_table);
+
 		axis_result r;
 		r.box = a.inline_axis ? width_of(imcb - m0 - m1, stretch) : height_of(imcb - m0 - m1, stretch);
+
 		r.m_start = m0;
 		r.m_end = m1;
 
@@ -579,6 +592,7 @@ namespace yurba::html
 	{
 		const css_length& el_width = css().get_width();
 		pixel_t content;
+
 		if(replaced)
 		{
 			el->render(0_px, 0_px, cbc, nullptr);
@@ -614,6 +628,7 @@ namespace yurba::html
 		{
 			pixel_t mb = std::max(avail, 0_px) + el->bx().m_margins.width();
 			rendered_width rw = el->render(0_px, 0_px, cbc.new_width(mb), nullptr);
+
 			pixel_t t = std::min(std::max(rw.min_width, el->width()), rw.natural_width);
 			if(el_width.is_predefined() && el_width.predef() == width_min_content)
 				t = rw.min_width;
@@ -645,6 +660,7 @@ namespace yurba::html
 	{
 		const css_length& el_height = css().get_height();
 		pixel_t content;
+
 		if(is_stretch(el_height))
 		{
 			content = avail - bp_h;
@@ -689,6 +705,7 @@ namespace yurba::html
 
 		j_self = css().get_justify_self();
 		a_self = css().get_flex_align_self();
+
 		keep_x0 = cb.x;
 		keep_x1 = cb.x + cb.width;
 		keep_y0 = cb.y;
@@ -709,6 +726,7 @@ namespace yurba::html
 		                                   containing_block_context::size_mode_exact_height)
 				: cbc.new_width(content_w + el->box_sizing_width(),
 		                        containing_block_context::size_mode_exact_width | containing_block_context::size_mode_used_width);
+
 		c.percent_base = cb.width;
 		el->render(0_px, 0_px, c, nullptr, true);
 	}
@@ -772,6 +790,7 @@ namespace yurba::html
 		if(lr_flow && offsets.top.is_predefined() && offsets.bottom.is_predefined())
 		{
 			auto par_ri = el->parent();
+
 			const pixel_t height = par_ri.get() == &owner ? owner.m_pos.height : par_ri ? par_ri->m_pos.height : owner.m_pos.height;
 			v.pos = off_y + height - el->cold_or_empty().static_pos.y - (v.box + v.m_start + v.m_end);
 		}
@@ -805,7 +824,14 @@ namespace yurba::html
 		el->m_pos.y = v.pos + el->content_offset_top();
 
 		if(lr_flow) el->flip_block_axis();
-		if(el_position == element_position_fixed && !fixed_vp)
+
+		const bool held = el_position == element_position_fixed && !fixed_vp;
+		if(held)
+			el->cold().held = {true, view_port.left(), view_port.top()};
+		else if(el->m_cold)
+			el->m_cold->held.held = false;
+
+		if(held)
 		{
 			// fixed box under a transform: add owner's padding box origin in the viewport
 			position here = owner.get_placement();
@@ -835,9 +861,11 @@ namespace yurba::html
 		bool force_hidden = false;
 		const int visibility = css().get_position_visibility();
 		const auto& anchor_name = css().get_position_anchor();
+
 		if(has_default)
 		{
 			auto anchor = implicit_anchor ? implicit_anchor : owner.src_el()->get_document()->find_anchor(anchor_name, el->src_el().get());
+
 			if(anchor && (visibility & position_visibility_anchors_visible))
 			{
 				auto anchor_ri = anchor->get_render_item();
@@ -852,6 +880,7 @@ namespace yurba::html
 		}
 
 		if(default_missing && (visibility & position_visibility_anchors_valid)) force_hidden = true;
+
 		if(!force_hidden && (visibility & position_visibility_no_overflow))
 		{
 			auto inset = [](const css_length& l, pixel_t size)
@@ -884,6 +913,7 @@ namespace yurba::html
 
 		// solved again below; a box that leaves early isn't kept by an old key
 		if(el->m_cold) el->m_cold->placed.valid = false;
+
 		s_place_stats[1]++;
 
 		cbc.width = containing_block_context::typed_pixel(cb.width, containing_block_context::cbc_value_type_absolute);
@@ -901,6 +931,7 @@ namespace yurba::html
 
 		// without position-anchor, the button that showed a popover is its anchor
 		if(css().get_position_anchor().empty()) implicit_anchor = owner.src_el()->get_document()->popover_invoker(el->src_el());
+
 		has_default = implicit_anchor || !css().get_position_anchor().empty();
 
 		const calc_expr::anchor_resolver resolver = [this](const calc_expr& e, float& out)

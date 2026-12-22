@@ -10,9 +10,8 @@ namespace yurba::html
 	namespace
 	{
 		// Writes a group's field only when the value differs: a write copies a shared group (style_group::w), and
-		// share_groups drops the copy again when it ends up the same. compute_flex wrote justify-items and justify-self
-		// of every element, so each restyle made and freed a ~250-byte grid group per element (on Reddit the busiest
-		// allocation of that size, and with the freed ones between live render items, half-empty heap pages).
+		// share_groups drops the copy again when it ends up the same. Without the check each restyle made and freed a
+		// ~250-byte grid group per element, which left half-empty heap pages.
 		template<class T, class V, class X>
 		void set_group(style_group<T>& group, V T::* member, X&& value)
 		{
@@ -36,6 +35,7 @@ namespace yurba::html
 
 		m_flex_align_items =
 			static_cast<flex_align_items>(el->get_property<int>(_align_items_, false, flex_align_items_normal, offset(m_flex_align_items)));
+
 		int align_content = el->get_property<int>(_align_content_, false, flex_align_content_stretch, offset(m_flex_align_content));
 		m_align_content_safe = (align_content & content_position_safe) != 0;
 		m_flex_align_content = static_cast<flex_align_content>(align_content & ~content_position_safe);
@@ -59,6 +59,7 @@ namespace yurba::html
 				                                             flex_justify_content_center, flex_justify_content_space_between};
 				static const flex_align_items aligns[] = {flex_align_items_stretch, flex_align_items_flex_start, flex_align_items_flex_end,
 				                                          flex_align_items_center, flex_align_items_baseline};
+
 				m_flex_justify_content = packs[std::clamp(pack, 0, 3)];
 				m_flex_align_items = aligns[std::clamp(align, 0, 4)];
 			}
@@ -71,6 +72,7 @@ namespace yurba::html
 			m_column_gap_normal = m_column_gap.is_predefined();
 			if(m_row_gap.is_predefined()) m_row_gap = 0;
 			if(m_column_gap.is_predefined()) m_column_gap = 0;
+
 			doc->cvt_units(m_row_gap, g_text().m_font_metrics, 0_px);
 			doc->cvt_units(m_column_gap, g_text().m_font_metrics, 0_px);
 		}
@@ -79,6 +81,7 @@ namespace yurba::html
 	void css_properties::compute_grid_container(const html_tag* el)
 	{
 		static const css_token_vector empty;
+
 		set_group(m_grid, &style_grid::m_grid_template_columns,
 		          el->get_property<css_token_vector>(_grid_template_columns_, false, empty, goffset(grid, m_grid_template_columns)));
 		set_group(m_grid, &style_grid::m_grid_template_rows,
@@ -132,12 +135,14 @@ namespace yurba::html
 		set_group(m_grid, &style_grid::m_justify_self,
 		          static_cast<flex_align_items>(
 					  el->get_property<int>(_justify_self_, false, flex_align_items_auto, goffset(grid, m_justify_self))));
+
 		m_flex_align_self =
 			static_cast<flex_align_items>(el->get_property<int>(_align_self_, false, flex_align_items_auto, offset(m_flex_align_self)));
 
 		auto parent = el->parent();
 		while(parent && parent->css().m_display == display_contents)
 			parent = parent->parent();
+
 		bool parent_is_grid = parent && (parent->css().m_display == display_grid || parent->css().m_display == display_inline_grid);
 		if(parent_is_grid)
 		{
@@ -209,6 +214,7 @@ namespace yurba::html
 			for(const auto& t : g_rare().m_anchor_tokens[3])
 			{
 				if(t.type != IDENT) continue;
+
 				if(t.ident() == "anchor-valid" || t.ident() == "anchors-valid")
 					g_rare().m_position_visibility |= position_visibility_anchors_valid;
 				else if(t.ident() == "anchor-visible" || t.ident() == "anchors-visible")
@@ -267,6 +273,7 @@ namespace yurba::html
 	void css_properties::compute_position_area()
 	{
 		g_rare().m_position_area_x = g_rare().m_position_area_y = 0;
+
 		std::vector<std::string> kw;
 		for(const auto& t : g_rare().m_anchor_tokens[2])
 		{

@@ -266,7 +266,7 @@ namespace yurba::html
 			bool flush_fresh();
 			void subst_custom_vars(const html_tag* el, var_subst& ctx);
 			void subst_property_vars(const html_tag* el, var_subst& ctx);
-			void drop_longhands(string_id shorthand, int order);
+			void drop_longhands(string_id shorthand, const property_value& declared);
 
 			static const props_map& no_props()
 			{
@@ -277,6 +277,7 @@ namespace yurba::html
 			const props_map& props() const
 			{
 				if(!m_queue.empty()) flush();
+
 				return m_props ? *m_props : no_props();
 			}
 
@@ -316,6 +317,7 @@ namespace yurba::html
 			void restamp_cascade(int rank)
 			{
 				m_cascade_rank = rank;
+
 				for(auto& prop : props())
 					prop.second.m_cascade = rank;
 			}
@@ -411,6 +413,7 @@ namespace yurba::html
 			build_state state() const
 			{
 				if(!m_queue.empty()) flush();
+
 				return {m_order_counter, m_has_logical, m_has_vars};
 			}
 
@@ -445,6 +448,7 @@ namespace yurba::html
 			void rehome()
 			{
 				if(!m_queue.empty()) flush();
+
 				if(m_props) m_props = std::make_shared<props_map>(*m_props);
 				if(m_ua_values) m_ua_values = std::make_shared<props_map>(*m_ua_values);
 			}
@@ -518,6 +522,7 @@ namespace yurba::html
 				for(const auto& p : props())
 				{
 					if(!p.second.template is<css_token_vector>()) continue;
+
 					const std::string& n = _s(p.first);
 					if(n.size() > 2 && n[0] == '-' && n[1] == '-') f(p.first, p.second.template get<css_token_vector>());
 				}
@@ -641,7 +646,6 @@ namespace yurba::html
 		val = static_cast<Enum>(first_keyword_value + *idx);
 		return true;
 	}
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_STYLE_H

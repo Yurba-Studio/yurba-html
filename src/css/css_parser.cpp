@@ -4,7 +4,6 @@
 
 namespace yurba::html
 {
-
 	void filter_code_points(std::string& input)
 	{
 		const char* xFFFD = "\xEF\xBF\xBD";
@@ -60,6 +59,7 @@ namespace yurba::html
 	{
 		const auto* p = reinterpret_cast<const unsigned char*>(s.data());
 		const auto* end = p + s.size();
+
 		if(s.size() >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) return false;
 
 		while(p < end)
@@ -90,6 +90,7 @@ namespace yurba::html
 			}
 			else
 				return false;
+
 			if(end - p < len) return false;
 			if(p[1] < lo || p[1] > hi) return false;
 
@@ -261,13 +262,16 @@ namespace yurba::html
 	bool css_parser::pull()
 	{
 		if(!m_source) return false;
+
 		if(m_tokens.size() > 1)
 		{
 			m_tokens.front() = std::move(m_tokens.back());
 			m_tokens.erase(m_tokens.begin() + 1, m_tokens.end());
 			m_index = 1;
 		}
+
 		if(m_tokens.capacity() < 257) m_tokens.reserve(257);
+
 		for(int i = 0; i < 256; i++)
 		{
 			css_token token = m_source->next();
@@ -292,6 +296,7 @@ namespace yurba::html
 		out.reserve(m_stack.size() - from);
 		for(size_t i = from; i < m_stack.size(); i++)
 			out.push_back(std::move(m_stack[i]));
+
 		m_stack.erase(m_stack.begin() + static_cast<std::ptrdiff_t>(from), m_stack.end());
 		return out;
 	}
@@ -305,6 +310,7 @@ namespace yurba::html
 
 		const size_t at = out.size();
 		append_reparse_repr(out, first, last);
+
 		size_t text = out.find_first_not_of(whitespace, at);
 		if(text == std::string::npos)
 		{
@@ -336,6 +342,7 @@ namespace yurba::html
 		int i = m_index;
 		while(i < end && m_tokens[i].type == WHITESPACE)
 			i++;
+
 		if(i == end || m_tokens[i].ch != ':')
 		{
 			css_parse_error("consume_declaration: ':' not found");
@@ -344,6 +351,7 @@ namespace yurba::html
 		}
 
 		i++;
+
 		int b = i;
 		int e = end;
 		while(b < e && m_tokens[b].type == WHITESPACE)
@@ -547,6 +555,7 @@ namespace yurba::html
 		{
 			const css_token& token = next_token();
 			if(token.type == EOF) break;
+
 			if(token.type == closers.back())
 				closers.pop_back();
 			else if(token.type == '{' || token.type == '[' || token.type == '(')
@@ -736,6 +745,7 @@ namespace yurba::html
 			int k = index;
 			while(k < static_cast<int>(tokens.size()) && tokens[k].type == WHITESPACE)
 				k++;
+
 			if(k < static_cast<int>(tokens.size()) && tokens[k].type == ':')
 			{
 				int others = 0;
@@ -777,6 +787,7 @@ namespace yurba::html
 
 		for(auto& t : temp)
 			nd->block.value.push_back(std::move(t));
+
 		nd->block.value.push_back(css_token((css_token_type) ';'));
 	}
 
@@ -785,6 +796,7 @@ namespace yurba::html
 	{
 		raw_declaration decl;
 		decl.name = std::move(m_tokens[m_index - 1].name());
+
 		while(peek_token().type == ' ')
 		{
 			next_token();
@@ -823,6 +835,7 @@ namespace yurba::html
 
 		auto& value = decl.value;
 		trim_whitespace(value); // the spec trims only trailing whitespace here
+
 		if(at(value, -1).ident() == "important" && at(value, -2).ch == '!')
 		{
 			remove(value, -2, 2);
@@ -830,6 +843,7 @@ namespace yurba::html
 		}
 
 		trim_whitespace(value);
+
 		if(packed)
 			append_packed(*packed, decl.name, value.data(), value.data() + value.size(), decl.important);
 		else
@@ -844,8 +858,10 @@ namespace yurba::html
 			size_t semicolons = 0;
 			for(const auto& t : m_tokens)
 				semicolons += t.type == ';';
+
 			decls.reserve(decls.size() + semicolons + 1);
 		}
+
 		while(true)
 		{
 			const css_token& token = next_token();

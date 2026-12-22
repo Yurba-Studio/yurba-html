@@ -31,16 +31,25 @@ namespace yurba::html
 
 		std::string format_number(float value);
 		bool is_foreign_object(const element::ptr& el);
+
 		// children that only define what others use
 		bool svg_definitions(const element::ptr& el);
+
 		// The SVG's elements in preorder, which indexes them for the pictures. A foreignObject's HTML is not in it.
 		void number_svg(const element::ptr& el, size_t& next, std::vector<std::pair<size_t, std::weak_ptr<element>>>* foreign,
 		                std::vector<std::weak_ptr<element>>* order);
+
+		// the attribute's name in the markup, "" to leave it out; buf holds it when it is not the key
+		const std::string& svg_attribute_name(const std::string& key, std::string& buf);
+
 		// false: leave the attribute as it is; true with an empty out: invalid at computed-value time, so left out
 		bool svg_var_attribute(const element::ptr& el, const std::string& name, const std::string& value, std::string& out);
+
 		// the SVG is drawn from markup, so CSS rules are written into style attributes
 		std::string svg_css_declarations(const element::ptr& el);
+
 		void escape_attribute(const std::string& str, std::string& out);
+
 		// starts: where each element's tag begins in out
 		void serialize_svg_element(const element::ptr& el, std::string& out, std::set<std::string>& ids, document* doc, bool root,
 		                           std::vector<std::pair<size_t, element*>>* starts = nullptr);
@@ -61,9 +70,11 @@ namespace yurba::html
 			// preorder indexes of the elements it draws
 			size_t lo = 0;
 			size_t hi = 0;
+
 			std::string key; // pictures of the same key and range are the same
 			std::shared_ptr<svg_picture> picture;
 			bool draws = false;
+
 			// the elements built into it by preorder index, sorted; handles into picture->doc, used under its lock
 			std::vector<std::pair<size_t, yurba::svg::Element>> elements;
 	};

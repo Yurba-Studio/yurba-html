@@ -120,6 +120,7 @@ namespace yurba::html
 				text_run run;
 				run.el = el;
 				el->get_text(run.text);
+
 				if(run.text.empty()) return;
 
 				run.font = parent->css().get_font();
@@ -294,6 +295,7 @@ namespace yurba::html
 		{
 			const auto* p = reinterpret_cast<const unsigned char*>(s.data()) + pos;
 			const size_t left = s.size() - pos;
+
 			if(left == 0) return 0;
 			if(p[0] < 0x80) return p[0];
 			if((p[0] & 0xE0) == 0xC0 && left >= 2) return ((p[0] & 0x1F) << 6) | (p[1] & 0x3F);
@@ -357,6 +359,7 @@ namespace yurba::html
 				char32_t r = char_at(s, n);
 
 				if(c == '.' || c == ',') return l < 0x80 && r < 0x80 && isdigit(static_cast<int>(l)) && isdigit(static_cast<int>(r));
+
 				return char_class(l) == 1 && char_class(r) == 1;
 			};
 
@@ -370,6 +373,7 @@ namespace yurba::html
 			{
 				size_t p = prev_char_of(s, a);
 				if(!same(p)) break;
+
 				a = p;
 			}
 

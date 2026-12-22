@@ -1,4 +1,5 @@
 #include "el_svg_internal.h"
+#include "attr_key.h"
 #include "document_container.h"
 #include "css_parser.h"
 #include "web_color.h"
@@ -54,6 +55,7 @@ namespace yurba::html
 
 			const size_t index = next++;
 			if(order) order->push_back(el);
+
 			if(is_foreign_object(el))
 			{
 				if(foreign) foreign->emplace_back(index, el);
@@ -64,17 +66,16 @@ namespace yurba::html
 				number_svg(child, next, foreign, order);
 		}
 
-		// children that only define what others use
 		bool svg_definitions(const element::ptr& el)
 		{
 			static const char* names[] = {"defs",   "style",  "lineargradient", "radialgradient", "clippath", "mask",    "pattern",
 			                              "filter", "symbol", "marker",         "title",          "desc",     "metadata"};
+
 			if(el->is_text() || el->is_comment()) return true;
 
 			const std::string name = lowcase(el->get_tagName());
 			return std::any_of(std::begin(names), std::end(names), [&](const char* n) { return name == n; });
 		}
-
 	} // namespace el_svg_detail
 
 	const char* el_svg::svg_name(const std::string& name)
@@ -97,6 +98,7 @@ namespace yurba::html
 				"repeatCount", "repeatDur", "requiredExtensions", "requiredFeatures", "specularConstant", "specularExponent",
 				"spreadMethod", "startOffset", "stdDeviation", "stitchTiles", "surfaceScale", "systemLanguage", "tableValues", "targetX",
 				"targetY", "textLength", "viewBox", "viewTarget", "xChannelSelector", "yChannelSelector", "zoomAndPan"};
+
 			std::map<std::string, const char*> ret;
 			for(const char* name : cased)
 			{
@@ -156,6 +158,7 @@ namespace yurba::html
 			if(tokens.size() == 1 && parse_color(tokens[0], color, el->get_document() ? el->get_document()->container() : nullptr))
 			{
 				color = color.is_current_color ? tag->css().get_color() : color.for_scheme(tag->css().is_dark_scheme());
+
 				char buf[64];
 				snprintf(buf, sizeof(buf), "rgba(%d,%d,%d,%s)", color.red, color.green, color.blue,
 				         format_number(color.alpha / 255.0f).c_str());
@@ -263,6 +266,7 @@ namespace yurba::html
 			const property_value& v = decl.get_property(id);
 			if(v.is<css_token_vector>()) out = trim(get_repr(v.get<css_token_vector>()));
 			if(out.contains("var(")) out.clear();
+
 			return true;
 		}
 
@@ -276,6 +280,7 @@ namespace yurba::html
 			{
 				std::string text;
 				if(!svg_value_text(el, tag, tag->get_declared_property(_id(name)), text)) continue;
+
 				decls += std::string(name) + ":" + text + ";";
 			}
 
@@ -316,20 +321,23 @@ namespace yurba::html
 
 			return decls;
 		}
-
 	} // namespace el_svg_detail
 
 	std::string el_svg::paint_value(const element::ptr& el, const char* name)
 	{
 		const bool inherited = strcmp(name, "stop-color") != 0 && strcmp(name, "stop-opacity") != 0;
+
 		for(element::ptr e = el; e; e = e->parent())
 		{
 			auto tag = e->as_html_tag();
 			if(!tag) break;
+
 			std::string text;
 			if(svg_value_text(e, tag, tag->get_declared_property(_id(name)), text)) return text;
+
 			const char* attr = e->get_attr(name);
 			if(attr && svg_attribute_value(e, name, attr, text)) return text;
+
 			if(!inherited) break;
 		}
 
@@ -338,10 +346,26 @@ namespace yurba::html
 
 	namespace el_svg_detail
 	{
+		const std::string& svg_attribute_name(const std::string& key, std::string& buf)
+		{
+			if(!attr_key::encoded(key)) return key;
+
+			if(key[1] == attr_key::k_other || key[1] == attr_key::k_cased)
+			{
+				buf.clear();
+				return buf;
+			}
+
+			std::string made;
+			buf = std::string(attr_key::markup_name(key, made));
+			return buf;
+		}
+
 		void serialize_svg_element(const element::ptr& el, std::string& out, std::set<std::string>& ids, document* doc, bool root,
 		                           std::vector<std::pair<size_t, element*>>* starts)
 		{
 			if(el->is_comment()) return;
+
 			if(el->is_text())
 			{
 				std::string text;
@@ -359,15 +383,18 @@ namespace yurba::html
 			}
 
 			std::string css = root ? std::string() : svg_css_declarations(el);
+			std::string name_buf;
 			for(const auto& attr : el->attributes())
 			{
-				if(root &&
-				   std::any_of(std::begin(svg_root_skip), std::end(svg_root_skip), [&](const char* skip) { return attr.first == skip; }))
+				const std::string& name = svg_attribute_name(attr.first, name_buf);
+				if(name.empty()) continue;
+
+				if(root && std::any_of(std::begin(svg_root_skip), std::end(svg_root_skip), [&](const char* skip) { return name == skip; }))
 				{
 					continue;
 				}
 
-				if(!css.empty() && attr.first == "style")
+				if(!css.empty() && name == "style")
 				{
 					css += attr.second;
 					continue;
@@ -375,14 +402,14 @@ namespace yurba::html
 
 				std::string resolved;
 				const std::string* value = &attr.second;
-				if(!root && svg_var_attribute(el, attr.first, attr.second, resolved))
+				if(!root && svg_var_attribute(el, name, attr.second, resolved))
 				{
 					if(resolved.empty()) continue;
 					value = &resolved;
 				}
 
 				out += ' ';
-				out += el_svg::svg_name(attr.first);
+				out += el_svg::svg_name(name);
 				out += "=\"";
 				escape_attribute(*value, out);
 				out += '"';
@@ -409,6 +436,7 @@ namespace yurba::html
 				{
 					serialize_svg_element(child, out, ids, doc, false, starts);
 				}
+
 				out += "</";
 				out += el_svg::svg_name(el->get_tagName());
 				out += '>';

@@ -208,6 +208,7 @@ namespace yurba::html
 	{
 		int side = -1; // 0 top, 1 right, 2 bottom, 3 left
 		const string_id* group = nullptr;
+
 		static const string_id margins[] = {_margin_inline_start_, _margin_inline_end_, _margin_block_start_, _margin_block_end_};
 		static const string_id paddings[] = {_padding_inline_start_, _padding_inline_end_, _padding_block_start_, _padding_block_end_};
 		static const string_id insets[] = {_inset_inline_start_, _inset_inline_end_, _inset_block_start_, _inset_block_end_};
@@ -360,6 +361,7 @@ namespace yurba::html
 			bool vertical = wm != writing_mode_horizontal_tb;
 			bool width = name == _width_ || name == _min_width_ || name == _max_width_;
 			bool inl = width != vertical;
+
 			if(name == _width_ || name == _height_) return inl ? _inline_size_ : _block_size_;
 			if(name == _min_width_ || name == _min_height_) return inl ? _min_inline_size_ : _min_block_size_;
 
@@ -369,6 +371,7 @@ namespace yurba::html
 		case _overflow_x_:
 		case _overflow_y_:
 			return (name == _overflow_x_) == (wm == writing_mode_horizontal_tb) ? _overflow_inline_ : _overflow_block_;
+
 		default:
 			return empty_id;
 		}
@@ -408,6 +411,7 @@ namespace yurba::html
 		}
 
 		if(rtl) std::swap(map[0], map[1]);
+
 		if(name >= _border_top_left_radius_x_ && name <= _border_bottom_left_radius_y_)
 		{
 			// a physical corner maps to the logical one of its block and inline sides

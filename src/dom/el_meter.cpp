@@ -115,7 +115,9 @@ namespace yurba::html
 		double min = number_attr(*this, "min", 0);
 		double max = std::max(number_attr(*this, "max", std::max(1.0, min)), min);
 		double value = std::min(std::max(number_attr(*this, "value", 0), min), max);
+
 		if(max <= min) return 0;
+
 		return (value - min) / (max - min);
 	}
 
@@ -159,6 +161,7 @@ namespace yurba::html
 			for(const auto& mid : top->children())
 			{
 				if(mid->tag() == tag) return mid;
+
 				for(const auto& low : mid->children())
 				{
 					if(low->tag() == tag) return low;
@@ -301,6 +304,7 @@ namespace yurba::html
 
 		// the zone and the indeterminate state also pick the pseudo-elements that match
 		if(auto doc = get_document(); doc && initialized()) doc->refresh_style(shared_from_this(), true);
+
 		return true;
 	}
 
@@ -314,6 +318,7 @@ namespace yurba::html
 		const auto& b = c.get_borders();
 		bool styled = c.get_appearance() == appearance_none || !bg.is_empty() || b.left.style > border_style_hidden ||
 		              b.top.style > border_style_hidden || b.right.style > border_style_hidden || b.bottom.style > border_style_hidden;
+
 		if(m_native_known && m_native == !styled) return;
 
 		const bool was_known = m_native_known;

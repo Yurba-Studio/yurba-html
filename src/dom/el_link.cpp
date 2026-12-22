@@ -21,6 +21,7 @@ static bool is_stylesheet_rel(const char* rel)
 		const char* start = p;
 		while(*p && !strchr(space, *p))
 			p++;
+
 		std::string word(start, p);
 		if(!yurba::html::t_strcasecmp(word.c_str(), "stylesheet"))
 			stylesheet = true;
@@ -55,6 +56,7 @@ static bool is_style_preload(const char* rel, const char* as)
 		const char* start = p;
 		while(*p && !strchr(space, *p))
 			p++;
+
 		if(std::string word(start, p); !yurba::html::t_strcasecmp(word.c_str(), "preload")) return true;
 	}
 
@@ -106,6 +108,7 @@ void yurba::html::el_link::parse_attributes()
 				element::ptr top = self;
 				while(top->parent())
 					top = top->parent();
+
 				if(!d) return;
 
 				// the next render's repair_sheets looks at the link: a result dropped below by mistake is seen there
@@ -118,7 +121,7 @@ void yurba::html::el_link::parse_attributes()
 					self->apply_sheet(std::move(text), baseurl, self->get_attr("media"));
 				else
 				{
-					self->m_load = load_state::failed;
+					self->load_failed();
 					d->container()->link(d, self);
 				}
 			};
@@ -141,7 +144,7 @@ void yurba::html::el_link::parse_attributes()
 			}
 			else
 			{
-				m_load = load_state::failed;
+				load_failed();
 			}
 		}
 	}
@@ -185,6 +188,13 @@ void yurba::html::el_link::apply_sheet(std::string css_text, const std::string& 
 	m_css_text = std::move(css_text);
 	m_css_baseurl = css_baseurl;
 	m_media = media ? media : "";
+}
+
+void yurba::html::el_link::load_failed()
+{
+	m_load = load_state::failed;
+	m_css_text.clear();
+	sheet_removed();
 }
 
 bool yurba::html::el_link::wants_sheet() const

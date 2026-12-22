@@ -18,6 +18,7 @@ inline void unite(yurba::html::position& a, const yurba::html::position& b)
 inline bool is_sticky_scroller(const yurba::html::render_item& a)
 {
 	using namespace yurba::html;
+
 	if(a.is_root() || a.css().get_overflow() <= overflow_visible) return false;
 
 	if(a.src_el()->tag() == _body_)

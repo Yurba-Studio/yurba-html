@@ -15,6 +15,9 @@
 #include "el_control.h"
 #include "el_meter.h"
 #include "el_base.h"
+#include <algorithm>
+#include <climits>
+#include <cstdlib>
 
 namespace yurba::html
 {
@@ -164,6 +167,7 @@ namespace yurba::html
 		{
 			el->m_paint_version = version;
 			if(!layer_only || el != this) el->m_content_version = version;
+
 			auto parent = el->m_parent.lock();
 			el = parent.get();
 		}
@@ -186,14 +190,8 @@ namespace yurba::html
 				}
 				else
 				{
-					if(pos.x < ri_pos.x)
-					{
-						pos.x = ri_pos.x;
-					}
-					if(pos.y < ri_pos.y)
-					{
-						pos.y = ri_pos.y;
-					}
+					pos.x = std::min(pos.x, ri_pos.x);
+					pos.y = std::min(pos.y, ri_pos.y);
 				}
 			}
 		}
@@ -369,12 +367,16 @@ namespace yurba::html
 			{
 				if(meter) return el->tag() == (meter->native() ? __tag_meter_native_bar_ : __tag_meter_inner_);
 				if(assigned && !el->m_slotted) return false;
+
 				// top-layer boxes are appended to the root
 				if(top_layer && doc->in_top_layer(el.get())) return false;
+
 				// <relative-time>Nov 28, 2026</relative-time> showed its fallback text next to the shadow tree's "5 minutes ago"
 				if(self.m_shadow_scope != 0 && el->m_scope_root != self.m_shadow_scope) return false;
+
 				// the provisional frame: what a streaming parser would not have reached yet
 				if(doc && doc->render_cutoff_hides(el.get())) return false;
+
 				return true;
 			}
 
@@ -511,6 +513,7 @@ namespace yurba::html
 		// hot: called for every matched rule
 		uint32_t gen = document::shadow_generation();
 		if(m_scope_gen == gen) return m_scope_cache;
+
 		int scope = 0;
 		if(m_scope_root)
 		{
@@ -546,6 +549,7 @@ namespace yurba::html
 	void element::set_shadow_scope(int scope)
 	{
 		m_shadow_scope = scope;
+
 		if(auto doc = get_document())
 		{
 			doc->shadow_changed();
@@ -573,6 +577,7 @@ namespace yurba::html
 		// prune only at powers of two or after a rebuild, to stay linear
 		const size_t size = m_renders.size();
 		if((size & (size - 1)) == 0 || m_renders.front().expired()) prune_renders();
+
 		m_renders.push_back(ri);
 	}
 
@@ -585,6 +590,7 @@ namespace yurba::html
 	{
 		element::ptr el;
 		m_pseudo_children = true;
+
 		if(type == 0)
 		{
 			el = std::make_shared<el_before>(get_document());
@@ -625,162 +631,42 @@ namespace yurba::html
 		return false;
 	}
 
-	static int counter_style_of(std::string style)
+	// a whole number with an optional sign
+	static bool counter_number(const std::string& token, int& out)
 	{
-		html::trim(style);
-		html::lcase(style);
-		if(style.empty()) return html::list_style_type_decimal;
+		if(token.empty() || isspace((unsigned char) token[0])) return false;
 
-		auto index = html::css_values(html::list_style_type_strings).value_index(style);
-		return index ? *index : html::list_style_type_decimal;
-	}
+		char* end = nullptr;
+		const long n = strtol(token.c_str(), &end, 10);
+		if(*end) return false;
 
-	std::string html::element::get_counter_value(const std::string& params)
-	{
-		string_vector parts;
-		split_string(params, parts, ",");
-
-		std::string name = parts.empty() ? std::string() : parts[0];
-		trim(name);
-		int style = counter_style_of(parts.size() > 1 ? parts[1] : std::string());
-
-		std::map<string_id, int>::iterator i;
-		int value = find_counter(_id(name), i) ? i->second : 0;
-
-		return format_counter(value, style);
-	}
-
-	std::string html::element::get_counters_value(const string_vector& parameters)
-	{
-		std::string result;
-		if(parameters.size() >= 2)
-		{
-			const string_id counter_name_id = _id(parameters[0]);
-			std::string delims = parameters[1];
-			html::trim(delims, "\"'");
-
-			string_vector values;
-
-			element::ptr current = shared_from_this();
-			while(current != nullptr)
-			{
-				auto map_iterator = current->m_counter_values.find(counter_name_id);
-				if(map_iterator != current->m_counter_values.end())
-				{
-					values.push_back(std::to_string(map_iterator->second));
-				}
-
-				current = current->parent();
-			}
-
-			if(values.empty())
-			{
-				shared_from_this()->m_counter_values[counter_name_id] = 0;
-				result = "0";
-			}
-			else
-			{
-				std::reverse(values.begin(), values.end());
-				if(parameters.size() >= 3)
-				{
-					int style = counter_style_of(parameters[2]);
-					for(auto& v : values)
-						v = format_counter(std::stoi(v), style);
-				}
-
-				html::join_string(result, values, delims);
-			}
-		}
-
-		return result;
-	}
-
-	bool html::element::find_counter(string_id counter_name_id, std::map<string_id, int>::iterator& map_iterator)
-	{
-		element::ptr current = shared_from_this();
-
-		while(current != nullptr)
-		{
-			map_iterator = current->m_counter_values.find(counter_name_id);
-			if(map_iterator != current->m_counter_values.end())
-			{
-				return true;
-			}
-
-			std::vector<element::ptr> siblings = current->get_siblings_before();
-			std::reverse(siblings.begin(), siblings.end());
-			for(const element::ptr& sibling : siblings)
-			{
-				map_iterator = sibling->m_counter_values.find(counter_name_id);
-				if(map_iterator != sibling->m_counter_values.end())
-				{
-					return true;
-				}
-			}
-
-			current = current->parent();
-		}
-
-		return false;
-	}
-
-	std::vector<element::ptr> html::element::get_siblings_before() const
-	{
-		std::vector<element::ptr> siblings;
-		if(parent() != nullptr)
-		{
-			for(const element::ptr& sibling : parent()->children())
-			{
-				if(sibling.get() == this)
-				{
-					break;
-				}
-
-				siblings.push_back(sibling);
-			}
-		}
-
-		return siblings;
+		out = (int) std::clamp(n, (long) INT_MIN, (long) INT_MAX);
+		return true;
 	}
 
 	void html::element::parse_counter_tokens(const string_vector& tokens, int default_value,
-	                                         const std::function<void(string_id, int)>& handler) const
+	                                         const std::function<void(string_id, int)>& handler)
 	{
-		int pos = 0;
-		while(pos < static_cast<int>(tokens.size()))
+		std::string name;
+		int value = default_value;
+		auto flush = [&]
 		{
-			const std::string& name = tokens[pos];
-			int value = default_value;
-			if(pos < static_cast<int>(tokens.size()) - 1 && html::is_number(tokens[pos + 1], false))
-			{
-				value = atoi(tokens[pos + 1].c_str());
-				pos += 2;
-			}
-			else
-			{
-				pos += 1;
-			}
+			if(!name.empty() && t_strcasecmp(name.c_str(), "none") != 0) handler(_id(name), value);
 
-			handler(_id(name), value);
-		}
-	}
+			name.clear();
+			value = default_value;
+		};
 
-	void html::element::increment_counter(const string_id& counter_name_id, int increment)
-	{
-		std::map<string_id, int>::iterator i;
-		if(find_counter(counter_name_id, i))
+		for(const auto& token : tokens)
 		{
-			i->second = i->second + increment;
-		}
-		else
-		{
-			m_counter_values[counter_name_id] = increment;
-		}
-	}
+			if(token.find_first_not_of(whitespace) == std::string::npos) continue;
+			if(!name.empty() && counter_number(token, value)) continue;
 
-	void html::element::reset_counter(const string_id& counter_name_id, int value)
-	{
-		m_counter_values[counter_name_id] = value;
+			flush();
+			name = token;
+		}
+
+		flush();
 	}
 
 	pixel_t html::element::v_scroll(pixel_t dy) const
@@ -860,6 +746,7 @@ namespace yurba::html
 	void element::reset_styles()
 	{
 		m_used_styles.clear();
+
 		for(auto& el : m_children)
 		{
 			el->reset_styles();
@@ -926,6 +813,11 @@ namespace yurba::html
 				if(old_doc) old_doc->remove_base_element(this);
 				if(doc) doc->add_base_element(this);
 			}
+			else if(is_one_of(tag(), _iframe_, _embed_, _object_))
+			{
+				if(old_doc) old_doc->remove_frame_element(this);
+				if(doc) doc->add_frame_element(shared_from_this());
+			}
 
 			m_doc = doc;
 			m_initialized = false;
@@ -936,5 +828,4 @@ namespace yurba::html
 		for(const auto& c : m_children)
 			c->adopt(doc);
 	}
-
 } // namespace yurba::html

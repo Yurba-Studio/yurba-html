@@ -183,10 +183,27 @@ namespace yurba::html
 		// beforeinput first: a page may cancel the edit, or change the value and selection
 		const bool has_data =
 			!strncmp(input_type, "insert", 6) && strcmp(input_type, "insertLineBreak") != 0 && strcmp(input_type, "insertParagraph") != 0;
-		if(auto doc = get_document())
+
+		if(auto doc = get_document(); doc && doc->container())
 		{
 			auto keep = shared_from_this();
-			if(doc->container() && doc->container()->on_control_before_input(keep, input_type, has_data ? &text : nullptr)) return;
+			const edit_history::selection wanted{m_caret, m_anchor};
+
+			// the page sees the selection as it was, not the character a delete selected
+			if(before)
+			{
+				m_caret = before->caret;
+				m_anchor = before->anchor;
+			}
+
+			const std::string value = before ? m_value : std::string();
+			if(doc->container()->on_control_before_input(keep, input_type, has_data ? &text : nullptr)) return;
+
+			if(before && m_caret == before->caret && m_anchor == before->anchor && m_value == value)
+			{
+				m_caret = wanted.caret;
+				m_anchor = wanted.anchor;
+			}
 		}
 
 		size_t start;
@@ -203,6 +220,7 @@ namespace yurba::html
 		const char* maxlength = get_attr("maxlength");
 		char* maxlength_end = nullptr;
 		long limit = maxlength ? std::strtol(maxlength, &maxlength_end, 10) : -1;
+
 		if(maxlength && maxlength_end != maxlength && limit >= 0)
 		{
 			size_t count = 0;
@@ -250,6 +268,7 @@ namespace yurba::html
 		m_value_dirty = true;
 		rebuild_text();
 		if(auto doc = get_document()) doc->validity_changed(shared_from_this());
+
 		if(css().get_field_sizing() == field_sizing_content)
 		{
 			if(auto doc = get_document())
@@ -268,6 +287,7 @@ namespace yurba::html
 
 		// A leading newline in the content isn't part of the value.
 		if(!m_default.empty() && m_default[0] == '\n') m_default.erase(0, 1);
+
 		if(!m_value_dirty)
 		{
 			m_value = m_default;
@@ -488,5 +508,4 @@ namespace yurba::html
 		replace_selection(text, input_type);
 		return true;
 	}
-
 } // namespace yurba::html

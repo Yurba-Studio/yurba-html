@@ -85,7 +85,7 @@ void yurba::html::document_container::split_text(const char* text, const std::fu
 				str += next;
 				i++;
 
-				// A joined emoji continues after the joiner.
+				// a joined emoji continues after the joiner
 				if(next == 0x200D && i + 1 < str_in.size() && str_in[i + 1] > ' ')
 				{
 					str += str_in[++i];
@@ -105,7 +105,7 @@ void yurba::html::document_container::split_text(const char* text, const std::fu
 
 void yurba::html::document_container::text_pieces(const std::string& text, const std::function<void(size_t, size_t, bool)>& on_piece)
 {
-	// An invalid byte is its own code point.
+	// an invalid byte is its own code point
 	struct cp_t
 	{
 			char32_t c;
@@ -121,6 +121,10 @@ void yurba::html::document_container::text_pieces(const std::string& text, const
 		unsigned char b = static_cast<unsigned char>(text[i]);
 		size_t len = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
 		if(i + len > text.size()) len = 1;
+		for(size_t k = 1; k < len; k++)
+		{
+			if((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) len = 1;
+		}
 
 		char32_t c = len == 1 ? b : len == 2 ? (b & 0x1F) : len == 3 ? (b & 0x0F) : (b & 0x07);
 		for(size_t k = 1; k < len; k++)
@@ -130,7 +134,7 @@ void yurba::html::document_container::text_pieces(const std::string& text, const
 		i += len;
 	}
 
-	// Like split_text, a word ends before and after an ideographic character.
+	// like split_text, a word ends before and after an ideographic character
 	size_t word = std::string::npos;
 
 	auto end_of = [&](size_t i)
@@ -159,6 +163,7 @@ void yurba::html::document_container::text_pieces(const std::string& text, const
 		else if(is_ideographic(c))
 		{
 			flush(cps[i].pos);
+
 			size_t start = cps[i].pos;
 
 			while(i + 1 < cps.size())
@@ -168,7 +173,7 @@ void yurba::html::document_container::text_pieces(const std::string& text, const
 
 				i++;
 
-				// A joined emoji continues after the joiner.
+				// a joined emoji continues after the joiner
 				if(next == 0x200D && i + 1 < cps.size() && cps[i + 1].c > ' ') i++;
 			}
 

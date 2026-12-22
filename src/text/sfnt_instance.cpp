@@ -14,6 +14,23 @@ namespace yurba::html::sfnt
 				float y;
 		};
 
+		// Points, deltas and records handled for one font. Glyphs, variation tuples and GPOS tables may share the same
+		// bytes, so a small crafted font can ask for hours of work.
+		struct work_budget
+		{
+				size_t left = size_t(1) << 28;
+				bool exhausted = false;
+
+				bool spend(size_t n)
+				{
+					if(n > left) exhausted = true;
+					if(exhausted) return false;
+
+					left -= n;
+					return true;
+				}
+		};
+
 		// points: the outline points, or a composite's component offsets, then 4 phantom points
 		struct glyph
 		{
@@ -26,6 +43,120 @@ namespace yurba::html::sfnt
 				std::vector<point> points;
 		};
 
+		// pos: after the header
+		bool parse_simple_glyph(const std::string& data, size_t pos, int16_t contours, glyph& g)
+		{
+			for(int i = 0; i < contours; i++, pos += 2)
+				g.end_points.push_back(u16(data, pos));
+
+			size_t num_points = g.end_points.empty() ? 0 : g.end_points.back() + 1u;
+
+			pos += 2 + u16(data, pos); // instructions
+
+			std::vector<uint8_t> flags;
+			while(flags.size() < num_points)
+			{
+				if(pos >= data.size()) return false;
+
+				uint8_t flag = u8(data, pos++);
+				flags.push_back(flag);
+
+				if(flag & 0x08)
+				{
+					uint8_t repeat = u8(data, pos++);
+					while(repeat-- && flags.size() < num_points)
+						flags.push_back(flag);
+				}
+			}
+
+			g.points.resize(num_points);
+			int value = 0;
+			for(size_t i = 0; i < num_points; i++)
+			{
+				if(flags[i] & 0x02)
+				{
+					int d = u8(data, pos++);
+					value += (flags[i] & 0x10) ? d : -d;
+				}
+				else if(!(flags[i] & 0x10))
+				{
+					value += i16(data, pos);
+					pos += 2;
+				}
+
+				g.points[i].x = float(value);
+			}
+
+			value = 0;
+			for(size_t i = 0; i < num_points; i++)
+			{
+				if(flags[i] & 0x04)
+				{
+					int d = u8(data, pos++);
+					value += (flags[i] & 0x20) ? d : -d;
+				}
+				else if(!(flags[i] & 0x20))
+				{
+					value += i16(data, pos);
+					pos += 2;
+				}
+
+				g.points[i].y = float(value);
+			}
+
+			if(pos > data.size()) return false;
+
+			for(auto f : flags)
+				g.on_curve.push_back(f & 0x01);
+
+			return true;
+		}
+
+		bool parse_composite_glyph(const std::string& data, size_t pos, glyph& g)
+		{
+			g.composite = true;
+			size_t start = pos;
+			uint16_t flags;
+			do
+			{
+				if(pos + 4 > data.size()) return false;
+
+				flags = u16(data, pos);
+				pos += 4;
+
+				float dx = 0;
+				float dy = 0;
+				if(flags & 0x0001)
+				{
+					dx = i16(data, pos);
+					dy = i16(data, pos + 2);
+					pos += 4;
+				}
+				else
+				{
+					dx = int8_t(u8(data, pos));
+					dy = int8_t(u8(data, pos + 1));
+					pos += 2;
+				}
+
+				if(!(flags & 0x0002)) dx = dy = 0; // point numbers, not offsets
+				g.points.push_back({dx, dy});
+
+				if(flags & 0x0008)
+					pos += 2;
+				else if(flags & 0x0040)
+					pos += 4;
+				else if(flags & 0x0080)
+					pos += 8;
+
+				if(pos > data.size()) return false; // put_glyph relies on complete records
+			} while(flags & 0x0020);
+
+			g.components = data.substr(start, pos - start);
+
+			return true;
+		}
+
 		bool parse_glyph(const std::string& data, glyph& g)
 		{
 			if(data.size() < 10) return true; // empty glyph
@@ -35,111 +166,8 @@ namespace yurba::html::sfnt
 			for(int i = 0; i < 4; i++)
 				g.bbox[i] = i16(data, 2 + i * 2);
 
-			size_t pos = 10;
-			if(contours >= 0)
-			{
-				for(int i = 0; i < contours; i++, pos += 2)
-					g.end_points.push_back(u16(data, pos));
-				size_t num_points = g.end_points.empty() ? 0 : g.end_points.back() + 1u;
-
-				pos += 2 + u16(data, pos); // instructions
-
-				std::vector<uint8_t> flags;
-				while(flags.size() < num_points)
-				{
-					if(pos >= data.size()) return false;
-
-					uint8_t flag = u8(data, pos++);
-					flags.push_back(flag);
-					if(flag & 0x08)
-					{
-						uint8_t repeat = u8(data, pos++);
-						while(repeat-- && flags.size() < num_points)
-							flags.push_back(flag);
-					}
-				}
-
-				g.points.resize(num_points);
-				int value = 0;
-				for(size_t i = 0; i < num_points; i++)
-				{
-					if(flags[i] & 0x02)
-					{
-						int d = u8(data, pos++);
-						value += (flags[i] & 0x10) ? d : -d;
-					}
-					else if(!(flags[i] & 0x10))
-					{
-						value += i16(data, pos);
-						pos += 2;
-					}
-					g.points[i].x = float(value);
-				}
-
-				value = 0;
-				for(size_t i = 0; i < num_points; i++)
-				{
-					if(flags[i] & 0x04)
-					{
-						int d = u8(data, pos++);
-						value += (flags[i] & 0x20) ? d : -d;
-					}
-					else if(!(flags[i] & 0x20))
-					{
-						value += i16(data, pos);
-						pos += 2;
-					}
-					g.points[i].y = float(value);
-				}
-
-				if(pos > data.size()) return false;
-				for(auto f : flags)
-					g.on_curve.push_back(f & 0x01);
-			}
-			else
-			{
-				g.composite = true;
-				size_t start = pos;
-				uint16_t flags;
-				do
-				{
-					if(pos + 4 > data.size()) return false;
-
-					flags = u16(data, pos);
-					pos += 4;
-
-					float dx = 0;
-					float dy = 0;
-					if(flags & 0x0001)
-					{
-						dx = i16(data, pos);
-						dy = i16(data, pos + 2);
-						pos += 4;
-					}
-					else
-					{
-						dx = int8_t(u8(data, pos));
-						dy = int8_t(u8(data, pos + 1));
-						pos += 2;
-					}
-
-					if(!(flags & 0x0002)) dx = dy = 0; // point numbers, not offsets
-					g.points.push_back({dx, dy});
-
-					if(flags & 0x0008)
-						pos += 2;
-					else if(flags & 0x0040)
-						pos += 4;
-					else if(flags & 0x0080)
-						pos += 8;
-
-					if(pos > data.size()) return false; // put_glyph relies on complete records
-				} while(flags & 0x0020);
-
-				g.components = data.substr(start, pos - start);
-			}
-
-			return true;
+			const size_t pos = 10;
+			return contours >= 0 ? parse_simple_glyph(data, pos, contours, g) : parse_composite_glyph(data, pos, g);
 		}
 
 		void put_glyph(std::string& out, const glyph& g)
@@ -154,6 +182,7 @@ namespace yurba::html::sfnt
 				{
 					int16_t x = int16_t(std::lround(g.points[i].x));
 					int16_t y = int16_t(std::lround(g.points[i].y));
+
 					if(i == 0 || x < bbox[0]) bbox[0] = x;
 					if(i == 0 || y < bbox[1]) bbox[1] = y;
 					if(i == 0 || x > bbox[2]) bbox[2] = x;
@@ -161,11 +190,14 @@ namespace yurba::html::sfnt
 				}
 
 				put16(out, uint16_t(g.end_points.size()));
+
 				for(auto b : bbox)
 					put16(out, uint16_t(b));
 				for(auto e : g.end_points)
 					put16(out, e);
+
 				put16(out, 0); // no instructions: hinting doesn't fit the new outlines
+
 				for(size_t i = 0; i < num_points; i++)
 					out += char(g.on_curve[i]); // x and y as int16 deltas
 
@@ -247,7 +279,7 @@ namespace yurba::html::sfnt
 			for(uint16_t end_pt : g.end_points)
 			{
 				size_t end = end_pt;
-				if(end >= g.points.size() - 4) break;
+				if(end < start || end >= g.points.size() - 4) break;
 
 				std::vector<size_t> refs;
 				for(size_t i = start; i <= end; i++)
@@ -257,21 +289,18 @@ namespace yurba::html::sfnt
 
 				if(!refs.empty() && refs.size() < end - start + 1)
 				{
+					size_t after = 0; // in refs: the first touched point after i
 					for(size_t i = start; i <= end; i++)
 					{
-						if(touched[i]) continue;
+						if(touched[i])
+						{
+							after++;
+							continue;
+						}
 
 						// the nearest touched points before and after, cyclic within the contour
-						size_t prev = refs.back();
-						size_t next = refs.front();
-						for(size_t r : refs)
-						{
-							if(r < i) prev = r;
-						}
-						for(auto it = refs.rbegin(); it != refs.rend(); ++it)
-						{
-							if(*it > i) next = *it;
-						}
+						const size_t prev = after > 0 ? refs[after - 1] : refs.back();
+						const size_t next = after < refs.size() ? refs[after] : refs.front();
 
 						for(int axis = 0; axis < 2; axis++)
 						{
@@ -289,6 +318,7 @@ namespace yurba::html::sfnt
 							float c2 = coord(next);
 							float d1 = delta(prev);
 							float d2 = delta(next);
+
 							float d;
 							if(c1 == c2)
 							{
@@ -323,6 +353,7 @@ namespace yurba::html::sfnt
 		{
 			points.clear();
 			uint16_t count = u8(s, pos++);
+
 			if(count == 0)
 			{
 				all = true;
@@ -420,9 +451,12 @@ namespace yurba::html::sfnt
 
 		struct item_variations
 		{
+				work_budget& work;
 				const std::string* t = nullptr;
 				size_t base = 0;
 				std::vector<float> region_scalars;
+
+				explicit item_variations(work_budget& w) : work(w) {}
 
 				bool init(const std::string& table, size_t store, const std::vector<float>& coords)
 				{
@@ -470,7 +504,7 @@ namespace yurba::html::sfnt
 
 					size_t row_size = long_words ? words * 4u + (count - words) * 2u : words * 2u + (count - words);
 					size_t pos = data + 6 + count * 2u + inner * row_size;
-					if(pos + row_size > t->size()) return 0;
+					if(pos + row_size > t->size() || !work.spend(count)) return 0;
 
 					float sum = 0;
 					for(uint16_t i = 0; i < count; i++)
@@ -509,7 +543,8 @@ namespace yurba::html::sfnt
 		void instance_value_record(std::string& gpos, size_t rec, uint16_t format, size_t parent, const item_variations& ivs,
 		                           std::set<size_t>& done)
 		{
-			if(!(format & 0xF0) || !done.insert(rec).second) return;
+			// a record costs a search in done
+			if(!(format & 0xF0) || !ivs.work.spend(16) || !done.insert(rec).second) return;
 
 			// XPlacement, YPlacement, XAdvance, YAdvance, then their device offsets
 			size_t field[4];
@@ -537,7 +572,8 @@ namespace yurba::html::sfnt
 		void instance_gpos_subtable(std::string& gpos, size_t st, uint16_t type, const item_variations& ivs, std::set<size_t>& done,
 		                            int depth = 0)
 		{
-			if(st + 8 > gpos.size() || depth > 1) return;
+			if(st + 8 > gpos.size() || depth > 1 || !ivs.work.spend(1)) return;
+
 			uint16_t format = u16(gpos, st);
 
 			if(type == 9)
@@ -555,7 +591,7 @@ namespace yurba::html::sfnt
 				else if(format == 2)
 				{
 					size_t size = value_record_size(vf);
-					for(uint16_t i = 0, n = u16(gpos, st + 6); i < n && st + 8 + (i + 1) * size <= gpos.size(); i++)
+					for(uint16_t i = 0, n = u16(gpos, st + 6); i < n && st + 8 + (i + 1) * size <= gpos.size() && ivs.work.spend(1); i++)
 					{
 						instance_value_record(gpos, st + 8 + i * size, vf, st, ivs, done);
 					}
@@ -567,17 +603,18 @@ namespace yurba::html::sfnt
 				uint16_t vf2 = u16(gpos, st + 6);
 				size_t s1 = value_record_size(vf1);
 				size_t s2 = value_record_size(vf2);
+
 				if(!((vf1 | vf2) & 0xF0)) return;
 
 				if(format == 1)
 				{
-					for(uint16_t i = 0, sets = u16(gpos, st + 8); i < sets; i++)
+					for(uint16_t i = 0, sets = u16(gpos, st + 8); i < sets && ivs.work.spend(1); i++)
 					{
 						size_t ps = st + u16(gpos, st + 10 + i * 2u);
 						for(uint16_t j = 0, n = u16(gpos, ps); j < n; j++)
 						{
 							size_t rec = ps + 2 + j * (2 + s1 + s2);
-							if(rec + 2 + s1 + s2 > gpos.size()) break;
+							if(rec + 2 + s1 + s2 > gpos.size() || !ivs.work.spend(1)) break;
 
 							instance_value_record(gpos, rec + 2, vf1, ps, ivs, done);
 							instance_value_record(gpos, rec + 2 + s1, vf2, ps, ivs, done);
@@ -588,7 +625,7 @@ namespace yurba::html::sfnt
 				{
 					size_t records = size_t(u16(gpos, st + 12)) * u16(gpos, st + 14);
 					size_t rec = st + 16;
-					for(size_t i = 0; i < records && rec + s1 + s2 <= gpos.size(); i++, rec += s1 + s2)
+					for(size_t i = 0; i < records && rec + s1 + s2 <= gpos.size() && ivs.work.spend(1); i++, rec += s1 + s2)
 					{
 						instance_value_record(gpos, rec, vf1, st, ivs, done);
 						instance_value_record(gpos, rec + s1, vf2, st, ivs, done);
@@ -597,19 +634,19 @@ namespace yurba::html::sfnt
 			}
 		}
 
-		// Single and pair adjustments get their deltas; anchors keep the default instance's values.
+		// single and pair adjustments get their deltas; anchors keep the default instance's values
 		void instance_gpos(std::string& gpos, const item_variations& ivs)
 		{
 			std::set<size_t> done;
 			size_t list = u16(gpos, 8);
 			if(!list) return;
 
-			for(uint16_t i = 0, count = u16(gpos, list); i < count; i++)
+			for(uint16_t i = 0, count = u16(gpos, list); i < count && ivs.work.spend(1); i++)
 			{
 				size_t lookup = list + u16(gpos, list + 2 + i * 2u);
 				uint16_t type = u16(gpos, lookup);
 
-				for(uint16_t k = 0, n = u16(gpos, lookup + 4); k < n; k++)
+				for(uint16_t k = 0, n = u16(gpos, lookup + 4); k < n && ivs.work.spend(1); k++)
 				{
 					instance_gpos_subtable(gpos, lookup + u16(gpos, lookup + 6 + k * 2u), type, ivs, done);
 				}
@@ -617,8 +654,9 @@ namespace yurba::html::sfnt
 		}
 
 		bool apply_glyph_variations(const std::string& var, const std::vector<float>& coords,
-		                            const std::vector<std::vector<float>>& shared_tuples, glyph& g)
+		                            const std::vector<std::vector<float>>& shared_tuples, glyph& g, work_budget& work)
 		{
+			if(!work.spend(var.size())) return false;
 			if(var.size() < 4) return true;
 
 			size_t num_points = g.points.size();
@@ -637,6 +675,8 @@ namespace yurba::html::sfnt
 			std::vector<point> total(num_points, point{0, 0});
 			for(int t = 0; t < (tuple_count & 0x0FFF); t++)
 			{
+				if(!work.spend(axes + 1)) return false;
+
 				uint16_t data_size = u16(var, header_pos);
 				uint16_t index = u16(var, header_pos + 2);
 				header_pos += 4;
@@ -648,6 +688,7 @@ namespace yurba::html::sfnt
 				{
 					for(size_t a = 0; a < axes; a++)
 						peak.push_back(f2dot14(var, header_pos + a * 2));
+
 					header_pos += axes * 2;
 				}
 				else
@@ -661,9 +702,12 @@ namespace yurba::html::sfnt
 				{
 					for(size_t a = 0; a < axes; a++)
 						start.push_back(f2dot14(var, header_pos + a * 2));
+
 					header_pos += axes * 2;
+
 					for(size_t a = 0; a < axes; a++)
 						end.push_back(f2dot14(var, header_pos + a * 2));
+
 					header_pos += axes * 2;
 				}
 
@@ -673,14 +717,16 @@ namespace yurba::html::sfnt
 				float scalar = tuple_scalar(coords, peak, intermediate ? &start : nullptr, intermediate ? &end : nullptr);
 				if(scalar == 0) continue;
 
-				std::vector<uint16_t> points = shared_points;
+				std::vector<uint16_t> points;
 				bool all = shared_all;
-				if(index & 0x2000)
-				{
-					if(!read_points(var, this_data, points, all)) return false;
-				}
+				if(!(index & 0x2000))
+					points = shared_points;
+				else if(!read_points(var, this_data, points, all))
+					return false;
 
 				size_t count = all ? num_points : points.size();
+				if(!work.spend(num_points + count)) return false;
+
 				std::vector<float> dx;
 				std::vector<float> dy;
 				if(!read_deltas(var, this_data, count, dx) || !read_deltas(var, this_data, count, dy)) return false;
@@ -691,6 +737,7 @@ namespace yurba::html::sfnt
 				{
 					size_t p = all ? i : points[i];
 					if(p >= num_points) continue;
+
 					deltas[p].x += dx[i];
 					deltas[p].y += dy[i];
 					touched[p] = true;
@@ -754,6 +801,7 @@ namespace yurba::html::sfnt
 					from.push_back(f2dot14(avar, pos + 2 + i * 4));
 					to.push_back(f2dot14(avar, pos + 4 + i * 4));
 				}
+
 				pos += 2 + count * 4u;
 
 				float v = coords[a];
@@ -781,7 +829,7 @@ namespace yurba::html::sfnt
 				size_t map = 0;
 				bool used = false;
 
-				hvar_advances(const std::string* table, const std::vector<float>& coords) : hvar(table)
+				hvar_advances(const std::string* table, const std::vector<float>& coords, work_budget& work) : hvar(table), store(work)
 				{
 					used = hvar && u16(*hvar, 0) == 1 && store.init(*hvar, u32(*hvar, 4), coords);
 					if(used) map = u32(*hvar, 8);
@@ -828,6 +876,7 @@ namespace yurba::html::sfnt
 				const bool long_loca;
 				const uint16_t num_metrics;
 				std::vector<float>* fractions;
+				work_budget& work;
 
 				uint16_t glyph_count = 0;
 				bool long_offsets = false;
@@ -848,11 +897,13 @@ namespace yurba::html::sfnt
 		bool glyph_instancer::read_gvar()
 		{
 			if(u16(gv, 4) != coords.size()) return false;
+
 			uint16_t shared_count = u16(gv, 6);
 			size_t shared_pos = u32(gv, 8);
 			glyph_count = u16(gv, 12);
 			long_offsets = (u16(gv, 14) & 1) != 0;
 			data_array = u32(gv, 16);
+
 			if(shared_count && (shared_pos > gv.size() || size_t(shared_count) * coords.size() * 2 > gv.size() - shared_pos)) return false;
 
 			shared_tuples.resize(shared_count);
@@ -887,17 +938,20 @@ namespace yurba::html::sfnt
 			size_t v_end = data_array + var_offset(gi + 1u);
 			if(v_end > v_start && v_end <= gv.size())
 			{
-				if(!apply_glyph_variations(gv.substr(v_start, v_end - v_start), coords, shared_tuples, g)) return false;
+				if(!apply_glyph_variations(gv.substr(v_start, v_end - v_start), coords, shared_tuples, g, work)) return false;
 			}
 
 			size_t n = g.points.size();
 			float new_left = g.points[n - 4].x;
 			float exact_adv = advances.used ? advance + advances.delta(gi) : g.points[n - 3].x - new_left;
+			if(work.exhausted) return false;
+
 			int new_adv = std::max(0, int(std::lround(exact_adv)));
 			if(fractions) fractions->push_back(std::max(0.0f, exact_adv) - float(new_adv));
 
 			std::string data;
 			put_glyph(data, g);
+
 			int16_t x_min = data.size() >= 4 ? i16(data, 2) : 0;
 
 			put32(new_loca, uint32_t(new_glyf.size()));
@@ -908,7 +962,9 @@ namespace yurba::html::sfnt
 
 			put16(new_hmtx, uint16_t(new_adv));
 			put16(new_hmtx, uint16_t(int16_t(std::lround(x_min - new_left))));
+
 			max_advance = std::max(max_advance, uint16_t(new_adv));
+
 			return true;
 		}
 
@@ -948,6 +1004,7 @@ namespace yurba::html::sfnt
 			std::string* hhea = get("hhea");
 			std::string* hmtx = get("hmtx");
 			std::string* maxp = get("maxp");
+
 			std::vector<axis> axes = get_axes(font);
 			if(!gvar || !glyf || !loca || !head || !hhea || !hmtx || !maxp || axes.empty()) return false;
 
@@ -955,11 +1012,13 @@ namespace yurba::html::sfnt
 			if(std::string* avar = get("avar")) apply_avar(*avar, coords);
 
 			uint16_t num_glyphs = u16(*maxp, 4);
-			glyph_instancer glyphs{*gvar, *glyf, *loca, *hmtx, coords, i16(*head, 50) != 0, u16(*hhea, 34), fractions};
+
+			work_budget work;
+			glyph_instancer glyphs{*gvar, *glyf, *loca, *hmtx, coords, i16(*head, 50) != 0, u16(*hhea, 34), fractions, work};
 			if(!glyphs.read_gvar()) return false;
 			if(num_glyphs != glyphs.glyph_count || glyphs.num_metrics == 0) return false;
 
-			const hvar_advances advances(get("HVAR"), coords);
+			const hvar_advances advances(get("HVAR"), coords, work);
 			for(uint16_t gi = 0; gi < num_glyphs; gi++)
 			{
 				if(!glyphs.add(gi, advances)) return false;
@@ -982,8 +1041,9 @@ namespace yurba::html::sfnt
 			std::string* gpos = get("GPOS");
 			if(gdef && gpos && u16(*gdef, 0) == 1 && u16(*gdef, 2) >= 3)
 			{
-				item_variations ivs;
+				item_variations ivs(work);
 				if(ivs.init(*gdef, u32(*gdef, 14), coords)) instance_gpos(*gpos, ivs);
+				if(work.exhausted) return false;
 			}
 
 			// variation and hinting tables go: the glyphs lost their instructions
@@ -1007,6 +1067,7 @@ bool yurba::html::sfnt::instantiate(std::string& font, const std::vector<std::pa
 	{
 		std::string copy = font;
 		if(!instantiate_unchecked(copy, values, fractions)) return false;
+
 		font.swap(copy);
 		return true;
 	}

@@ -52,6 +52,7 @@ namespace yurba::html
 				size_t start = pos;
 				while(pos < text.size() && !is_html_space(text[pos]))
 					pos++;
+
 				if(pos == start)
 				{
 					break;
@@ -65,6 +66,7 @@ namespace yurba::html
 
 				char unit = static_cast<char>(std::tolower(static_cast<unsigned char>(token.back())));
 				token.pop_back();
+
 				char* end = nullptr;
 				double v = std::strtod(token.c_str(), &end);
 				if(end == token.c_str() || *end != '\0' || !(v > 0))
@@ -119,6 +121,7 @@ namespace yurba::html
 
 				image_candidate c;
 				c.url = srcset.substr(start, pos - start);
+
 				bool has_descriptors = true;
 				while(!c.url.empty() && c.url.back() == ',')
 				{
@@ -136,6 +139,7 @@ namespace yurba::html
 						depth += srcset[pos] == '(' ? 1 : (srcset[pos] == ')' ? -1 : 0);
 						pos++;
 					}
+
 					descriptors = srcset.substr(dstart, pos - dstart);
 					pos++;
 				}
@@ -327,6 +331,7 @@ std::string yurba::html::el_image::select_source(double& density)
 			{
 				break;
 			}
+
 			if(strcmp(child->get_tagName(), "source") != 0)
 			{
 				continue;
@@ -394,10 +399,12 @@ bool yurba::html::el_image::attr_size(float& width, float& height) const
 		while(*v == ' ' || *v == '\t' || *v == '\n')
 			v++;
 
-		char* end = nullptr;
-		float f = strtof(v, &end);
-		if(end == v || *end == '%') return 0;
-		return f;
+		// digits with a fraction: strtof alone also takes "inf", "nan" and exponents
+		const size_t len = strspn(v, "0123456789.");
+		if(!len || v[len] == '%') return 0;
+
+		// the longest length Chrome lays out
+		return std::min(strtof(std::string(v, len).c_str(), nullptr), 33554431.0f);
 	};
 
 	width = number("width");
@@ -408,6 +415,7 @@ bool yurba::html::el_image::attr_size(float& width, float& height) const
 void yurba::html::el_image::get_content_size(size& sz, pixel_t /*max_width*/)
 {
 	natural_size(sz);
+
 	float zoom = css().get_zoom();
 	if(zoom != 1)
 	{
@@ -469,6 +477,7 @@ void yurba::html::el_image::draw(uint_ptr hdc, pixel_t x, pixel_t y, const posit
 	pos.x += x;
 	pos.y += y;
 	pos.round(device_pixel_ratio());
+
 	if(!pos.does_intersect(clip) || !(pos.width > 0_px && pos.height > 0_px)) return;
 
 	background_layer layer;
@@ -555,6 +564,7 @@ void yurba::html::el_image::draw(uint_ptr hdc, pixel_t x, pixel_t y, const posit
 
 				tint = web_color(static_cast<byte>(std::max(r, 0)), static_cast<byte>(std::max(g, 0)), static_cast<byte>(std::max(b, 0)),
 				                 static_cast<byte>(alpha));
+
 				if(r >= 0 && g >= 0 && b >= 0) break;
 			}
 
@@ -572,9 +582,11 @@ void yurba::html::el_image::draw(uint_ptr hdc, pixel_t x, pixel_t y, const posit
 void yurba::html::el_image::compute_styles(bool recursive)
 {
 	html_tag::compute_styles(recursive);
+
 	// A restyle asks again only when the source or the size it depends on changed: resolving the URL each time cost
 	// ~440 map tiles and markers restyled by a zoom several ms.
 	if(m_src.empty() || (m_src == m_requested && redraw_on_ready() == m_requested_redraw)) return;
+
 	request_image();
 }
 

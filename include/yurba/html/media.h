@@ -323,6 +323,8 @@ namespace yurba::html
 			int height = 0;
 			std::shared_ptr<const std::vector<uint8_t>> pixels;
 			int64_t timestamp = 0; // microseconds
+			// the same before the colours were multiplied by the alpha; only for a picture with transparency made from bytes
+			std::shared_ptr<const std::vector<uint8_t>> straight;
 	};
 
 	struct video_chunk

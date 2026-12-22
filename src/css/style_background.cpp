@@ -21,6 +21,7 @@ namespace yurba::html
 		               : v == "source-in" ? mask_composite_intersect
 		               : v == "xor"       ? mask_composite_exclude
 		                                  : mask_composite_add;
+
 		return op | (*legacy + 1) << 4;
 	}
 
@@ -28,6 +29,8 @@ namespace yurba::html
 	                             bool mask)
 	{
 		auto layers = parse_comma_separated_list(tokens);
+		if(std::ranges::any_of(layers, [](const css_token_vector& layer) { return layer.empty(); })) return;
+
 		int_vector composites;
 		int_vector modes;
 		if(mask)
@@ -37,6 +40,7 @@ namespace yurba::html
 			{
 				std::optional<int> op;
 				std::optional<int> mode;
+
 				for(const auto& tok : layer)
 				{
 					const std::string word = tok.ident();
@@ -54,6 +58,7 @@ namespace yurba::html
 
 				composites.push_back(op.value_or(mask_composite_add));
 				modes.push_back(mode.value_or(0));
+
 				std::erase_if(
 					layer, [](const css_token& tok)
 					{ return css_values(mask_mode_strings).has(tok.ident()) || css_values(mask_composite_strings).has(tok.ident()); });
@@ -358,6 +363,7 @@ namespace yurba::html
 				out.set_value(100, css_units_percentage);
 			else
 				return out.from_token(tokens[0], f_length_percentage);
+
 			return true;
 		}
 
@@ -393,6 +399,7 @@ namespace yurba::html
 
 		// space and round are drawn as repeat
 		if(is_one_of(*x, 1, 2) || is_one_of(*y, 1, 2)) out |= (*x + 1) << 4 | (*y + 1) << 8;
+
 		return true;
 	}
 
@@ -478,6 +485,7 @@ namespace yurba::html
 		for(const auto& layer : layers)
 		{
 			image image;
+
 			if(layer.size() != 1)
 			{
 				return;
@@ -533,12 +541,14 @@ namespace yurba::html
 			image best;
 			float best_density = 0;
 			bool found = false;
+
 			for(const auto& item : parse_comma_separated_list(tok.value))
 			{
 				if(item.empty()) return false;
 
 				float density = 1;
 				bool readable = true;
+
 				for(size_t i = 1; i < item.size(); i++)
 				{
 					const css_token& t = item[i];
@@ -611,6 +621,7 @@ namespace yurba::html
 		for(const auto& layer : layers)
 		{
 			int idx;
+
 			if(layer.size() != 1)
 			{
 				return;
@@ -717,6 +728,7 @@ namespace yurba::html
 				int index = 0;
 				int repeat = 0;
 				if(!parse_repeat_style(layer, index, repeat) || index != static_cast<int>(layer.size())) return true;
+
 				repeats.push_back(repeat);
 			}
 
@@ -750,6 +762,7 @@ namespace yurba::html
 			{
 				int op = layer.size() == 1 ? parse_mask_composite(layer[0].ident()) : -1;
 				if(op < 0) return true;
+
 				composites.push_back(op);
 			}
 

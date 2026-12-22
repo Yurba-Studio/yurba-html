@@ -138,7 +138,6 @@ namespace yurba::html
 
 			bool apply_media_features(const media_features& features); // true if m_is_used changed
 	};
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_MEDIA_QUERY_H

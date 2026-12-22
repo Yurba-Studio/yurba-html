@@ -104,6 +104,7 @@ namespace yurba::html
 
 				text.replace(s.start, s.inserted.size(), s.removed);
 				sel = clamp(s.before, text.size());
+
 				m_redo.push_back(std::move(s));
 				m_undo.pop_back();
 				return true;
@@ -123,6 +124,7 @@ namespace yurba::html
 
 				text.replace(s.start, s.removed.size(), s.inserted);
 				sel = clamp(s.after, text.size());
+
 				m_undo.push_back(std::move(s));
 				m_redo.pop_back();
 				return true;
@@ -201,6 +203,7 @@ namespace yurba::html
 			{
 				for(const step& s : list)
 					m_bytes -= bytes_of(s);
+
 				list.clear();
 			}
 

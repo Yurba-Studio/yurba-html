@@ -164,7 +164,7 @@ void yurba::html::line_box::add_item(std::unique_ptr<line_box_item> item)
 	switch(item->get_type())
 	{
 	case line_box_item::type_text_part:
-		if(item->get_el()->is_white_space())
+		if(item->get_el()->is_white_space() && !item->get_el()->is_break())
 		{
 			add = !has_no_text() && !have_last_space();
 		}
@@ -183,6 +183,7 @@ void yurba::html::line_box::add_item(std::unique_ptr<line_box_item> item)
 
 		item->m_logical = m_next_logical++;
 		item->place_to(m_left + m_width, m_top);
+
 		m_width += item->width();
 		m_height = std::max(m_height, item->get_el()->height());
 		m_items.emplace_back(std::move(item));
@@ -201,6 +202,7 @@ void yurba::html::line_box::collapsed_space(const std::shared_ptr<render_item>& 
 	for(auto it = m_items.rbegin(); it != m_items.rend(); ++it)
 	{
 		if((*it)->get_type() != line_box_item::type_text_part) continue;
+
 		(*it)->m_wraps_after = true;
 		break;
 	}
@@ -304,12 +306,14 @@ bool yurba::html::line_box::can_hold(const std::unique_ptr<line_box_item>& item,
 		bool last_space = last_el->is_white_space();
 		bool item_no_wrap = no_wrap(item->get_el());
 		bool last_holds = no_wrap(last_el);
+
 		if(last_holds && last_space)
 		{
 			for(auto it = m_items.rbegin(); it != m_items.rend(); ++it)
 			{
 				if((*it)->get_type() != line_box_item::type_text_part) continue;
 				if((*it)->m_wraps_after) last_holds = false;
+
 				break;
 			}
 		}
@@ -341,6 +345,7 @@ bool yurba::html::line_box::can_hold(const std::unique_ptr<line_box_item>& item,
 			const bool first = !frag || (frag->m_frag_begin == (frag->has_piece() ? frag->m_piece_begin : 0) &&
 			                             item->get_el()->css().get_word_break() != word_break_break_all);
 			auto* text = is_word(item) && first ? dynamic_cast<el_text*>(item->get_el()->src_el().get()) : nullptr;
+
 			return text && !text->wraps_anywhere(item->get_el().get()) && !has_break_before(item->get_el());
 		}
 	}
@@ -351,6 +356,7 @@ bool yurba::html::line_box::can_hold(const std::unique_ptr<line_box_item>& item,
 bool yurba::html::line_box::have_last_space() const
 {
 	auto last_el = get_last_text_part();
+
 	if(last_el)
 	{
 		return last_el->is_white_space() || last_el->is_break();
@@ -416,6 +422,7 @@ yurba::html::pixel_t yurba::html::line_box::bottom_margin() const
 void yurba::html::line_box::y_shift(pixel_t shift)
 {
 	m_top += shift;
+
 	for(auto& el : m_items)
 	{
 		el->y_shift(shift);
@@ -453,6 +460,7 @@ std::list<std::unique_ptr<yurba::html::line_box_item>> yurba::html::line_box::ne
 {
 	std::list<std::unique_ptr<line_box_item>> ret_items;
 	pixel_t add = left - m_left;
+
 	if(add != 0_px)
 	{
 		m_left = left;
@@ -462,6 +470,7 @@ std::list<std::unique_ptr<yurba::html::line_box_item>> yurba::html::line_box::ne
 		auto remove_begin = m_items.end();
 		auto i = m_items.begin();
 		i++;
+
 		while(i != m_items.end())
 		{
 			if(!(*i)->get_el()->skip())

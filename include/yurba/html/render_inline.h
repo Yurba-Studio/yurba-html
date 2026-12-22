@@ -29,6 +29,7 @@ namespace yurba::html
 			void set_inline_boxes(position::vector& boxes) override
 			{
 				if(!boxes.empty() || !bx().m_inline_boxes.empty()) bxw().m_inline_boxes = boxes;
+
 				invalidate_ink();
 			}
 
@@ -43,12 +44,14 @@ namespace yurba::html
 			void shift_inline_box(int index, pixel_t shift) override
 			{
 				if(index >= 0 && index < inline_box_count()) bxw().m_inline_boxes[index].y += shift;
+
 				invalidate_ink();
 			}
 
 			void clear_inline_boxes() override
 			{
 				if(!bx().m_inline_boxes.empty()) bxw().m_inline_boxes.clear();
+
 				invalidate_ink();
 			}
 
@@ -97,7 +100,6 @@ namespace yurba::html
 			}
 	};
 
-	// A word or a space. A word with break opportunities inside is laid out as several fragments.
 	// A word, a space or a part of a word that was a render_text of its own while its line was laid out; a line
 	// holds one render_text for its run of them (render_item_inline_context::join_text).
 	struct text_line_piece
@@ -121,6 +123,7 @@ namespace yurba::html
 			bool lbi = false;
 	};
 
+	// A word or a space. A word with break opportunities inside is laid out as several fragments.
 	class render_text : public render_item_inline
 	{
 		public:

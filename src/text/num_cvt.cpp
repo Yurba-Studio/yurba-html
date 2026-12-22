@@ -85,5 +85,6 @@ std::string yurba::html::num_cvt::to_roman_upper(int value)
 	std::string result = to_roman_lower(value);
 	for(char& c : result)
 		c = char(c - 'a' + 'A');
+
 	return result;
 }

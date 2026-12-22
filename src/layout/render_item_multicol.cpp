@@ -26,6 +26,7 @@ namespace
 	bool in_flow(const yurba::html::render_item& r)
 	{
 		using namespace yurba::html;
+
 		const auto& css = r.src_el()->css();
 		return css.get_position() != element_position_absolute && css.get_position() != element_position_fixed &&
 		       css.get_float() == float_none && css.get_display() != display_none && r.is_visible();
@@ -47,6 +48,7 @@ namespace
 			{
 				float t = base + (float) (c->top() + c->get_margins().top);
 				float e = base + (float) (c->bottom() - c->get_margins().bottom);
+
 				if(e > t) b.forbid.emplace_back(t, e);
 				b.edges.push_back(e);
 				continue;
@@ -71,6 +73,7 @@ namespace
 	{
 		using namespace yurba::html;
 		const auto& css = r->src_el()->css();
+
 		float top = base + (float) r->top();
 		float bottom = base + (float) r->bottom();
 
@@ -103,6 +106,7 @@ namespace
 			// an empty box's content can be cut anywhere, not its borders or padding
 			float ct = base + (float) r->pos().y;
 			float cb = ct + (float) r->pos().height;
+
 			if(ct > border_top) b.forbid.emplace_back(border_top, ct);
 			if(border_bottom > cb) b.forbid.emplace_back(cb, border_bottom);
 			if(cb > ct) b.slices.emplace_back(ct, cb);
@@ -117,6 +121,7 @@ namespace
 		using namespace yurba::html;
 		const auto* r = &r_;
 		const auto& css = r->src_el()->css();
+
 		if(r->has_lines())
 		{
 			// class B breaks between lines, honouring orphans and widows
@@ -131,8 +136,10 @@ namespace
 			{
 				float t = content_top + (float) lines[i].first;
 				float e = content_top + (float) lines[i].second;
+
 				if(e > t) b.forbid.emplace_back(t, e);
 				b.edges.push_back(e);
+
 				if(i == 0) continue;
 
 				float prev_end = content_top + (float) lines[i - 1].second;
@@ -182,6 +189,7 @@ namespace
 				std::sort(breaks.begin(), breaks.end());
 				breaks.erase(std::unique(breaks.begin(), breaks.end(), [](float a, float c) { return std::fabs(a - c) < 0.01f; }),
 				             breaks.end());
+
 				std::sort(b.forced.begin(), b.forced.end());
 				std::sort(b.edges.begin(), b.edges.end());
 			}
@@ -219,6 +227,7 @@ namespace
 				{
 					float limit = start + h;
 					float end = std::min(limit, total);
+
 					auto forced = std::upper_bound(b.forced.begin(), b.forced.end(), start + 0.5f);
 					if(forced != b.forced.end() && *forced < limit && *forced < total)
 					{
@@ -228,7 +237,6 @@ namespace
 					{
 						auto it = std::upper_bound(breaks.begin(), breaks.end(), limit);
 						if(it != breaks.begin() && *(it - 1) > start + 0.5f) end = *(it - 1);
-
 						// nothing fits: cut an empty box, or overflow with the unbreakable content
 						else if(!sliced(limit))
 							end = it != breaks.end() ? std::min(*it, total) : total;
@@ -279,6 +287,7 @@ namespace
 bool yurba::html::render_item::is_column_spanner(const render_item& child)
 {
 	const auto& c = child.src_el()->css();
+
 	if(c.get_column_span() != column_span_all || c.get_float() != float_none) return false;
 	if(c.get_position() == element_position_absolute || c.get_position() == element_position_fixed) return false;
 
@@ -307,6 +316,7 @@ void yurba::html::render_item::layout_columns(pixel_t content_height, int count,
 {
 	column_cutter cut;
 	collect_content_breaks(*this, 0, cut.b, -1);
+
 	const float content_total = std::max(0.0f, (float) content_height);
 
 	// spanners split the content into column sets
@@ -333,6 +343,7 @@ void yurba::html::render_item::layout_columns(pixel_t content_height, int count,
 		std::vector<float> starts;
 		std::vector<float> ends;
 		float room = max_height > 0_px ? std::max(1.0f, (float) max_height - shown) : 0;
+
 		if(balance || !last || room <= 0)
 			cut.balance(room, count, starts, ends);
 		else

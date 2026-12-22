@@ -57,6 +57,7 @@ namespace yurba::html::codec
 		int bits = 0;
 		int chars = 0;
 		bool padding = false;
+
 		for(char c : text)
 		{
 			if(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') continue;
@@ -110,6 +111,7 @@ namespace yurba::html::codec
 
 		std::string out;
 		out.reserve(bytes.size() * 2);
+
 		for(unsigned char c : bytes)
 		{
 			out += digits[c >> 4];
@@ -135,6 +137,7 @@ namespace yurba::html::codec
 		for(size_t i = 0; i < text.size(); i++)
 		{
 			char c = text[i];
+
 			if(c == '%' && i + 2 < text.size() && hex_value(text[i + 1]) >= 0 && hex_value(text[i + 2]) >= 0)
 			{
 				c = (char) (hex_value(text[i + 1]) * 16 + hex_value(text[i + 2]));
@@ -161,6 +164,7 @@ namespace yurba::html::codec
 		{
 			bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' ||
 			             c == '~' || (c && keep.find((char) c) != std::string_view::npos);
+
 			if(plain)
 			{
 				out += (char) c;
@@ -219,6 +223,7 @@ namespace yurba::html::codec
 		for(size_t i = 0; i < text.size(); i++)
 		{
 			unsigned char c = (unsigned char) text[i];
+
 			switch(c)
 			{
 			case '"':
@@ -272,10 +277,9 @@ namespace yurba::html::codec
 		return out;
 	}
 
-	// UTF-8 <-> UTF-16
+	// UTF-8 <-> UTF-16: embedded NULs are kept, invalid input (bad UTF-8, lone surrogates) becomes U+FFFD
 
-	// Both keep embedded NULs and turn invalid input (bad UTF-8, lone surrogates) into U+FFFD.
-	// One code point as UTF-8; surrogates and values past U+10FFFF become U+FFFD
+	// one code point; surrogates and values past U+10FFFF become U+FFFD
 	inline void append_utf8(std::string& out, char32_t cp)
 	{
 		if((cp >= 0xD800 && cp < 0xE000) || cp > 0x10FFFF) cp = 0xFFFD;
@@ -311,6 +315,7 @@ namespace yurba::html::codec
 			unsigned char c = (unsigned char) s[i];
 			char32_t cp;
 			size_t len;
+
 			if(c < 0x80)
 			{
 				cp = c;
@@ -404,6 +409,7 @@ namespace yurba::html::codec
 		std::string out(s);
 		for(char& c : out)
 			c = ascii_lower(c);
+
 		return out;
 	}
 
@@ -413,6 +419,7 @@ namespace yurba::html::codec
 
 		for(size_t i = 0; i < a.size(); i++)
 			if(ascii_lower(a[i]) != ascii_lower(b[i])) return false;
+
 		return true;
 	}
 
@@ -508,6 +515,7 @@ namespace yurba::html::codec
 
 		size_t n;
 		const mime_entry* t = mime_table(n);
+
 		for(size_t i = 0; i < n; i++)
 			if(iequals(name, t[i].ext)) return t[i].mime;
 
@@ -521,6 +529,7 @@ namespace yurba::html::codec
 
 		size_t n;
 		const mime_entry* t = mime_table(n);
+
 		for(size_t i = 0; i < n; i++)
 			if(iequals(mime, t[i].mime)) return t[i].ext;
 
@@ -572,6 +581,7 @@ namespace yurba::html::codec
 		{
 			size_t comma = accept.find(',');
 			std::string item = ascii_lower(trim(accept.substr(0, comma)));
+
 			if(!item.empty() && item[0] == '.')
 			{
 				add("*" + item);
@@ -580,6 +590,7 @@ namespace yurba::html::codec
 			{
 				bool wildcard = item.ends_with("/*");
 				bool found = false;
+
 				for(const auto& t : types)
 				{
 					if(wildcard ? item.compare(0, item.size() - 1, t.type) == 0 && item.size() - 1 == strlen(t.type) : item == t.type)
@@ -594,6 +605,7 @@ namespace yurba::html::codec
 			}
 
 			if(comma == std::string_view::npos) break;
+
 			accept.remove_prefix(comma + 1);
 		}
 
@@ -607,6 +619,7 @@ namespace yurba::html::codec
 	{
 		std::random_device rd;
 		std::string out(n, '\0');
+
 		for(size_t i = 0; i < n; i += 4)
 		{
 			uint32_t v = rd();

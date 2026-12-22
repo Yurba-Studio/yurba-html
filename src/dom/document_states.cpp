@@ -48,6 +48,7 @@ namespace yurba::html
 		bool uses_state(const css_selector& sel, string_id cls)
 		{
 			static const string_id states[] = {_hover_, _active_, _focus_, _focus_visible_, _focus_within_};
+
 			for(int i = 0; i < 5; i++)
 			{
 				if(states[i] != cls) continue;
@@ -55,6 +56,7 @@ namespace yurba::html
 				const uint32_t known = 1u << (i * 2);
 				const uint32_t used = known << 1;
 				if(!(sel.m_state_uses & known)) sel.m_state_uses |= known | (selector_uses(sel, cls) ? used : 0);
+
 				return (sel.m_state_uses & used) != 0;
 			}
 
@@ -66,6 +68,7 @@ namespace yurba::html
 		{
 			const int matched =
 				select_match | select_match_with_before | select_match_with_after | select_match_first_letter | select_match_first_line;
+
 			for(const auto& used : el->used_styles())
 			{
 				const css_selector& sel = *used.m_selector;
@@ -147,7 +150,7 @@ namespace yurba::html
 		{
 			int use = std::max({doc.m_styles.used_in_has(select_attr, id), doc.m_master_css.used_in_has(select_attr, id),
 			                    doc.m_user_css.used_in_has(select_attr, id)});
-			if(use) doc.m_pending_structure.push_back({el, {}, {}, use == 2});
+			if(use) doc.m_pending_structure.push_back({el, {}, {}, use == 2, ++doc.m_structure_clock});
 		}
 
 		int level = std::max({doc.m_master_css.dependency(select_attr, id), doc.m_styles.dependency(select_attr, id),
@@ -163,6 +166,7 @@ namespace yurba::html
 		}
 
 		check(el, note.cls);
+
 		if(set.whole || set.slotted || !set.keys.empty())
 		{
 			walks.push_back(
@@ -183,6 +187,7 @@ namespace yurba::html
 	void document::state_restyle::walk_below(const walk& w, const element::ptr& parent, int depth)
 	{
 		const invalidation_set& set = w.set;
+
 		for(const auto& child : parent->children())
 		{
 			auto tag = child->as_html_tag();
@@ -238,6 +243,7 @@ namespace yurba::html
 		if(!m_finalized || !m_root) return false;
 
 		const size_t structure = m_pending_structure.size();
+
 		state_restyle pass(*this);
 		for(const auto& note : notes)
 			pass.read(note);

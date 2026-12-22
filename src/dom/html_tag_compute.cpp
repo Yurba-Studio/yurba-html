@@ -127,6 +127,7 @@ namespace yurba::html
 		mix(parent_key);
 		mix((uint64_t) self.m_tag);
 		mix((uint64_t) scope);
+
 		for(const auto& us : self.m_used_styles)
 			mix(((uint64_t) (uintptr_t) us.m_selector.get()) * 2 + (us.m_used ? 1 : 0));
 
@@ -242,6 +243,7 @@ namespace yurba::html
 			cascade_scratch scratch; // as the cascade in add_style
 			self.m_style.build();
 		}
+
 		self.m_style.rehome();
 	}
 
@@ -449,6 +451,7 @@ namespace yurba::html
 						break;
 					}
 				}
+
 				return true;
 			});
 	}
@@ -501,6 +504,7 @@ namespace yurba::html
 				}
 
 				doc->add_animated(std::static_pointer_cast<html_tag>(self.shared_from_this()));
+
 				if(self.m_animations->has_scroll_timelines())
 					doc->add_scroll_animated(std::static_pointer_cast<html_tag>(self.shared_from_this()));
 
@@ -544,11 +548,13 @@ namespace yurba::html
 			int rank = m_style.cascade_rank();
 			m_style.set_cascade_rank(cascade_order(cascade_origin_author, cascade_unlayered));
 			m_style.set_element_attached(true);
+
 			{
 				// parsed once per text (document::inline_style); the stored cascade ranks are the ones add() gives
 				inline_entry = doc->inline_style(style);
 				m_style.queue(inline_entry->parsed, context_own);
 			}
+
 			m_style.set_element_attached(false);
 			m_style.set_cascade_rank(rank);
 		}
@@ -565,6 +571,7 @@ namespace yurba::html
 		m_var_decls.shrink();
 
 		style_pass pass(*this, doc, style, std::move(inline_entry));
+
 		pass.find_cached();
 		pass.subst_vars();
 		pass.keep_old_style();
@@ -573,6 +580,16 @@ namespace yurba::html
 
 		if(is_root()) doc->clear_style_cache();
 		if(pass.old_display != -1 && pass.old_display != (int) css().get_display()) m_display_changed = true;
+
+		if(doc->has_counter_text())
+		{
+			const bool toggled = pass.old_display != -1 && (pass.old_display == display_none) != (css().get_display() == display_none);
+			const uint64_t declared = counter_declarations();
+
+			if(toggled || declared != counter_sig()) doc->counters_changed();
+			set_counter_sig(declared);
+		}
+
 		m_styles_computed = true;
 		m_style_epoch++;
 		doc->note_style_change();
@@ -630,6 +647,28 @@ namespace yurba::html
 	bool html_tag::is_animated() const
 	{
 		return element::is_animated() || (m_animations && !m_animations->empty());
+	}
+
+	// overlapping boxes become the one around them
+	static void merge_boxes(std::vector<position>& boxes)
+	{
+		for(size_t i = 0; i < boxes.size(); i++)
+		{
+			for(size_t j = i + 1; j < boxes.size(); j++)
+			{
+				if(boxes[i].does_intersect(&boxes[j]))
+				{
+					pixel_t left = std::min(boxes[i].left(), boxes[j].left());
+					pixel_t top = std::min(boxes[i].top(), boxes[j].top());
+					pixel_t right = std::max(boxes[i].right(), boxes[j].right());
+					pixel_t bottom = std::max(boxes[i].bottom(), boxes[j].bottom());
+
+					boxes[i] = position(left, top, right - left, bottom - top);
+					boxes.erase(boxes.begin() + j);
+					j = i;
+				}
+			}
+		}
 	}
 
 	bool html_tag::update_animations(double now, const std::function<void(const position&)>& redraw_box, bool& layers_changed)
@@ -733,22 +772,7 @@ namespace yurba::html
 									return true;
 								});
 
-			for(size_t i = 0; i < boxes.size(); i++)
-			{
-				for(size_t j = i + 1; j < boxes.size(); j++)
-				{
-					if(boxes[i].does_intersect(&boxes[j]))
-					{
-						pixel_t left = std::min(boxes[i].left(), boxes[j].left());
-						pixel_t top = std::min(boxes[i].top(), boxes[j].top());
-						pixel_t right = std::max(boxes[i].right(), boxes[j].right());
-						pixel_t bottom = std::max(boxes[i].bottom(), boxes[j].bottom());
-						boxes[i] = position(left, top, right - left, bottom - top);
-						boxes.erase(boxes.begin() + j);
-						j = i;
-					}
-				}
-			}
+			merge_boxes(boxes);
 
 			bool shown = true;
 			for(auto p = parent(); p && shown; p = p->parent())

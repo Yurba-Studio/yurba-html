@@ -15,6 +15,7 @@ namespace yurba::html
 		auto u = ada::parse(url);
 		if(!u) return "null";
 		if(u->type == ada::scheme::type::FILE) return "file://";
+
 		return u->get_origin();
 	}
 } // namespace yurba::html

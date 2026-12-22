@@ -270,6 +270,7 @@ namespace yurba::html
 			struct finisher;
 			void drop_line_end(std::list<std::unique_ptr<line_box_item>>& next_line);
 			void drop_last_line_end();
+			void carry_open_boxes(std::list<std::unique_ptr<line_box_item>>& next_line) const;
 			void show_hyphen(bool last_box);
 			static pixel_t calc_va_baseline(const va_context& current, vertical_align va, const font_metrics& new_font, pixel_t top,
 			                                pixel_t bottom, pixel_t raise = 0);

@@ -87,7 +87,7 @@ namespace yurba::html
 		canvas_op_set_font,             // size (px) weight italic (0 or 1) [stretch caps, as in set_text_style]; family in text
 		canvas_op_set_text_align,       // 0 start, 1 end, 2 left, 3 right, 4 center
 		canvas_op_set_text_baseline,    // 0 alphabetic, 1 top, 2 middle, 3 bottom, 4 hanging, 5 ideographic
-		canvas_op_clear,                // reset(): clears the bitmap and resets state, clips and paths
+		canvas_op_clear,                // reset(): clears the bitmap and resets state, clips and paths; with 1 only clears the bitmap
 		canvas_op_draw_media,           // <video> frame from canvas_call::media: its id, then draw_image's numbers
 		canvas_op_set_shadow,           // blur offset_x offset_y; color in text
 		canvas_op_set_filter,           // CSS filter list in text; "none" or empty disables it
@@ -189,12 +189,12 @@ namespace yurba::html
 			virtual void draw_text(html::uint_ptr hdc, const char* text, html::uint_ptr hFont, html::web_color color,
 			                       const html::position& pos) = 0;
 
-			// -webkit-text-stroke: a line of the given width along the outlines of the glyphs draw_text() fills at pos.
-			// A container that cannot draw outlines leaves the text filled only.
 			// A style sheet of the document had lost its rules and was applied again (document::repair_sheets); what
 			// says which, and what the document did with its sheets before. The next render shows the page styled.
 			virtual void on_sheets_repaired(const std::string& /*what*/) {}
 
+			// -webkit-text-stroke: a line of the given width along the outlines of the glyphs draw_text() fills at pos.
+			// A container that cannot draw outlines leaves the text filled only.
 			virtual void draw_text_stroke(html::uint_ptr /*hdc*/, const char* /*text*/, html::uint_ptr /*hFont*/, html::web_color /*color*/,
 			                              pixel_t /*width*/, const html::position& /*pos*/)
 			{
@@ -218,7 +218,6 @@ namespace yurba::html
 			virtual void draw_image(html::uint_ptr hdc, const background_layer& layer, const std::string& url,
 			                        const std::string& base_url) = 0;
 
-			// src in image pixels
 			// An inline <svg> drawn as a no-repeat image into layer.origin_box. A container that can't says so, and the
 			// element is drawn as a data: URL image instead.
 			virtual bool can_draw_svg() const { return false; }
@@ -228,6 +227,7 @@ namespace yurba::html
 			{
 			}
 
+			// src in image pixels
 			virtual void draw_image_slice(html::uint_ptr hdc, const std::string& url, const std::string& base_url, const position& src,
 			                              const position& dst, const position& clip, int image_rendering)
 			{
@@ -462,8 +462,8 @@ namespace yurba::html
 
 			virtual void draw_canvas(uint_ptr /*hdc*/, uint_ptr /*canvas*/, const position& /*pos*/) {}
 
-			// the canvas again, blank, under the same id: whatever drew it lost its bitmap (a GPU process that died)
-			// 0: all of them.
+			// the canvas again, blank, under the same id: whatever drew it lost its bitmap (a GPU process that died);
+			// canvas 0: all of them
 			virtual void canvas_renew(uint_ptr /*canvas*/) {}
 
 			// A copy of the canvas as it is now, for canvas_take of a container on another thread, where the two are drawn in

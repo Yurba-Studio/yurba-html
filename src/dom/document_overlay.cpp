@@ -45,6 +45,7 @@ namespace yurba::html
 	bool document::overlay_boxes(std::vector<std::shared_ptr<render_item>>& boxes)
 	{
 		boxes.clear();
+
 		std::vector<render_item*> old_promoted;
 		for(const auto& w : m_promoted)
 		{
@@ -69,6 +70,7 @@ namespace yurba::html
 		}
 
 		m_overlay_blocked.clear();
+
 		if(!m_root || !m_root_render) return !old_promoted.empty() || !old_blocked.empty();
 
 		overlay_scan scan(*this);
@@ -122,6 +124,7 @@ namespace yurba::html
 	std::vector<std::pair<int, size_t>> document::overlay_scan::path_of(const std::shared_ptr<render_item>& ri)
 	{
 		std::vector<std::pair<int, size_t>> path{{ri->paint_z_index(), order_of(ri)}};
+
 		for(auto a = ri->parent(); a && !a->is_root(); a = a->parent())
 		{
 			if(a->creates_stacking_context()) path.emplace_back(a->paint_z_index(), order_of(a));
@@ -329,6 +332,7 @@ namespace yurba::html
 		{
 			overlay_scope inside(*this, true);
 			auto ri = const_cast<render_item*>(box)->shared_from_this();
+
 			if(ri->css().get_position() == element_position_fixed)
 			{
 				ri->draw_layer(hdc, m_fixed_x, m_fixed_y, clip);
@@ -350,6 +354,7 @@ namespace yurba::html
 				}
 
 				ri->draw_layer(hdc, x + p.x - ri->pos().x, y + p.y - ri->pos().y, clip);
+
 				if(it != m_promoted_clip.end()) m_container->del_clip();
 			}
 		}
@@ -400,6 +405,7 @@ namespace yurba::html
 	void document::get_sticky_boxes(position::vector& boxes, bool without_overlay, bool viewport_only)
 	{
 		boxes.clear();
+
 		position vp;
 		m_container->get_viewport(vp);
 

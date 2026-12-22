@@ -7,7 +7,6 @@
 
 namespace yurba::html
 {
-
 	bool eval_op(float x, short op, float value)
 	{
 		const float epsilon = 0.00001f;
@@ -174,6 +173,7 @@ namespace yurba::html
 	trilean media_query::check(const media_features& features) const
 	{
 		trilean result;
+
 		// deprecated types are valid but match nothing
 		if(m_media_type >= media_type_first_deprecated)
 		{
@@ -313,6 +313,7 @@ namespace yurba::html
 
 		std::string ident = tokens[0].ident();
 		bool _not = false;
+
 		if(ident == "not")
 		{
 			index++;
@@ -360,6 +361,7 @@ namespace yurba::html
 	                           const std::shared_ptr<document>& doc)
 	{
 		media_in_parens media_in_parens;
+
 		if(at(tokens, index).ident() == "not")
 		{
 			if(!parse_media_in_parens(at(tokens, index + 1), media_in_parens, doc))
@@ -438,6 +440,7 @@ namespace yurba::html
 		int index = 0;
 		media_condition condition;
 		media_feature media_feature;
+
 		if(parse_media_condition(tokens, index, true, condition, doc) && index == static_cast<int>(tokens.size()))
 		{
 			media_in_parens = condition;
@@ -525,8 +528,32 @@ namespace yurba::html
 				return false;
 			}
 
+			// the initial font, for the root units too: the query must not depend on the style it chooses
+			switch(length.units())
+			{
+			case css_units_rem:
+				length.set_value(length.val(), css_units_em);
+				break;
+			case css_units_rex:
+				length.set_value(length.val(), css_units_ex);
+				break;
+			case css_units_rch:
+				length.set_value(length.val(), css_units_ch);
+				break;
+			case css_units_rcap:
+				length.set_value(length.val(), css_units_cap);
+				break;
+			case css_units_ric:
+				length.set_value(length.val(), css_units_ic);
+				break;
+			default:
+				break;
+			}
+
 			font_metrics fm;
-			fm.x_height = fm.font_size = doc->container()->get_default_font_size();
+			fm.font_size = doc->container()->get_default_font_size();
+			fm.x_height = fm.font_size * 0.5f;
+			fm.ch_width = fm.x_height;
 			doc->cvt_units(length, fm, 0_px);
 			val[0].n.number = length.val();
 			return true;
@@ -537,10 +564,12 @@ namespace yurba::html
 			{
 				return false;
 			}
+
 			if(val[0].type == DIMENSION)
 			{
 				std::string unit = lowcase(val[0].unit());
 				constexpr auto allowed_units = split_css_values<4>("dpi;dpcm;dppx;x"); // x == dppx
+
 				if(!css_values(allowed_units).has(unit) || val[0].n.number < 0)
 				{
 					return false;
@@ -615,7 +644,8 @@ namespace yurba::html
 				return false;
 			}
 
-			value = mf_info.value_type == _keyword_ ? static_cast<float>(_none_) : 0;
+			const string_id off = contains(mf_info.keywords, _no_preference_) ? _no_preference_ : _none_;
+			value = mf_info.value_type == _keyword_ ? static_cast<float>(off) : 0;
 			op = u'≠';
 			return true;
 		}
@@ -645,6 +675,7 @@ namespace yurba::html
 				{
 					return false;
 				}
+
 				if(!convert_units(mf_info, val, doc))
 				{
 					return false;
@@ -661,6 +692,7 @@ namespace yurba::html
 			{
 				return false;
 			}
+
 			if(!convert_units(mf_info, val, doc))
 			{
 				return false;
@@ -669,9 +701,9 @@ namespace yurba::html
 			value = val[0].n.number;
 			op = '=';
 			return true;
+		}
 
-		} // Range syntax.
-
+		// range syntax
 		auto mf_info = at(supported_media_features, name);
 		if(!mf_info || mf_info.type == _discrete_)
 		{
@@ -800,6 +832,7 @@ namespace yurba::html
 
 		int index;
 		std::string name;
+
 		auto mf_name = [&]()
 		{
 			if(at(tokens, index).type != IDENT)
@@ -885,7 +918,8 @@ namespace yurba::html
 
 		short op;
 		css_token val[2];
-		// A lambda avoids the "assignment within conditional expression" warning.
+
+		// a lambda avoids the "assignment within conditional expression" warning
 		auto reverse = [](short& _op)
 		{
 			_op = mirror(_op);
@@ -897,6 +931,7 @@ namespace yurba::html
 		{
 			media_feature mf = {name};
 			mf.op = op;
+
 			if(!mf.verify_and_convert_units(_range_, val, nullptr, doc))
 			{
 				return false;
@@ -908,12 +943,14 @@ namespace yurba::html
 
 		short op2;
 		css_token val2[2];
+
 		if((start() && mf_value(val) && mf_lt(op) && mf_name() && mf_lt(op2) && mf_value(val2) && end()) ||
 		   (start() && mf_value(val) && mf_gt(op) && mf_name() && mf_gt(op2) && mf_value(val2) && end()))
 		{
 			media_feature mf = {name};
 			mf.op = op;
 			mf.op2 = op2;
+
 			if(!mf.verify_and_convert_units(_range_, val, val2, doc))
 			{
 				return false;

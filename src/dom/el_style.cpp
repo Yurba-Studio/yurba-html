@@ -24,6 +24,7 @@ void yurba::html::el_style::parse_attributes()
 	{
 		if(el->is_text()) el->get_text(text);
 	}
+
 	if(!get_document()->container()->allow_inline_style(get_attr("nonce"), text)) return;
 
 	// XHTML-style <![CDATA[ ]]> markers survive the HTML parser
@@ -53,6 +54,7 @@ void yurba::html::el_style::parse_attributes()
 void yurba::html::el_style::replace_rules(const std::string& text)
 {
 	if(!m_sheet) return;
+
 	get_document()->replace_stylesheet(m_sheet, text.c_str(), nullptr, get_attr("media"), m_added_scope);
 }
 

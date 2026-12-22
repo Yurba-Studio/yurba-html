@@ -3,7 +3,6 @@
 
 namespace yurba::html
 {
-
 	el_td::el_td(const std::shared_ptr<document>& doc) : html_tag(doc)
 	{
 	}
@@ -69,10 +68,10 @@ namespace yurba::html
 					m_style.add_property(_padding_left_, px);
 				}
 			}
+
 			break;
 		}
 
 		html_tag::parse_attributes();
 	}
-
 } // namespace yurba::html

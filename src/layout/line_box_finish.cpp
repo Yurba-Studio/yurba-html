@@ -65,7 +65,6 @@ namespace yurba::html
 		case va_middle:
 			// the box's middle (half of ascent - descent above its baseline) at half the parent's x-height, as Blink
 			return current.baseline - current.fm.x_height / 2_px + (new_font.ascent - new_font.descent) / 2_px;
-
 		case va_text_top:
 			return current.baseline - (current.fm.height - current.fm.base_line()) + new_font.height - new_font.base_line();
 		case va_text_bottom:
@@ -81,12 +80,15 @@ namespace yurba::html
 
 	void line_box::drop_line_end(std::list<std::unique_ptr<line_box_item>>& next_line)
 	{
+		bool break_dropped = false;
+
 		while(!m_items.empty())
 		{
 			if(m_items.back()->get_type() == line_box_item::type_text_part)
 			{
 				if(m_items.back()->get_el()->is_break() || m_items.back()->get_el()->is_white_space())
 				{
+					break_dropped = break_dropped || m_items.back()->get_el()->is_break();
 					m_width -= m_items.back()->width();
 					m_items.back()->get_el()->skip(true);
 					m_items.pop_back();
@@ -96,7 +98,8 @@ namespace yurba::html
 					break;
 				}
 			}
-			else if(m_items.back()->get_type() == line_box_item::type_inline_start)
+			// a box with a break in it starts on this line
+			else if(m_items.back()->get_type() == line_box_item::type_inline_start && !break_dropped)
 			{
 				m_width -= m_items.back()->width();
 
@@ -114,17 +117,14 @@ namespace yurba::html
 		for(auto it = m_items.end(); it != m_items.begin();)
 		{
 			--it;
-			if((*it)->get_type() == line_box_item::type_inline_end) continue;
-
-			if((*it)->get_type() != line_box_item::type_text_part || !(*it)->get_el()->is_white_space() || (*it)->get_el()->is_break())
-			{
-				break;
-			}
+			if((*it)->get_type() == line_box_item::type_inline_end || (*it)->get_el()->is_break()) continue;
+			if((*it)->get_type() != line_box_item::type_text_part || !(*it)->get_el()->is_white_space()) break;
 
 			const pixel_t w = (*it)->width();
 			(*it)->get_el()->skip(true);
 			m_width -= w;
 			it = m_items.erase(it);
+
 			for(auto after = it; after != m_items.end(); ++after)
 				(*after)->pos().x -= w;
 		}
@@ -135,7 +135,7 @@ namespace yurba::html
 		auto iter = m_items.rbegin();
 		while(iter != m_items.rend())
 		{
-			if((*iter)->get_type() == line_box_item::type_text_part)
+			if((*iter)->get_type() == line_box_item::type_text_part && !(*iter)->get_el()->is_break())
 			{
 				if((*iter)->get_el()->is_white_space())
 				{
@@ -147,6 +147,7 @@ namespace yurba::html
 					{
 						auto r_iter = iter;
 						r_iter--;
+
 						while(true)
 						{
 							(*r_iter)->pos().x -= (*iter)->width();
@@ -188,6 +189,7 @@ namespace yurba::html
 				{
 					frag->m_frag_flags |= render_text::frag_show_hyphen;
 					m_width += frag->m_hyphen_width;
+
 					if(last_box)
 					{
 						frag->m_frag_flags |= render_text::frag_hyphen_outside;
@@ -202,6 +204,7 @@ namespace yurba::html
 					}
 				}
 			}
+
 			break;
 		}
 	}
@@ -370,6 +373,7 @@ namespace yurba::html
 	void line_box::finisher::add_widths(const line_box_item* lbi)
 	{
 		line.m_rendered_width.natural_width += lbi->get_rendered_natural_width();
+
 		const auto item_ws = break_white_space(lbi->get_el());
 		if(item_ws == white_space_nowrap || item_ws == white_space_pre)
 		{
@@ -397,7 +401,9 @@ namespace yurba::html
 		}
 
 		counter++;
-		if((line.m_text_align == text_align_right || spacing_x != 0_px) && counter == static_cast<int>(line.m_items.size()))
+
+		if((line.m_text_align == text_align_right || spacing_x != 0_px) && counter == static_cast<int>(line.m_items.size()) &&
+		   lbi->get_type() != line_box_item::type_inline_start)
 		{
 			lbi->pos().x = line.m_right + (line.m_text_align == text_align_right ? line.m_align_extra : 0_px) - lbi->pos().width;
 		}
@@ -448,6 +454,7 @@ namespace yurba::html
 		{
 			const auto& nfm = ecss.get_font_metrics();
 			const auto& pfm = current_context.fm;
+
 			current_context.baseline += ecss.get_vertical_align() == va_text_top
 			                                ? pfm.content_inset_top + over - (nfm.height - nfm.base_line())
 			                                : nfm.base_line() - under - pfm.content_inset_bottom;
@@ -468,6 +475,7 @@ namespace yurba::html
 		if(!is_one_of(lbi->get_el()->src_el()->css().get_display(), display_inline_text, display_inline))
 		{
 			content_offset = lbi->get_el()->content_offset_top();
+
 			switch(lbi->get_el()->css().get_vertical_align())
 			{
 			case va_bottom:
@@ -531,6 +539,7 @@ namespace yurba::html
 		else if(current_context.start_lbi)
 		{
 			current_context.start_lbi->add_item_height(lbi->top(), lbi->bottom());
+
 			switch(current_context.start_lbi->get_el()->css().get_vertical_align())
 			{
 			case va_top:
@@ -581,6 +590,7 @@ namespace yurba::html
 	void line_box::finisher::set_fixed_height()
 	{
 		line.m_height = line_height.value();
+
 		if(line_max_height.count != 0)
 		{
 			top_shift = std::abs(line_max_height.top.value());
@@ -590,6 +600,7 @@ namespace yurba::html
 			// from the line's top to avoid rounding errors
 			line.m_baseline = line_height.value() - (top_shift_correction + line_max_height.height()) + line_max_height.bottom;
 			top_shift += top_shift_correction;
+
 			if(inline_boxes_dims.count)
 			{
 				const pixel_t diff2(std::abs(inline_boxes_dims.top.value()) - std::abs(top_shift.value()));
@@ -631,8 +642,10 @@ namespace yurba::html
 			// matches Chrome: half-leading above the baseline is floored, in device px (Chrome lays out zoomed)
 			auto doc = line.m_items.front()->get_el()->src_el()->get_document();
 			const double dpr = doc && doc->container() ? doc->container()->device_pixel_ratio() : 1;
+
 			const double leading = float(line_height.value() - (line.m_font_metrics.ascent + line.m_font_metrics.descent));
 			pixel_t half = pixel_t(float(std::floor(leading * dpr / 2 + 1e-4) / dpr));
+
 			pixel_t top = std::min(inline_boxes_dims.top, -(line.m_font_metrics.ascent + half));
 			pixel_t bottom = std::max(inline_boxes_dims.bottom, line_height.value() - (line.m_font_metrics.ascent + half));
 
@@ -755,6 +768,7 @@ namespace yurba::html
 		// nor are the horizontal ones part of it: its background ends at the border
 		inlines.back().box.x = lbi->left();
 		if(lbi->get_type() == line_box_item::type_inline_start) inlines.back().box.x += lbi->get_el()->margin_left();
+
 		inlines.back().box.y = lbi->top() - (lbi->get_el()->content_offset_top() - mt) + efm.content_inset_top;
 		inlines.back().box.height = lbi->bottom() - lbi->top() + lbi->get_el()->content_offset_height() - mt - mb - efm.content_inset_top -
 		                            efm.content_inset_bottom;
@@ -781,6 +795,24 @@ namespace yurba::html
 		}
 	}
 
+	// of a line without content; what still starts there with no width goes on in the next line as well
+	void line_box::carry_open_boxes(std::list<std::unique_ptr<line_box_item>>& next_line) const
+	{
+		int closed = 0;
+		for(auto it = m_items.rbegin(); it != m_items.rend(); ++it)
+		{
+			const auto type = (*it)->get_type();
+			if(type == line_box_item::type_text_part) continue;
+
+			if(type == line_box_item::type_inline_end)
+				closed++;
+			else if(closed > 0)
+				closed--;
+			else
+				next_line.emplace_front(std::make_unique<lbi_continue>((*it)->get_el()));
+		}
+	}
+
 	std::list<std::unique_ptr<line_box_item>> line_box::finish(bool last_box, const containing_block_context& containing_block_size)
 	{
 		restore_logical();
@@ -802,10 +834,17 @@ namespace yurba::html
 
 		if(!finished_with_break) show_hyphen(last_box);
 
-		if(is_empty() || (last_box && is_break_only()))
+		// the break is gone from the items, but the boxes around it are on the line
+		const bool blank_with_boxes = finished_with_break && !m_items.empty();
+		const bool boxes = std::ranges::any_of(
+			m_items, [](const auto& item)
+			{ return item->get_type() == line_box_item::type_inline_start || item->get_type() == line_box_item::type_inline_continue; });
+
+		if((is_empty() && !blank_with_boxes) || (last_box && is_break_only() && !boxes))
 		{
 			m_height = m_default_line_height.computed_value;
 			m_baseline = m_font_metrics.base_line();
+			if(!last_box) carry_open_boxes(ret_items);
 			return ret_items;
 		}
 
@@ -823,6 +862,7 @@ namespace yurba::html
 
 		f.place_boxes();
 		f.continue_open_boxes(ret_items);
+
 		return ret_items;
 	}
 } // namespace yurba::html

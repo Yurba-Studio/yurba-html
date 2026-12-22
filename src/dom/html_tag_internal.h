@@ -21,6 +21,7 @@ namespace yurba::html
 
 		// 1, 0, -1 = unknown; cached so selectors don't lock the document each time
 		inline thread_local int t_doc_shadow = -1;
+
 		// the document's scope groups (document::scope_class) and their chains (document::group_chain), cached with
 		// t_doc_shadow
 		inline thread_local const std::vector<int>* t_scope_groups = nullptr;
@@ -165,8 +166,10 @@ namespace yurba::html
 
 		inline thread_local bool t_matching_backdrop = false;
 		inline thread_local int t_matching_scrollbar = -1;
+
 		// ::selection matches only while html_tag::selection_style asks
 		inline thread_local bool t_matching_selection = false;
+
 		// :hover/:active after a scrollbar pseudo-element mean the part's state, not the element's: bit 0 hovered, bit 1 pressed
 		inline thread_local int t_scrollbar_state = 0;
 
@@ -184,6 +187,7 @@ namespace yurba::html
 
 		// matching another element's compound; a :has() there needs its subtree restyled
 		inline thread_local int t_left_level = 0;
+
 		// same, through a sibling combinator
 		inline thread_local int t_sibling_level = 0;
 

@@ -1,6 +1,7 @@
 #ifndef YURBA_HTML_FLEX_ITEM_H
 #define YURBA_HTML_FLEX_ITEM_H
 
+#include <cstdint>
 #include "formatting_context.h"
 #include "render_item.h"
 
@@ -46,8 +47,9 @@ namespace yurba::html
 			def_value<pixel_t> max_size = 0_px;
 			pixel_t main_size = 0_px; // hypothetical until distribute_free_space, then used
 
-			int grow = 0;
-			int shrink = 0;
+			// the flex factors times 1000
+			int64_t grow = 0;
+			int64_t shrink = 0;
 			pixel_t scaled_flex_shrink_factor = 0;
 
 			bool frozen = false;

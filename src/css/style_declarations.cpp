@@ -201,6 +201,7 @@ namespace yurba::html
 		{
 			// before remove_whitespace drops the spaces
 			if(source) source->push_back({decl.name, trim(get_repr(decl.value)), decl.important});
+
 			if(decl.name.size() > 2 && decl.name[0] == '-' && decl.name[1] == '-')
 			{
 				// kept as written, minus surrounding spaces, for getComputedStyle
@@ -211,6 +212,7 @@ namespace yurba::html
 				size_t lead = 0;
 				while(lead < v.size() && v[lead].type == WHITESPACE)
 					lead++;
+
 				if(lead) v.erase(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(lead));
 			}
 			else
@@ -305,6 +307,7 @@ namespace yurba::html
 		{
 			declaration_source d;
 			d.important = packed[pos++] == '!';
+
 			size_t name_end = packed.find('\0', pos);
 			if(name_end == std::string::npos) break;
 

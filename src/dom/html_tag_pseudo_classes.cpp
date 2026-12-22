@@ -123,6 +123,7 @@ namespace yurba::html
 		case _nth_last_of_type_:
 		{
 			mark_structure(el_parent, sel.name == _nth_child_ || sel.name == _nth_of_type_ ? sf_children_forward : sf_children_backward);
+
 			if(!el_parent)
 			{
 				return false;
@@ -361,8 +362,8 @@ namespace yurba::html
 		case _checked_:
 			return (is_checkable && has_attr("checked")) || (m_tag == _option_ && has_attr("selected")) ? 1 : 0;
 		case _indeterminate_:
-			// a progress without a value (the indeterminate state of checkboxes is not kept)
-			return m_tag == _progress_ && !has_attr("value") ? 1 : 0;
+			// a checkbox gets the state from the script
+			return (m_tag == _progress_ && !has_attr("value")) || (is_checkable && has_pseudo_class(_indeterminate_)) ? 1 : 0;
 		case _default_:
 			return (is_checkable && has_attr("checked")) || (m_tag == _option_ && has_attr("selected")) ||
 			               (type == "submit" || (is_button && (!get_attr("type") || lowcase(get_attr("type")) == "submit")))
@@ -379,11 +380,12 @@ namespace yurba::html
 		case _read_write_:
 			return is_text_field && !has_attr("readonly") && !disabled() ? 1 : 0;
 		case _read_only_:
-			return is_text_field && !has_attr("readonly") && !has_attr("disabled") ? 0 : 1;
+			return is_text_field && !has_attr("readonly") && !disabled() ? 0 : 1;
 		case _placeholder_shown_:
 		{
 			if(!is_text_field || !has_attr("placeholder")) return 0;
 			if(auto ctl = dynamic_cast<const el_control*>(this)) return ctl->value().empty() ? 1 : 0;
+
 			const char* value = get_attr("value");
 			return !value || !*value ? 1 : 0;
 		}
@@ -398,6 +400,7 @@ namespace yurba::html
 		{
 			auto ctl = dynamic_cast<const el_control*>(this);
 			if(!ctl || !ctl->user_changed()) return 0;
+
 			int state = validity();
 			return state >= 0 && (state == 1) == (name == _user_invalid_) ? 1 : 0;
 		}
@@ -406,6 +409,7 @@ namespace yurba::html
 		{
 			int range = -1;
 			if(validity(&range) < 0 || range < 0) return 0;
+
 			return (range == 1) == (name == _in_range_) ? 1 : 0;
 		}
 		case _defined_:

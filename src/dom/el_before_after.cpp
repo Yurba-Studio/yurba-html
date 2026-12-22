@@ -1,5 +1,6 @@
 #include "html.h"
 #include "el_before_after.h"
+#include "document.h"
 #include "el_text.h"
 #include "el_space.h"
 #include "el_image.h"
@@ -28,6 +29,7 @@ static std::string quote_text(const yurba::html::element* el, bool open, int dep
 
 		yurba::html::lcase(lang);
 		lang = lang.substr(0, lang.find('-'));
+
 		if(lang == "ru" || lang == "uk" || lang == "be")
 			list = {"\u00AB", "\u00BB", "\u201E", "\u201C"};
 		else if(lang == "de" || lang == "cs" || lang == "sk")
@@ -47,6 +49,7 @@ static std::string quote_text(const yurba::html::element* el, bool open, int dep
 		{
 			size_t end = quotes.find('\x1f', pos);
 			if(end == std::string::npos) end = quotes.size();
+
 			list.push_back(quotes.substr(pos, end - pos));
 			pos = end + 1;
 		}
@@ -96,8 +99,12 @@ void yurba::html::el_before_after_base::add_style(const style& style)
 	html_tag::add_style(style);
 
 	elements_list children(m_children.begin(), m_children.end());
+	auto quotes = std::move(m_quotes);
+	auto counters = std::move(m_counters);
+
 	m_children.clear();
 	m_quotes.clear();
+	m_counters.clear();
 
 	const auto& content_property = style.get_property(_content_);
 	if(content_property.is<std::string>() && !content_property.get<std::string>().empty())
@@ -117,6 +124,7 @@ void yurba::html::el_before_after_base::add_style(const style& style)
 				if(str.at(i) == '"' || str.at(i) == '\'')
 				{
 					auto chr = str.at(i);
+
 					add_keywords(fnc);
 					fnc.clear();
 					i++;
@@ -127,6 +135,7 @@ void yurba::html::el_before_after_base::add_style(const style& style)
 						pos += str[pos] == '\\' ? 2 : 1;
 
 					if(pos >= str.length()) pos = std::string::npos;
+
 					std::string txt;
 					if(pos == std::string::npos)
 					{
@@ -184,6 +193,32 @@ void yurba::html::el_before_after_base::add_style(const style& style)
 	{
 		for(const auto& child : children)
 			m_children.push_back(child);
+
+		m_quotes = std::move(quotes);
+		m_counters = std::move(counters);
+	}
+}
+
+// adds what the escape at txt[i], a backslash, stands for; i moves to its last character
+void yurba::html::el_before_after_base::add_escape(const std::string& txt, size_t& i, std::string& out)
+{
+	// an escape is up to six hex digits ("\002022" as well as "\2022"), or any other character for itself
+	size_t digits = 0;
+	while(digits < 6 && i + 1 + digits < txt.size() && isxdigit(static_cast<unsigned char>(txt[i + 1 + digits])))
+		digits++;
+
+	if(digits)
+	{
+		out += convert_escape(txt.substr(i + 1, digits).c_str());
+		i += digits;
+
+		// one whitespace after a hex escape ends it and isn't content
+		if(i + 1 < txt.size() && isspace(static_cast<unsigned char>(txt[i + 1]))) i++;
+	}
+	else if(i + 1 < txt.size())
+	{
+		// a line break after the backslash continues the string
+		if(txt[++i] != '\n') out += txt[i];
 	}
 }
 
@@ -204,25 +239,7 @@ void yurba::html::el_before_after_base::add_text(const std::string& txt)
 		const char chr = txt[i];
 		if(chr == '\\')
 		{
-			// an escape is up to six hex digits ("\002022" as well as "\2022"), or any other character for itself
-			size_t digits = 0;
-			while(digits < 6 && i + 1 + digits < txt.size() && isxdigit(static_cast<unsigned char>(txt[i + 1 + digits])))
-				digits++;
-
-			if(digits)
-			{
-				word += convert_escape(txt.substr(i + 1, digits).c_str());
-				i += digits;
-
-				// one whitespace after a hex escape ends it and isn't content
-				if(i + 1 < txt.size() && isspace(static_cast<unsigned char>(txt[i + 1]))) i++;
-			}
-			else if(i + 1 < txt.size())
-			{
-				// a line break after the backslash continues the string
-				if(txt[++i] != '\n') word += txt[i];
-			}
-
+			add_escape(txt, i, word);
 			continue;
 		}
 
@@ -247,6 +264,7 @@ void yurba::html::el_before_after_base::add_keywords(const std::string& words)
 {
 	string_vector list;
 	split_string(words, list, " \t\n");
+
 	for(auto& w : list)
 	{
 		lcase(w);
@@ -257,6 +275,90 @@ void yurba::html::el_before_after_base::add_keywords(const std::string& words)
 			m_quotes.emplace_back(el, w == "open-quote");
 		}
 	}
+}
+
+static int counter_style_of(std::string style)
+{
+	yurba::html::trim(style);
+	yurba::html::lcase(style);
+	if(style.empty()) return yurba::html::list_style_type_decimal;
+
+	auto index = yurba::html::css_values(yurba::html::list_style_type_strings).value_index(style);
+	return index ? *index : yurba::html::list_style_type_decimal;
+}
+
+// The text stays empty here: the value comes from the whole tree (document::update_counters).
+void yurba::html::el_before_after_base::add_counter(const std::string& params, bool all)
+{
+	string_vector parts;
+	split_string(params, parts, ",", "", "\"'");
+
+	for(auto& part : parts)
+		trim(part);
+
+	const size_t style_at = all ? 2 : 1;
+	if(parts.size() < style_at || parts[0].empty()) return;
+
+	counter_text counter;
+	counter.name = _id(parts[0]);
+	counter.all = all;
+	counter.style = counter_style_of(parts.size() > style_at ? parts[style_at] : std::string());
+
+	if(all)
+	{
+		std::string quoted = parts[1];
+		if(quoted.size() >= 2 && (quoted[0] == '"' || quoted[0] == '\'') && quoted.back() == quoted[0])
+			quoted = quoted.substr(1, quoted.size() - 2);
+
+		for(size_t i = 0; i < quoted.size(); i++)
+		{
+			if(quoted[i] == '\\')
+				add_escape(quoted, i, counter.separator);
+			else
+				counter.separator += quoted[i];
+		}
+	}
+
+	auto el = std::make_shared<el_text>("", get_document());
+	appendChild(el);
+	counter.text = el;
+	m_counters.push_back(std::move(counter));
+
+	if(auto doc = get_document()) doc->note_counter_text();
+}
+
+bool yurba::html::el_before_after_base::fill_counters(const std::vector<counter_scope>& scopes)
+{
+	bool changed = false;
+	for(const auto& counter : m_counters)
+	{
+		auto text = std::dynamic_pointer_cast<el_text>(counter.text.lock());
+		if(!text) continue;
+
+		std::string value;
+		bool found = false;
+		for(const auto& scope : scopes)
+		{
+			if(scope.name != counter.name) continue;
+
+			if(!counter.all)
+				value.clear();
+			else if(found)
+				value += counter.separator;
+
+			value += format_counter(scope.value, counter.style);
+			found = true;
+		}
+
+		if(!found) value = format_counter(0, counter.style);
+		if(text->text() == value) continue;
+
+		text->set_text(value);
+		text->compute_styles(false);
+		changed = true;
+	}
+
+	return changed;
 }
 
 void yurba::html::el_before_after_base::add_function(const std::string& fnc, const std::string& params)
@@ -292,22 +394,13 @@ void yurba::html::el_before_after_base::add_function(const std::string& fnc, con
 
 	// counter
 	case 1:
-		add_text(get_counter_value(params));
+		add_counter(params, false);
 		break;
 
 	// counters
 	case 2:
-	{
-		string_vector tokens;
-		split_string(params, tokens, ",");
-		for(auto& str : tokens)
-		{
-			trim(str);
-		}
-
-		add_text(get_counters_value(tokens));
-	}
-	break;
+		add_counter(params, true);
+		break;
 
 	// url
 	case 3:
@@ -352,6 +445,7 @@ std::string yurba::html::el_before_after_base::convert_escape(const char* txt)
 
 	// not a character: zero, a surrogate, past the end of Unicode
 	if(u_str[0] == 0 || (u_str[0] >= 0xD800 && u_str[0] <= 0xDFFF) || u_str[0] > 0x10FFFF) u_str[0] = 0xFFFD;
+
 	u_str[1] = 0;
 	return yurbahtml_from_utf32(u_str).c_str();
 }

@@ -230,7 +230,6 @@ namespace yurba::html
 	void set_thread_tag_hooks(unsigned (*get)(), void (*set)(unsigned tag));
 	unsigned thread_tag();
 	void set_thread_tag(unsigned tag);
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_STRING_ID_H

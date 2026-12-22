@@ -9,7 +9,6 @@
 #include <list>
 #include <memory>
 #include <tuple>
-
 #include <unordered_set>
 
 namespace yurba::html
@@ -19,35 +18,6 @@ namespace yurba::html
 	class render_item;
 	class scroll_view;
 
-	// lazy: an empty std::map still allocates
-	class counter_map
-	{
-			std::unique_ptr<std::map<string_id, int>> m_map;
-
-			static std::map<string_id, int>& none()
-			{
-				static std::map<string_id, int> empty;
-				return empty;
-			}
-
-		public:
-			using iterator = std::map<string_id, int>::iterator;
-
-			iterator find(string_id key) { return m_map ? m_map->find(key) : none().end(); }
-
-			iterator end() { return m_map ? m_map->end() : none().end(); }
-
-			int& operator[](string_id key)
-			{
-				if(!m_map) m_map = std::make_unique<std::map<string_id, int>>();
-				return (*m_map)[key];
-			}
-
-			bool empty() const { return !m_map || m_map->empty(); }
-	};
-
-	// same for maps that are empty on almost every element
-	// a vector that takes 8 bytes and no allocation while empty, for what most elements have none of
 	// The children of an element, linked through the children themselves: element::m_next_sibling owns the next one
 	// and m_prev_sibling points back; the first child's m_prev_sibling is the last child, so the list needs no pointer
 	// of its own to the end. It replaced a std::list, which allocated a sentinel node for every element (an
@@ -216,6 +186,7 @@ namespace yurba::html
 		return std::allocate_shared<T>(element_allocator<T>(), std::forward<A>(args)...);
 	}
 
+	// a vector that takes 8 bytes and no allocation while empty, for what most elements have none of
 	template<class T>
 	class lazy_vector
 	{
@@ -506,7 +477,7 @@ namespace yurba::html
 			bool m_initialized = false; // parse_attributes() ran
 			unsigned m_paint_version = 0;
 			unsigned m_content_version = 0;
-			counter_map m_counter_values;
+			uint64_t m_counter_sig = 0;
 			void* m_script_data = nullptr;
 
 		public:
@@ -626,6 +597,7 @@ namespace yurba::html
 			{
 				for(const auto& child : m_children)
 					child->parent(nullptr);
+
 				m_children.clear();
 			}
 
@@ -751,21 +723,19 @@ namespace yurba::html
 
 			element::ptr add_pseudo_after(const style& style) { return _add_before_after(1, style); }
 
-			std::string get_counter_value(const std::string& counter_name);
 			// style is a list_style_type
 			static std::string format_counter(int index, int style);
 			static const char* counter_suffix(int style);
-			std::string get_counters_value(const std::vector<std::string>& parameters);
-			void increment_counter(const string_id& counter_name_id, int increment = 1);
-			void reset_counter(const string_id& counter_name_id, int value = 0);
+			// the names and values of a counter-reset or counter-increment; a name without a number has default_value
+			static void parse_counter_tokens(const std::vector<std::string>& tokens, int default_value,
+			                                 const std::function<void(string_id, int)>& handler);
+
+			// html_tag::counter_declarations() when the counters were last counted; 0 for none
+			uint64_t counter_sig() const { return m_counter_sig; }
+
+			void set_counter_sig(uint64_t sig) { m_counter_sig = sig; }
 
 			void run_on_renderers(const std::function<bool(const std::shared_ptr<render_item>&)>& func);
-
-		private:
-			std::vector<element::ptr> get_siblings_before() const;
-			bool find_counter(string_id counter_name_id, std::map<string_id, int>::iterator& map_iterator);
-			void parse_counter_tokens(const std::vector<std::string>& tokens, int default_value,
-			                          const std::function<void(string_id, int)>& handler) const;
 	};
 
 	inline bool html::element::in_normal_flow() const
@@ -883,6 +853,7 @@ namespace yurba::html
 				next->m_prev_sibling = prev;
 			else
 				first->m_prev_sibling = prev; // el was the last
+
 			prev->m_next_sibling = std::move(el->m_next_sibling);
 		}
 
@@ -941,6 +912,7 @@ namespace yurba::html
 
 		element* next = el->m_next_sibling.get();
 		value_type keep = *pos;
+
 		unlink(el);
 		return {this, next};
 	}
@@ -948,6 +920,7 @@ namespace yurba::html
 	inline void child_list::remove(const value_type& el)
 	{
 		if(!el || el->m_in_list != this) return;
+
 		value_type keep = el;
 		unlink(keep.get());
 	}
@@ -972,6 +945,7 @@ namespace yurba::html
 		{
 			if(auto ri = weak_ri.lock()) return ri;
 		}
+
 		return nullptr;
 	}
 

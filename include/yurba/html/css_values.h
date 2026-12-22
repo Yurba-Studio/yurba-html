@@ -60,6 +60,7 @@ namespace yurba::html
 				{
 					return data[index];
 				}
+
 				return "";
 			}
 	};
@@ -567,7 +568,7 @@ namespace yurba::html
 	};
 
 	inline constexpr auto appearance_strings =
-		split_css_values<17>("none;auto;menulist-button;textfield;button;checkbox;listbox;menulist;meter;progress-bar;push-button;radio;"
+		split_css_values<16>("none;auto;menulist-button;textfield;button;checkbox;listbox;menulist;meter;progress-bar;push-button;radio;"
 	                         "searchfield;slider-horizontal;square-button;textarea");
 
 	enum appearance
@@ -1144,7 +1145,6 @@ namespace yurba::html
 		will_change_stacking = 1,   // stacking context, as for opacity, transform, filter, isolation, z-index...
 		will_change_containing = 2, // containing block for fixed and absolute descendants
 	};
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_CSS_VALUES_H

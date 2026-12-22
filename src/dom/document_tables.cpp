@@ -145,6 +145,7 @@ namespace yurba::html
 		{
 			auto this_element = std::find_if(parent->children().begin(), parent->children().end(),
 			                                 [&](const std::shared_ptr<render_item>& el) { return el == el_ptr; });
+
 			if(this_element != parent->children().end())
 			{
 				style_display el_disp = el_ptr->src_el()->css().get_display();

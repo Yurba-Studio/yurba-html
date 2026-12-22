@@ -34,8 +34,8 @@ namespace yurba::html
 			bool m_legacy_box = false; // display: -webkit-box laid out as a row flex box
 			int m_box_pack = 0;
 			int m_box_align = 0;
-			int m_line_clamp = 0;          // lines shown by line-clamp or -webkit-line-clamp on a vertical
-										   // -webkit-box, 0 = none
+			// line-clamp, or -webkit-line-clamp on a vertical -webkit-box: lines shown, 0 none
+			int m_line_clamp = 0;
 			bool m_line_clamp_std = false; // line-clamp: content after the lines is not drawn
 			appearance m_appearance = appearance_none;
 			box_sizing m_box_sizing = box_sizing_content_box;
@@ -130,7 +130,7 @@ namespace yurba::html
 
 			// the steps of compute, in its order: later ones read what earlier ones set
 			void compute_colors(const html_tag* el, const std::shared_ptr<document>& doc);
-			void compute_display(const html_tag* el, const std::shared_ptr<document>& doc);
+			void compute_display(const html_tag* el);
 			void compute_float(const html_tag* el);
 			void compute_overflow(const html_tag* el);
 			void compute_text_flow(const html_tag* el);
@@ -632,12 +632,14 @@ namespace yurba::html
 			uint64_t positioned_key() const
 			{
 				uint64_t k = (uint64_t) m_el_position | ((uint64_t) m_display << 4) | ((uint64_t) g_text().m_writing_mode << 12);
+
 				k |= (uint64_t) is_z_index_auto() << 16 | (uint64_t) (m_opacity < 1.0f) << 17 |
 				     (uint64_t) !g_xform().m_transform.empty() << 18;
 				k |= (uint64_t) has_mask() << 19 | (uint64_t) !g_rare().m_filter.empty() << 20 |
 				     (uint64_t) !g_rare().m_backdrop_filter.empty() << 21;
 				k |= (uint64_t) (m_mix_blend_mode != mix_blend_mode_normal) << 22 | (uint64_t) !g_rare().m_clip_path.empty() << 23;
 				k |= (uint64_t) contains_layout() << 24 | (uint64_t) extra_stacking_context() << 25;
+
 				return k;
 			}
 
@@ -720,6 +722,7 @@ namespace yurba::html
 				{
 					if(!img.is_empty()) return true;
 				}
+
 				return false;
 			}
 

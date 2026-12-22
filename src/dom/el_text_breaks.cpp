@@ -23,6 +23,7 @@ namespace yurba::html
 				unsigned char b = static_cast<unsigned char>(s[i]);
 				size_t len = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
 				if(i + len > s.size()) len = 1;
+
 				char32_t c = len == 1 ? b : len == 2 ? (b & 0x1F) : len == 3 ? (b & 0x0F) : (b & 0x07);
 				for(size_t k = 1; k < len; k++)
 					c = (c << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
@@ -99,6 +100,7 @@ namespace yurba::html
 				char32_t a = lower(cps[i - 1].c);
 				char32_t b = lower(cps[i].c);
 				static const char* const pairs[] = {"ch", "sh", "th", "ph", "wh", "gh", "ck", "qu"};
+
 				for(const char* p : pairs)
 				{
 					if(a == (char32_t) p[0] && b == (char32_t) p[1]) return true;
@@ -189,6 +191,7 @@ namespace yurba::html
 		char key[96];
 		snprintf(key, sizeof(key), "%p %zu %d %d %d %08x", (const void*) text.data(), text.size(), opt.line_break, opt.word_break,
 		         opt.cjk ? 1 : 0, (unsigned) std::hash<std::string_view>()(std::string_view(text).substr(0, 256)));
+
 		if(m_breaks_key == key && m_breaks.size() == text.size() + 1) return m_breaks;
 
 		m_breaks_key = key;
@@ -289,6 +292,7 @@ namespace yurba::html
 		{
 			using namespace yurba::html;
 			const auto& css = ri->src_el()->css();
+
 			if(css.get_display() == display_none || css.get_float() != float_none ||
 			   is_one_of(css.get_position(), element_position_absolute, element_position_fixed))
 			{
@@ -327,6 +331,7 @@ namespace yurba::html
 				for(auto it = up->children().rbegin(); it != up->children().rend(); ++it)
 				{
 					if(*it == child) continue;
+
 					if(auto c = last_character(*it)) return *c;
 				}
 
@@ -408,6 +413,7 @@ namespace yurba::html
 
 					std::vector<uint8_t> out;
 					yurba::html::line_breaks(around, out, break_options(par.get()));
+
 					if(out[2] != lb_no_break) add(cps[1].pos, k_break);
 				}
 			}

@@ -22,6 +22,7 @@ bool yurba::html::el_space::is_break() const
 			return true;
 		}
 	}
+
 	return false;
 }
 

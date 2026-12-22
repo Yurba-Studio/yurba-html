@@ -138,7 +138,6 @@ namespace yurba::html
 
 			return false;
 		}
-
 	} // namespace animation_detail
 
 	namespace
@@ -149,9 +148,11 @@ namespace yurba::html
 				std::string unit;
 		};
 
-		// The value with its numbers replaced by \x01, and the numbers.
+		// The value with its numbers replaced by \x01, and the numbers. Text with a \x01 of its own gives neither.
 		std::string scan_numbers(const std::string& s, std::vector<written_number>& nums)
 		{
+			if(s.contains('\x01')) return std::string();
+
 			std::string skeleton;
 			size_t i = 0;
 
@@ -169,6 +170,7 @@ namespace yurba::html
 					while(end < s.size() && s[end] != c)
 						end += s[end] == '\\' ? 2 : 1;
 					end = std::min(end + 1, s.size());
+
 					skeleton.append(s, i, end - i);
 					i = end;
 					continue;
@@ -212,6 +214,7 @@ namespace yurba::html
 					else
 						while(u < s.size() && isalpha((unsigned char) s[u]))
 							u++;
+
 					n.unit = s.substr(j, u - j);
 					for(auto& ch : n.unit)
 						ch = (char) tolower((unsigned char) ch);
@@ -227,6 +230,7 @@ namespace yurba::html
 					size_t j = i + 1;
 					while(j < s.size() && ident(s[j]))
 						j++;
+
 					skeleton.append(s, i, j - i);
 					i = j;
 					continue;
@@ -415,6 +419,7 @@ namespace yurba::html
 			{
 				const web_color& c = v->get<web_color>();
 				if(c.is_current_color) return "";
+
 				return "rgba(" + std::to_string(c.red) + ", " + std::to_string(c.green) + ", " + std::to_string(c.blue) + ", " +
 				       number_text(c.alpha / 255.0) + ")";
 			}
@@ -425,6 +430,7 @@ namespace yurba::html
 			const std::string& n = _s(name);
 			if(v->is<int>() && (n == "order" || n == "column-count" || n == "orphans" || n == "widows"))
 				return std::to_string(v->get<int>());
+
 			return "";
 		}
 
@@ -433,6 +439,7 @@ namespace yurba::html
 		{
 			std::vector<written_number> nums;
 			std::string sk = scan_numbers(s, nums);
+
 			std::erase(sk, ' ');
 			for(auto& c : sk)
 				c = (char) tolower((unsigned char) c);
@@ -565,6 +572,7 @@ namespace yurba::html
 			if(items.size() == 1) items.push_back(items[0]);
 			if(items.size() == 2) items.push_back(items[0]);
 			items.push_back(items[1]);
+
 			return items[0] + " " + items[1] + " " + items[2] + " " + items[3];
 		}
 
@@ -606,6 +614,7 @@ namespace yurba::html
 		{
 			thread_local std::vector<uint8_t> known; // 0: not asked yet, 1: written, 2: not
 			const size_t i = static_cast<size_t>(name);
+
 			if(i >= known.size()) known.resize(i + 256, 0);
 
 			if(!known[i])
@@ -632,6 +641,7 @@ namespace yurba::html
 				return name.starts_with("border-") && name.size() > 6 && name.compare(name.size() - 6, 6, "-width") == 0;
 			if(p == "border") return name.starts_with("border-") && !name.contains("radius") && !name.contains("image");
 			if(p == "columns") return name == "column-width" || name == "column-count";
+
 			return false;
 		}
 	} // namespace
@@ -685,10 +695,12 @@ namespace yurba::html
 				// an animated value: the one under it is only known as it is now
 				if(o != old->end() && o->second.m_cascade != cascade_animation) from = value_text(el, name, &o->second);
 			}
+
 			if(from.empty()) from = to;
 
 			// still running to the same value; one no transition covers any more stops (transition: none)
 			if(running != m_written_transitions.end() && running->to == to && def) continue;
+
 			if(from == to || from.empty() || to.empty() || !def || def->duration + std::max(0.0, def->delay) <= 0)
 			{
 				if(running != m_written_transitions.end() && (!def || from != to)) m_written_transitions.erase(running);
@@ -790,7 +802,6 @@ namespace yurba::html
 				std::string v1 = resolve(name, k1.value);
 				std::string v2 = resolve(name, k2.value);
 
-				// composition: add and accumulate
 				// a box of one to three values is written out to four, so that sides add and mix with sides
 				const bool box = name == _border_image_width_ || name == _border_image_outset_;
 				if(box)
@@ -824,11 +835,13 @@ namespace yurba::html
 				tr.run_sent = true;
 				add_animation_event(el, "transitionrun", _s(tr.name), 0);
 			}
+
 			if(!tr.start_sent && tr.start >= 0 && t >= 0)
 			{
 				tr.start_sent = true;
 				add_animation_event(el, "transitionstart", _s(tr.name), 0);
 			}
+
 			if(t >= tr.duration && tr.start >= 0)
 			{
 				tr.finished = true;
@@ -851,6 +864,7 @@ namespace yurba::html
 		document_container* container = doc ? doc->container() : nullptr;
 
 		written_animations(el, now, container, props);
+
 		// Transitions apply over animations.
 		run_written_transitions(el, now, container, props);
 
@@ -865,5 +879,4 @@ namespace yurba::html
 			m_props_changed = true;
 		}
 	}
-
 } // namespace yurba::html

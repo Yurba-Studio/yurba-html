@@ -7,9 +7,10 @@
 
 namespace yurba::html
 {
-
 	// the token tree and its walkers are recursive; deeper blocks become a <bad-string-token>
 	const int css_max_nesting = 256;
+	// & and :scope are replaced by the parent's text, which can double it at every level
+	const size_t css_max_expanded_selector = 64 * 1024;
 
 	class css_parser
 	{
@@ -76,7 +77,6 @@ namespace yurba::html
 	bool is_declaration_value(const css_token_vector& tokens, int index = 0);
 	bool is_any_value(const css_token_vector& tokens);
 	bool skip_whitespace(const css_token_vector& tokens, int& index);
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_CSS_PARSER_H

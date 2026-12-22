@@ -13,6 +13,7 @@
 uint64_t yurba::html::render_item::positioned_lists_signature() const
 {
 	uint64_t sig = 0;
+
 	if(has_flow() && !m_box->m_flow->m_positioned.empty())
 	{
 		std::vector<uintptr_t> list;
@@ -53,6 +54,7 @@ std::string yurba::html::render_item::positioned_list_text(const render_item* ow
 		names.push_back(p->src_el() ? intrinsic_path(p->src_el()) : std::string("?"));
 
 	std::sort(names.begin(), names.end());
+
 	std::string s = owner && owner->src_el() ? intrinsic_path(owner->src_el()) : std::string("?");
 	s += ":";
 	for(const auto& n : names)
@@ -70,6 +72,7 @@ bool yurba::html::render_item::fetch_positioned()
 	for(auto& el : m_children)
 	{
 		yurba::html::element_position el_pos = el->src_el()->css().get_position();
+
 		if(el_pos != element_position_static || el->is_layer() || el->is_z_index_item() || el->src_el()->css().contains_layout() ||
 		   el->src_el()->css().extra_stacking_context())
 		{
@@ -95,7 +98,9 @@ void yurba::html::render_item::do_static_render(pixel_t avail, pixel_t cb_width)
 	if(!m_cold || !m_cold->static_pos.pending) return;
 
 	m_cold->static_pos.pending = false;
+
 	const static_render& r = m_cold->static_pos;
+
 	if(cb_width < 0_px) cb_width = r.cb.width;
 
 	auto render_at = [&](pixel_t box)
@@ -110,6 +115,7 @@ void yurba::html::render_item::do_static_render(pixel_t avail, pixel_t cb_width)
 		pixel_t avail_box = avail >= 0_px ? avail : static_cast<pixel_t>(r.cb.width);
 		auto s = intrinsic(r.cb.new_width(cb_width), nullptr);
 		calc_outlines(cb_width); // sizes may come from the cache
+
 		render_at(std::min(std::max(s.min_content, avail_box), s.max_content));
 		return;
 	}
@@ -131,8 +137,10 @@ void yurba::html::render_item::do_static_render(pixel_t avail, pixel_t cb_width)
 	{
 		pixel_t fill = width();
 		pixel_t target = std::min(std::max(rw.min_width, fill), rw.natural_width);
+
 		const css_properties& c = src_el()->css();
 		bool percent_limits = avail >= 0_px && (c.get_max_width().has_percentage() || c.get_min_width().has_percentage());
+
 		if(target != fill || percent_limits) render_at(target);
 	}
 }
@@ -234,6 +242,7 @@ void yurba::html::render_item::place_inner_positioned(const std::shared_ptr<rend
 	if(!kept || el->cold_or_empty().placed.fixed_below)
 	{
 		el->render_positioned();
+
 		if(!placed)
 		{
 			auto& sp = el->cold().subtree;
@@ -288,6 +297,7 @@ bool yurba::html::render_item::escaped(const render_item* box) const
 void yurba::html::render_item::scrolled()
 {
 	auto doc = src_el()->get_document();
+
 	if(!fx().m_escaped.empty())
 	{
 		auto& escaped_boxes = fxw().m_escaped;
@@ -301,6 +311,7 @@ void yurba::html::render_item::scrolled()
 		for(auto& e : escaped_boxes)
 		{
 			auto box = e.box.lock();
+
 			box->m_pos.x += get_scroll_left() - e.left;
 			box->m_pos.y += get_scroll_top() - e.top;
 
@@ -333,6 +344,7 @@ bool yurba::html::render_item::anchor_clipped(const std::shared_ptr<render_item>
 
 		box.x -= p->get_scroll_left();
 		box.y -= p->get_scroll_top();
+
 		if((p->css().get_overflow() > overflow_visible || p->css().paint_clip()) && !p->escaped(child))
 		{
 			position clip(-p->bx().m_padding.left, -p->bx().m_padding.top, p->m_pos.width + p->bx().m_padding.width(),
@@ -351,6 +363,7 @@ bool yurba::html::render_item::anchor_clipped(const std::shared_ptr<render_item>
 void yurba::html::render_item::sticky_offset(pixel_t& dx, pixel_t& dy) const
 {
 	dx = dy = 0_px;
+
 	const auto& c = css();
 	if(c.get_position() != element_position_sticky) return;
 
@@ -397,6 +410,7 @@ void yurba::html::render_item::sticky_offset(pixel_t& dx, pixel_t& dy) const
 		pixel_t room_down = cb.bottom() - b.bottom() - bx().m_margins.bottom; // how far it can move down in its block
 		pixel_t room_up = cb.top() - b.top() + bx().m_margins.top;            // how far up (negative)
 		pixel_t v = 0_px;
+
 		if(!off.bottom.is_predefined())
 		{
 			pixel_t limit = scrollport.bottom() - off.bottom.calc_percent(scrollport.height);
@@ -416,6 +430,7 @@ void yurba::html::render_item::sticky_offset(pixel_t& dx, pixel_t& dy) const
 		pixel_t room_right = cb.right() - b.right() - bx().m_margins.right;
 		pixel_t room_left = cb.left() - b.left() + bx().m_margins.left;
 		pixel_t h = 0_px;
+
 		if(!off.right.is_predefined())
 		{
 			pixel_t limit = scrollport.right() - off.right.calc_percent(scrollport.width);
@@ -438,6 +453,7 @@ bool yurba::html::render_item::sticks_to_viewport() const
 	{
 		if(is_sticky_scroller(*a)) return false;
 	}
+
 	return true;
 }
 
@@ -447,6 +463,7 @@ bool yurba::html::render_item::get_sticky_rules(sticky_rules& rules) const
 	if(c.get_position() != element_position_sticky) return false;
 
 	const auto& off = c.get_offsets();
+
 	auto par = parent();
 	if(!par) return false;
 
@@ -458,6 +475,7 @@ bool yurba::html::render_item::get_sticky_rules(sticky_rules& rules) const
 	b.y -= bx().m_padding.top + bx().m_borders.top;
 	b.width += bx().m_padding.width() + bx().m_borders.width();
 	b.height += bx().m_padding.height() + bx().m_borders.height();
+
 	position cb = par->get_placement(false);
 
 	rules.top = b.top();

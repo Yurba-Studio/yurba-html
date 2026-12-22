@@ -38,6 +38,7 @@ yurba::html::pixel_t yurba::html::render_item::contain_intrinsic_height() const
 void yurba::html::render_item::remember_size(const containing_block_context& cb)
 {
 	if((cb.size_mode & containing_block_context::size_mode_content) || measuring_min_content()) return;
+
 	if(css().cis_auto_width()) src_el()->set_remembered_width((float) m_pos.width);
 	if(css().cis_auto_height()) src_el()->set_remembered_height((float) m_pos.height);
 }
@@ -55,7 +56,9 @@ void yurba::html::render_item::apply_size_containment(rendered_width& ret, const
 		pixel_t mn = 0_px;
 		pixel_t mx = 0_px;
 		pixel_t cm = 0_px;
+
 		finish_intrinsic(w, w, mn, mx, cm);
+
 		fx_set(&flow_part::m_box_min, keep_min);
 		fx_set(&flow_part::m_box_max, keep_max);
 
@@ -93,6 +96,7 @@ yurba::html::render_item::intrinsic_sizes yurba::html::render_item::intrinsic(co
                                                                               formatting_context* fmt_ctx)
 {
 	if(css().has_calc_size() && !fx().m_calc_size_busy && calc_size_stale(cb)) resolve_calc_size(cb);
+
 	const int gen = src_el()->get_document()->layout_generation();
 
 	// a width from the ratio and a percentage height depends on the containing block's height, which is not in the key
@@ -110,9 +114,11 @@ yurba::html::render_item::intrinsic_sizes yurba::html::render_item::intrinsic(co
 	pixel_t min_content = 0_px;
 	pixel_t max_content = 0_px;
 	pixel_t content_min = 0_px;
+
 	if(size_contained())
 	{
 		calc_outlines(cb.render_width);
+
 		pixel_t w = contain_intrinsic_width();
 		finish_intrinsic(w, w, min_content, max_content, content_min);
 	}
@@ -136,13 +142,17 @@ yurba::html::render_item::intrinsic_sizes yurba::html::render_item::intrinsic(co
 		pixel_t mn = 0_px;
 		pixel_t mx = 0_px;
 		pixel_t cm = 0_px;
+
 		render_item::compute_intrinsic(cb, fmt_ctx, mn, mx, cm);
+
 		if(std::fabs((float) (mn - min_content)) > 0.5f || std::fabs((float) (mx - max_content)) > 0.5f)
 		{
 			std::string path = intrinsic_path(src_el());
 			std::string text;
 			src_el()->get_text(text);
+
 			if(text.size() > 40) text = text.substr(0, 40);
+
 			for(auto& ch : text)
 				if(ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
 
@@ -167,7 +177,9 @@ bool yurba::html::render_item::intrinsic_used(const char* what)
 		const char* v = getenv("YURBA_HTML_INTRINSIC_USE");
 		return "," + std::string(v ? v : "float,inline,flex,abspos,keywords,flexbox,gridbox") + ",";
 	}();
+
 	static thread_local std::unordered_map<const char*, bool> answers;
+
 	auto it = answers.find(what);
 	if(it != answers.end()) return it->second;
 
@@ -185,6 +197,7 @@ const char* yurba::html::render_item::intrinsic_trace()
 bool yurba::html::render_item::fits_by_intrinsic() const
 {
 	const auto& c = css();
+
 	if(src_el()->is_replaced()) return false;
 	if(c.vertical_direction() != 0 || fx().m_in_vertical) return false;
 	if(c.get_aspect_ratio() > 0) return false;
@@ -257,6 +270,7 @@ void yurba::html::render_item::aspect_ratio_intrinsic(const containing_block_con
 		const pixel_t edges = bx().m_padding.width() + bx().m_borders.width();
 		pixel_t w = pixel_t(height.calc_percent(percent ? cb.height.value : 0_px)) * pixel_t(style.get_aspect_ratio()) -
 		            (border_box ? edges : 0_px);
+
 		const css_length& least = style.get_min_width();
 		if(least.is_predefined())
 			w = std::max(w, fx().m_box_min);
@@ -265,6 +279,7 @@ void yurba::html::render_item::aspect_ratio_intrinsic(const containing_block_con
 
 		const css_length& most = style.get_max_width();
 		if(!most.is_predefined() && !most.has_percentage()) w = std::min(w, pixel_t(most.calc_percent(0_px)) - box_sizing_width());
+
 		w = std::max(w, 0_px);
 
 		fxw().m_box_min = fxw().m_box_max = w;
@@ -356,6 +371,7 @@ void yurba::html::render_item::finish_intrinsic(pixel_t content_min_width, pixel
 
 	pixel_t cmin = up(content_min_width);
 	pixel_t cmax = up(std::max(content_max_width, content_min_width));
+
 	fx_set(&flow_part::m_box_min, cmin);
 	fx_set(&flow_part::m_box_max, cmax);
 
@@ -390,10 +406,13 @@ void yurba::html::render_item::finish_intrinsic(pixel_t content_min_width, pixel
 	{
 		pixel_t w = size_of(c.get_width(), for_max);
 		if(w < 0_px) w = slider ? (for_max ? 129_px : 0_px) : for_max ? cmax : cmin;
+
 		pixel_t mx = size_of(c.get_max_width(), for_max);
 		if(mx >= 0_px) w = std::min(w, mx);
+
 		pixel_t mn = size_of(c.get_min_width(), for_max);
 		if(mn >= 0_px) w = std::max(w, mn);
+
 		return w + content_offset_width();
 	};
 
@@ -403,6 +422,7 @@ void yurba::html::render_item::finish_intrinsic(pixel_t content_min_width, pixel
 		pixel_t w = cmin;
 		pixel_t mx = size_of(c.get_max_width(), false);
 		if(mx >= 0_px) w = std::min(w, mx);
+
 		content_min = w + content_offset_width();
 	}
 
@@ -468,6 +488,7 @@ void yurba::html::render_item::calc_size_intrinsic(const containing_block_contex
 
 	// not every box type sets fx().m_box_min and fx().m_box_max
 	const pixel_t box_min = table_least(cb, min_content);
+
 	c.set_used_size(0, used);
 	drop_layout_caches();
 	fxw().m_calc_size_busy = false;
@@ -527,6 +548,7 @@ struct yurba::html::render_item::calc_sizer
 			{
 				return c.get_offsets().left.is_predefined() || c.get_offsets().right.is_predefined();
 			}
+
 			return is_one_of(c.get_display(), display_inline_block, display_inline_flex, display_inline_grid, display_inline_table) ||
 			       c.get_float() != float_none;
 		}
@@ -573,21 +595,25 @@ void yurba::html::render_item::calc_sizer::set_width_limits()
 void yurba::html::render_item::calc_sizer::set_width()
 {
 	stale();
+
 	const int basis = c.calc_size(0).size_basis();
 	const pixel_t box_edge = border_box ? ri.bx().m_padding.width() + ri.bx().m_borders.width() : 0_px;
 	const css_length& height = c.get_height();
+
 	if(basis == width_auto && ratio > 0 && !height.is_predefined() && !height.has_percentage())
 	{
 		ri.calc_outlines(cb.render_width);
 		const pixel_t edges = ri.bx().m_padding.width() + ri.bx().m_borders.width();
 		const pixel_t tall =
 			pixel_t(height.calc_percent(0_px)) + (border_box ? 0_px : ri.bx().m_padding.height() + ri.bx().m_borders.height());
+
 		value(0, tall * pixel_t(ratio) - (border_box ? 0_px : edges), width_base);
 	}
 	else if(basis != width_stretch && (basis != width_auto || flex_row() || shrinks()))
 	{
 		auto sizes = ri.intrinsic(cb, nullptr);
 		ri.calc_outlines(cb.render_width);
+
 		const pixel_t least = ri.table_least(cb, sizes.min_content);
 		const pixel_t most = std::max(sizes.max_content - ri.content_offset_width(), least);
 		const pixel_t fit = basis == width_min_content ? least
@@ -607,8 +633,10 @@ void yurba::html::render_item::calc_sizer::set_width()
 void yurba::html::render_item::calc_sizer::set_heights()
 {
 	stale();
+
 	const css_length height = c.get_height();
 	if(!c.calc_size(1).is_calc_size()) c.set_used_size(1, css_length::predef_value(width_auto));
+
 	const bool content = c.calc_size(3).is_calc_size() && c.calc_size(3).size_basis() == width_auto && !c.calc_size(1).is_calc_size();
 	if(content) c.set_aspect_ratio(0);
 
@@ -639,6 +667,7 @@ void yurba::html::render_item::calc_sizer::set_heights()
 void yurba::html::render_item::resolve_calc_size(const containing_block_context& containing_block)
 {
 	fxw().m_calc_size_base = containing_block.render_width.value;
+
 	auto& c = src_el()->css_w();
 	containing_block_context cb = containing_block;
 	cb.size_mode &= ~(containing_block_context::size_mode_exact_width | containing_block_context::size_mode_exact_height |

@@ -28,6 +28,7 @@ namespace yurba::html
 			void draw_children(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, draw_flag flag, int zindex) override;
 			pixel_t get_draw_vertical_offset() override;
 			std::shared_ptr<render_item> init() override;
+			void before_rebuild() override;
 			// table content box coordinates; rows have no box of their own
 			bool row_box(const element* row, position& out) const;
 			// the first row's baseline (CSS 2 §17.5.3), as an inline-table sits on it

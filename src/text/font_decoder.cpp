@@ -73,6 +73,7 @@ namespace yurba::html
 			const size_t max_total = 64 * 1024 * 1024;
 			size_t total = 0;
 			std::vector<std::pair<size_t, size_t>> ranges;
+
 			for(uint16_t i = 0; i < num_tables; i++)
 			{
 				size_t entry = header_size + i * 20u;
@@ -90,6 +91,7 @@ namespace yurba::html
 			}
 
 			std::sort(ranges.begin(), ranges.end());
+
 			for(size_t i = 1; i < ranges.size(); i++)
 			{
 				if(ranges[i].first < ranges[i - 1].second) return false;
@@ -111,6 +113,7 @@ namespace yurba::html
 				{
 					table.resize(orig_length);
 					uLongf len = orig_length;
+
 					if(uncompress((Bytef*) table.data(), &len, (const Bytef*) data.data() + src_offset, comp_length) != Z_OK ||
 					   len != orig_length)
 						return false;
@@ -148,6 +151,7 @@ namespace yurba::html
 
 			woff2::WOFF2StringOut out(&sfnt);
 			if(!woff2::ConvertWOFF2ToTTF(ptr, data.size(), &out)) return false;
+
 			sfnt.resize(out.Size());
 			return true;
 		}

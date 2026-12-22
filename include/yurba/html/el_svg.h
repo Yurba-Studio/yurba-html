@@ -123,12 +123,18 @@ namespace yurba::html
 			bool is_replaced() const override;
 			void parse_attributes() override;
 
-			// after a script changed attributes of the element in a document; refresh its styles afterwards
-			void attributes_changed()
+			// after a script changed attributes of the element in a document; refresh its styles afterwards.
+			// True if the viewBox did: the natural size is another one.
+			bool attributes_changed()
 			{
+				const float was_width = m_viewbox_width;
+				const float was_height = m_viewbox_height;
+
 				m_attributes_changed = true;
 				parse_attributes();
 				m_attributes_changed = false;
+
+				return m_viewbox_width != was_width || m_viewbox_height != was_height;
 			}
 
 			void draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const std::shared_ptr<render_item>& ri) override;

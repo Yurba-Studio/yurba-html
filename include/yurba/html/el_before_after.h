@@ -5,6 +5,14 @@
 
 namespace yurba::html
 {
+	// a counter in scope (document::update_counters)
+	struct counter_scope
+	{
+			string_id name = empty_id;
+			int depth = 0; // of the element that made it
+			int value = 0;
+	};
+
 	class el_before_after_base : public html_tag
 	{
 		public:
@@ -12,14 +20,28 @@ namespace yurba::html
 
 			void add_style(const style& style) override;
 			void compute_styles(bool recursive = true) override;
+			// scopes: outer counters first; true if a text changed
+			bool fill_counters(const std::vector<counter_scope>& scopes);
 
 		private:
+			struct counter_text
+			{
+					std::weak_ptr<element> text;
+					string_id name = empty_id;
+					int style = 0;    // a list_style_type
+					bool all = false; // counters()
+					std::string separator;
+			};
+
 			void add_text(const std::string& txt);
 			void add_function(const std::string& fnc, const std::string& params);
 			void add_keywords(const std::string& words);
+			void add_counter(const std::string& params, bool all);
+			static void add_escape(const std::string& txt, size_t& i, std::string& out);
 			static std::string convert_escape(const char* txt);
 			// true: open quote; compute_styles fills them from the quotes property
 			std::vector<std::pair<std::weak_ptr<element>, bool>> m_quotes;
+			std::vector<counter_text> m_counters;
 	};
 
 	class el_before : public el_before_after_base

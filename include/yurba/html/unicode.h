@@ -20,6 +20,7 @@ namespace yurba::html
 			nfkc,
 			nfkd,
 		};
+
 		std::u32string normalize(std::u32string_view text, normal_form form);
 
 		// runs NormalizationTest.txt; returns the failed checks, -1 if the file can't be read

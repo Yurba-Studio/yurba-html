@@ -11,7 +11,6 @@
 
 namespace yurba::html
 {
-
 	thread_local std::vector<string_id>* style::s_touched = nullptr;
 
 	// while set, add_parsed_property records each property's value before its first write
@@ -109,6 +108,7 @@ namespace yurba::html
 		};
 
 		apply(props(), delta.props);
+
 		if(m_ua_values || std::any_of(delta.ua_values.begin(), delta.ua_values.end(), [](const auto& v) { return v.second.has_value(); }))
 		{
 			apply(ua_values_w(), delta.ua_values);
@@ -119,7 +119,6 @@ namespace yurba::html
 		m_has_vars = delta.has_vars;
 	}
 
-	// among !important declarations the lower cascade order wins; on a tie, the later one
 	namespace
 	{
 		bool logical_name(string_id name)
@@ -135,6 +134,7 @@ namespace yurba::html
 		}
 	} // namespace
 
+	// among !important declarations the lower cascade order wins; on a tie, the later one
 	void style::add_parsed_property(string_id name, const property_value& propval)
 	{
 		m_add_calls++;
@@ -146,6 +146,7 @@ namespace yurba::html
 		const int cascade = propval.m_cascade >= 0                      ? propval.m_cascade
 		                    : m_element_attached && propval.m_important ? cascade_order(cascade_origin_author, 0) - 1
 		                                                                : m_cascade_rank;
+
 		if(propval.m_has_var) m_has_vars = true;
 
 		auto [prop, inserted] = props().try_emplace(name);
@@ -167,6 +168,7 @@ namespace yurba::html
 			{
 				wins = propval.m_important ? cascade < old.m_cascade : cascade > old.m_cascade;
 			}
+
 			if(!wins)
 			{
 				return;
@@ -213,6 +215,7 @@ namespace yurba::html
 	{
 		auto prop = props().find(name);
 		if(s_touched) s_touched->push_back(name);
+
 		if(prop != props().end())
 		{
 			if(!prop->second.m_important || (important && prop->second.m_important))
@@ -308,12 +311,15 @@ namespace yurba::html
 			{
 				m_add_calls++;
 				if(!m_has_logical && logical_name(name)) m_has_logical = true;
+
 				const int cascade = propval.m_cascade >= 0              ? propval.m_cascade
 				                    : q.attached && propval.m_important ? cascade_order(cascade_origin_author, 0) - 1
 				                                                        : q.rank;
+
 				if(propval.m_has_var) m_has_vars = true;
 
 				if(static_cast<size_t>(name) >= slot_of.size()) slot_of.resize(static_cast<size_t>(name) + 64, 0);
+
 				int32_t& slot = slot_of[name];
 				if(slot)
 				{
@@ -323,6 +329,7 @@ namespace yurba::html
 						wins = propval.m_important;
 					else if(old.cascade != cascade)
 						wins = propval.m_important ? cascade < old.cascade : cascade > old.cascade;
+
 					if(!wins) return true;
 				}
 
@@ -334,6 +341,7 @@ namespace yurba::html
 					candidate& cur = winners[slot - 1].second;
 					if(origin_of(cur.cascade) == cascade_origin_ua && origin_of(cascade) > cascade_origin_ua)
 						ua_keeps.push_back({name, cur});
+
 					cur = c;
 				}
 				else
@@ -350,6 +358,7 @@ namespace yurba::html
 				ordered.clear();
 				for(const auto& property : src.props())
 					ordered.push_back(&property);
+
 				std::sort(ordered.begin(), ordered.end(), [](auto* a, auto* b) { return a->second.m_order < b->second.m_order; });
 
 				for(auto* property : ordered)
@@ -378,6 +387,7 @@ namespace yurba::html
 		};
 
 		std::sort(winners.begin(), winners.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
 		std::vector<props_map::value_type> items;
 		items.reserve(winners.size());
 		for(const auto& w : winners)
@@ -386,6 +396,7 @@ namespace yurba::html
 		auto map = std::make_shared<props_map>();
 		map->adopt_sorted(std::move(items));
 		m_props = std::move(map);
+		m_custom_state = -1; // it was found without the queue
 
 		for(const auto& k : ua_keeps)
 			ua_values_w()[k.name] = make(k.was);
@@ -399,6 +410,7 @@ namespace yurba::html
 	{
 		auto* self = const_cast<style*>(this);
 		static const bool fresh_off = getenv("YURBA_HTML_NO_FRESH_FLUSH") != nullptr;
+
 		if(!fresh_off && !s_touched && !s_old_values && !s_logical_declaration && self->flush_fresh())
 		{
 			self->m_queue.clear();
@@ -415,6 +427,7 @@ namespace yurba::html
 		auto* touched = s_touched;
 		auto* old_values = s_old_values;
 		bool logical = s_logical_declaration;
+
 		s_touched = nullptr;
 		s_old_values = nullptr;
 		s_logical_declaration = false;
@@ -423,6 +436,7 @@ namespace yurba::html
 		{
 			self->m_cascade_rank = q.rank;
 			self->m_element_attached = q.attached;
+
 			if(inner_context(q.context))
 				self->combine_inner_context(*q.src, q.context);
 			else
@@ -481,6 +495,7 @@ namespace yurba::html
 			for(const auto& q : m_queue)
 			{
 				if(!q.src->m_queue.empty()) return false;
+
 				const auto& p = q.src->get_property(name);
 				if(!p.is<invalid>() && (p.m_revert || p.m_has_var)) return false;
 			}
@@ -541,6 +556,7 @@ namespace yurba::html
 			}
 
 			property_value v = value;
+			if(inner_context(context)) v.m_cascade = (v.m_cascade < 0 ? m_cascade_rank : v.m_cascade) - cascade_inner_context_shift;
 			v.m_context = context;
 			add_parsed_property(name, v);
 		};
@@ -552,10 +568,12 @@ namespace yurba::html
 			list.reserve(src.props().size());
 			for(const auto& property : src.props())
 				list.push_back(&property);
+
 			std::sort(list.begin(), list.end(), [](auto* a, auto* b) { return a->second.m_order < b->second.m_order; });
 
 			for(auto* property : list)
 				add(property->first, property->second);
+
 			return;
 		}
 
@@ -567,13 +585,7 @@ namespace yurba::html
 
 	void style::combine_inner_context(const style& src, rule_context context)
 	{
-		for(const auto& property : src.props())
-		{
-			property_value v = property.second;
-			v.m_cascade = (v.m_cascade < 0 ? m_cascade_rank : v.m_cascade) - cascade_inner_context_shift;
-			v.m_context = context;
-			add_parsed_property(property.first, v);
-		}
+		combine(src, context);
 	}
 
 	const property_value& style::get_property(string_id name) const
@@ -681,6 +693,7 @@ namespace yurba::html
 		{
 			while(i < raw.size() && raw[i].type == ' ')
 				i++;
+
 			return i < raw.size() ? &raw[i++] : nullptr;
 		};
 
@@ -734,6 +747,7 @@ namespace yurba::html
 			{
 				for(size_t j = i; j < tokens.size(); j++)
 					out.push_back(std::move(tokens[j]));
+
 				tokens.swap(out);
 			}
 
@@ -759,6 +773,7 @@ namespace yurba::html
 
 				css_token_vector value;
 				bool found = false;
+
 				if(s_var_reads) s_var_reads->push_back(name);
 				if(el->get_custom_property(name, value))
 				{
@@ -773,6 +788,7 @@ namespace yurba::html
 					ctx.stack.push_back(name);
 					found = subst_var_tokens(value, el, ctx, depth + 1);
 					ctx.stack.pop_back();
+
 					if(ctx.failed)
 					{
 						return fail();
@@ -793,6 +809,7 @@ namespace yurba::html
 					css_token_vector args = tok.value;
 					// custom property values keep their whitespace
 					remove_whitespace(args);
+
 					if(args.size() == 1)
 					{
 						return fail();
@@ -800,6 +817,7 @@ namespace yurba::html
 
 					remove(args, 0, 2);
 					value = std::move(args);
+
 					if(!subst_var_tokens(value, el, ctx, depth + 1))
 					{
 						return fail();
@@ -816,6 +834,7 @@ namespace yurba::html
 
 				for(auto& t : value)
 					out.push_back(std::move(t));
+
 				continue;
 			}
 
@@ -823,6 +842,7 @@ namespace yurba::html
 			{
 				return fail();
 			}
+
 			if(substituted) out.push_back(std::move(tok));
 		}
 
@@ -846,24 +866,29 @@ namespace yurba::html
 		for(auto& prop : props())
 		{
 			if(!prop.second.m_has_var) continue;
+
 			const std::string& name = _s(prop.first);
 			if(name.size() >= 2 && name[0] == '-' && name[1] == '-') list.push_back(&prop);
 		}
 
 		std::sort(list.begin(), list.end(), [](const auto* a, const auto* b) { return a->second.m_order < b->second.m_order; });
 
-		std::vector<string_id> invalid;
 		for(auto* prop : list)
 		{
 			css_token_vector value = prop->second.get<css_token_vector>();
 			subst_vars_(prop->first, value, el, ctx);
-			if(has_var(value))
+
+			// Invalid at computed-value time: the declaration still wins the cascade, so it must not let the parent's
+			// value through. A property registered with a type inherits as unset does.
+			const bool invalid = has_var(value);
+			if(invalid)
 			{
-				invalid.push_back(prop->first);
-				continue;
+				auto doc = el->get_document();
+				auto reg = doc ? doc->get_registered_property(prop->first) : nullptr;
+				value = css_token_vector{css_token(IDENT, reg && reg->kind != registered_property::k_any ? "unset" : "initial")};
 			}
 
-			const bool keyword = value.size() == 1 && value[0].type == IDENT &&
+			const bool keyword = !invalid && value.size() == 1 && value[0].type == IDENT &&
 			                     is_one_of(lowcase(value[0].ident()), "inherit", "initial", "unset", "revert", "revert-layer");
 			if(keyword)
 			{
@@ -886,16 +911,10 @@ namespace yurba::html
 			m_add_calls++;
 			if(s_touched) s_touched->push_back(prop->first);
 		}
-
-		for(auto name : invalid)
-		{
-			if(s_touched) s_touched->push_back(name);
-			props().erase(name);
-		}
 	}
 
-	// the longhands of an invalid shorthand declared before it
-	void style::drop_longhands(string_id shorthand, int order)
+	// the longhands that an invalid shorthand wins over
+	void style::drop_longhands(string_id shorthand, const property_value& declared)
 	{
 		std::vector<string_id> longhands;
 		std::vector<string_id> todo = {shorthand};
@@ -903,6 +922,7 @@ namespace yurba::html
 		{
 			string_id name = todo.back();
 			todo.pop_back();
+
 			auto sh = shorthands.find(name);
 			if(sh == shorthands.end()) continue;
 
@@ -916,7 +936,7 @@ namespace yurba::html
 		for(auto l : longhands)
 		{
 			auto it = props().find(l);
-			if(it != props().end() && !it->second.m_has_var && it->second.m_order < order)
+			if(it != props().end() && !it->second.m_has_var && beats(declared, it->second))
 			{
 				if(s_touched) s_touched->push_back(l);
 				props().erase(it);
@@ -930,6 +950,7 @@ namespace yurba::html
 		for(auto& prop : props())
 		{
 			if(!prop.second.m_has_var) continue;
+
 			const std::string& name = _s(prop.first);
 			if(!(name.size() >= 2 && name[0] == '-' && name[1] == '-')) vars.push_back(prop);
 		}
@@ -945,8 +966,11 @@ namespace yurba::html
 			// old values of what the re-add overwrites: ones declared later than this one are restored
 			std::vector<std::pair<string_id, property_value>> before;
 			const int counter_before = m_order_counter;
+			const unsigned adds_before = m_add_calls;
+
 			int rank = m_cascade_rank;
 			m_cascade_rank = prop.second.m_cascade;
+
 			{
 				auto* saved_old = s_old_values;
 				s_old_values = &before;
@@ -955,10 +979,11 @@ namespace yurba::html
 			}
 
 			m_cascade_rank = rank;
+
 			std::erase_if(before, [&](const auto& b) { return b.first == prop.first || b.second.m_order <= prop.second.m_order; });
 
 			// invalid at computed-value time: drop longhands left from an earlier substitution
-			if(has_var(value) || value.empty()) drop_longhands(prop.first, prop.second.m_order);
+			if(has_var(value) || value.empty() || m_add_calls == adds_before) drop_longhands(prop.first, prop.second);
 
 			for(auto& p : props())
 			{
@@ -973,6 +998,7 @@ namespace yurba::html
 						old_wins = old.m_important;
 					else if(old.m_cascade != p.second.m_cascade)
 						old_wins = old.m_important ? old.m_cascade < p.second.m_cascade : old.m_cascade > p.second.m_cascade;
+
 					if(old_wins)
 					{
 						p.second = old;

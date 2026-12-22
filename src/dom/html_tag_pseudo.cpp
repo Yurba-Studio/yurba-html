@@ -38,6 +38,7 @@ namespace yurba::html
 			t_matching_selection = true;
 			int r = select(*sel, true);
 			t_matching_selection = saved;
+
 			if(r == select_no_match) continue;
 
 			st.combine(*sel->rule_style());
@@ -76,6 +77,7 @@ namespace yurba::html
 			int r = select(*sel, true);
 			t_matching_scrollbar = saved;
 			t_scrollbar_state = saved_state;
+
 			if(r == select_no_match) continue;
 
 			st.combine(*sel->rule_style());
@@ -132,6 +134,7 @@ namespace yurba::html
 			const auto& tc = track->css();
 			if(tc.get_bg().m_color != web_color::transparent) s.track = tc.get_bg().m_color;
 			s.track_radius = px(tc.get_borders().radius.top_left_x, s.track_radius);
+
 			if(part != __webkit_scrollbar_track_) continue;
 
 			const auto& m = tc.get_margins();
@@ -165,6 +168,7 @@ namespace yurba::html
 			// state rules change only the color
 			if(auto hover = scrollbar_part_style(doc, __webkit_scrollbar_thumb_, 1))
 				s.thumb_hover = s.thumb_active = hover->css().get_bg().m_color;
+
 			if(auto active = scrollbar_part_style(doc, __webkit_scrollbar_thumb_, 3)) s.thumb_active = active->css().get_bg().m_color;
 		}
 
@@ -184,6 +188,7 @@ namespace yurba::html
 	{
 		auto doc = get_document();
 		size_t nrules = doc ? doc->author_selectors_version() : 0;
+
 		if(rare().m_scrollbars && rare().m_scrollbars_epoch == m_style_epoch && rare().m_scrollbars_rules == nrules)
 			return *rare().m_scrollbars;
 
@@ -412,6 +417,7 @@ namespace yurba::html
 		apply_first_line();
 
 		if(rare().m_first_letter_rules.empty()) return;
+
 		if(!is_one_of(css().get_display(), display_block, display_inline_block, display_list_item, display_table_cell,
 		              display_table_caption))
 		{
@@ -443,6 +449,7 @@ namespace yurba::html
 			size_t back = bytes - 1;
 			while(back > 0 && ((unsigned char) first[back] & 0xC0) == 0x80)
 				back--;
+
 			char32_t last = next_char(first, back);
 
 			auto arabic = [](char32_t c)
@@ -504,6 +511,7 @@ namespace yurba::html
 		std::vector<html_tag*> chain;
 		bool stop = false;
 		bool inline_seen = false;
+
 		std::function<void(html_tag*)> walk = [&](html_tag* el)
 		{
 			for(const auto& child : el->children())
@@ -565,6 +573,7 @@ namespace yurba::html
 	{
 		for(const auto& rule : rare().m_first_line_rules)
 			out.combine(*rule);
+
 		out.erase_properties([](string_id id) { return !first_line_property(id); });
 
 		for(const html_tag* el : chain)
@@ -629,6 +638,7 @@ namespace yurba::html
 	void html::html_tag::apply_first_line()
 	{
 		if(rare().m_first_line_rules.empty() || !block_container(css())) return;
+
 		if(auto cover = rare().m_first_line_cover.lock())
 		{
 			auto c = dynamic_cast<html_tag*>(cover.get());
@@ -672,6 +682,7 @@ namespace yurba::html
 		for(html_tag* b : blocks)
 		{
 			if(b->rare().m_first_line_rules.empty()) continue;
+
 			b->rare_w().m_first_line_cover = shared_from_this();
 			rare_w().m_first_line_covered.push_back(b->shared_from_this());
 		}
@@ -684,6 +695,7 @@ namespace yurba::html
 
 			const std::string& whole = text->text();
 			const size_t bytes = i < last ? whole.size() : std::min(last_end, whole.size());
+
 			// force a break so the unstyled rest doesn't join the line
 			const bool line_break = i == last && rare().m_first_line_measured && (bytes < whole.size() || last + 1 < texts.size()) &&
 			                        !break_follows(text, bytes);
@@ -819,6 +831,7 @@ namespace yurba::html
 	bool html::html_tag::first_line_outdated()
 	{
 		if(rare().m_first_line_rules.empty() || !block_container(css())) return false;
+
 		if(auto cover = rare().m_first_line_cover.lock())
 		{
 			auto c = dynamic_cast<html_tag*>(cover.get());
@@ -892,6 +905,7 @@ namespace yurba::html
 		if(best < 0)
 		{
 			if(rare().m_first_line_measured) return false;
+
 			rare_w().m_first_line_measured = true;
 			rare_w().m_first_line_no_text = true;
 			rare_w().m_first_line_width = width;
@@ -932,6 +946,7 @@ namespace yurba::html
 
 		// remeasure a few times at most
 		if(++rare_w().m_first_line_tries > 3) return false;
+
 		rare_w().m_first_line_measured = false;
 		return true;
 	}

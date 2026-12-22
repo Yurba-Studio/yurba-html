@@ -22,6 +22,7 @@ namespace yurba::html
 		size_t bar = s.find('|');
 		std::string first = trim(s.substr(0, bar));
 		if(first.empty()) return false;
+
 		if(first.back() == '+' || first.back() == '#')
 		{
 			kind = registered_property::k_any;
@@ -95,12 +96,14 @@ namespace yurba::html
 					value.erase(value.begin());
 				while(!value.empty() && value.back().type == WHITESPACE)
 					value.pop_back();
+
 				out.initial = value;
 			}
 		}
 
 		// a typed initial value must be computationally independent
 		if(!has_syntax || !has_inherits) return false;
+
 		if(out.kind != registered_property::k_any)
 		{
 			typed_value v;
@@ -120,10 +123,12 @@ namespace yurba::html
 				out = 0;
 				return true;
 			}
+
 			if(tok.type != DIMENSION) return false;
 
 			std::string unit = lowcase(tok.unit());
 			float n = tok.n.number;
+
 			if(unit == "deg")
 				out = n;
 			else if(unit == "rad")
@@ -147,6 +152,7 @@ namespace yurba::html
 		const css_token& tok = tokens[0];
 		out = typed_value();
 		out.kind = kind;
+
 		switch(kind)
 		{
 		case registered_property::k_number:
@@ -194,6 +200,7 @@ namespace yurba::html
 				out.percent = true;
 				return true;
 			}
+
 			if(doc)
 			{
 				out.number = (float) doc->to_pixels(len, fm, 0_px);

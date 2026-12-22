@@ -81,9 +81,11 @@ void yurba::html::render_item_flex::layout_pass::set_column_size()
 
 	bool has_max = self_size.max_height.type != containing_block_context::cbc_value_type_auto &&
 	               self_size.max_height.type != containing_block_context::cbc_value_type_none;
+
 	if(has_max && self_size.height.type != containing_block_context::cbc_value_type_auto)
 	{
 		if(container_main_size > self_size.max_height.value) container_main_size = self_size.max_height;
+
 		if(self_size.min_height.type != containing_block_context::cbc_value_type_auto &&
 		   self_size.min_height.type != containing_block_context::cbc_value_type_none && self_size.min_height.value > container_main_size)
 		{
@@ -102,6 +104,7 @@ void yurba::html::render_item_flex::layout_pass::set_gaps()
 {
 	pixel_t column_gap = flex.css().get_column_gap().calc_percent(self_size.render_width);
 	pixel_t row_gap = 0_px;
+
 	if(!flex.css().get_row_gap().has_percentage())
 	{
 		row_gap = flex.css().get_row_gap().calc_percent(0_px);
@@ -118,6 +121,7 @@ void yurba::html::render_item_flex::layout_pass::set_gaps()
 yurba::html::pixel_t yurba::html::render_item_flex::layout_pass::measure_min_content() const
 {
 	bool side_by_side = is_row_direction && flex.css().get_flex_wrap() == flex_wrap_nowrap;
+
 	int count = 0;
 	pixel_t min_content = 0_px;
 	for(const auto& child : flex.m_children)
@@ -131,8 +135,10 @@ yurba::html::pixel_t yurba::html::render_item_flex::layout_pass::measure_min_con
 
 		auto rw =
 			child->measure(0_px, 0_px, self_size.new_width(self_size.render_width, containing_block_context::size_mode_content), fmt_ctx);
+
 		pixel_t w = rw.min_width;
 		min_content = side_by_side ? min_content + w : std::max(min_content, w);
+
 		count++;
 	}
 
@@ -153,6 +159,7 @@ void yurba::html::render_item_flex::layout_pass::init_lines()
 		// items of an auto-height column grow up to min-height, not max-height
 		bool fit = fit_container;
 		pixel_t line_size = container_main_size;
+
 		if(fit && !is_row_direction && self_size.min_height.type != containing_block_context::cbc_value_type_auto &&
 		   self_size.min_height.type != containing_block_context::cbc_value_type_none &&
 		   self_size.min_height.value > ln.main_size + ln.gaps())
@@ -178,6 +185,7 @@ void yurba::html::render_item_flex::layout_pass::init_lines()
 		ln.stretch_cross = !is_row_direction && flex.css().get_flex_wrap() == flex_wrap_nowrap &&
 		                   (self_size.size_mode & containing_block_context::size_mode_content) == 0 && self_size.render_width.value > 0_px;
 		ln.multi_line = flex.css().get_flex_wrap() != flex_wrap_nowrap;
+
 		ln.init(line_size - ln.gaps(), fit, is_row_direction, self_size, fmt_ctx);
 
 		sum_cross_size += ln.cross_size;
@@ -226,12 +234,15 @@ void yurba::html::render_item_flex::layout_pass::set_cross_size()
 		if(self_size.height.type != containing_block_context::cbc_value_type_auto)
 		{
 			pixel_t height = self_size.height.value;
+
 			if(self_size.max_height.type != containing_block_context::cbc_value_type_auto &&
 			   self_size.max_height.type != containing_block_context::cbc_value_type_none && height > self_size.max_height.value)
 				height = self_size.max_height.value;
+
 			if(self_size.min_height.type != containing_block_context::cbc_value_type_auto &&
 			   self_size.min_height.type != containing_block_context::cbc_value_type_none && height < self_size.min_height.value)
 				height = self_size.min_height.value;
+
 			// css-flexbox-1 §9.4 step 15
 			if(flex.m_lines.size() == 1 && flex.css().get_flex_wrap() == flex_wrap_nowrap && flex.m_lines.front().cross_size > height &&
 			   height >= 0_px)
@@ -284,6 +295,7 @@ void yurba::html::render_item_flex::layout_pass::place_lines()
 	if(flex.css().get_flex_align_content() == flex_align_content_stretch && free_cross_size > 0_px)
 	{
 		pixel_t add = free_cross_size / pixel_t(static_cast<int>(flex.m_lines.size()));
+
 		if(add > 0_px)
 		{
 			for(auto& ln : flex.m_lines)
@@ -295,16 +307,9 @@ void yurba::html::render_item_flex::layout_pass::place_lines()
 
 		if(!flex.m_lines.empty())
 		{
-			while(free_cross_size > 0_px)
-			{
-				// the leftover is rounding error, not a pixel per line
-				pixel_t distributeStep = std::min(1_px, free_cross_size / pixel_t(static_cast<int>(flex.m_lines.size())));
-				for(auto& ln : flex.m_lines)
-				{
-					ln.cross_size += distributeStep;
-					free_cross_size -= distributeStep;
-				}
-			}
+			// the leftover is rounding error
+			flex.m_lines.back().cross_size += free_cross_size;
+			free_cross_size = 0_px;
 		}
 	}
 
@@ -316,6 +321,7 @@ void yurba::html::render_item_flex::layout_pass::place_lines()
 	pixel_t line_pos = 0_px;
 	pixel_t add_before_line = 0_px;
 	pixel_t add_after_line = 0_px;
+
 	switch(align_content)
 	{
 	case flex_align_content_flex_start:
@@ -418,6 +424,7 @@ yurba::html::rendered_width yurba::html::render_item_flex::_render_content(pixel
 		ln.safe_main = css().justify_content_safe();
 		pixel_t height =
 			ln.calculate_items_position(p.container_main_size - ln.gaps(), justify_content, p.is_row_direction, self_size, fmt_ctx);
+
 		m_pos.height = std::max(m_pos.height, height);
 	}
 
@@ -578,6 +585,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_flex::init()
 
 			auto anon_el = std::make_shared<html_tag>(src_el());
 			auto anon_ri = new_render<render_item_block>(anon_el);
+
 			for(const auto& inl : inlines)
 			{
 				anon_ri->add_child(inl);
@@ -609,6 +617,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_flex::init()
 		else
 		{
 			convert_inlines();
+
 			if(el->src_el()->is_block_box())
 			{
 				el->parent(shared_from_this());
@@ -618,6 +627,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_flex::init()
 			{
 				auto anon_el = std::make_shared<html_tag>(el->src_el());
 				auto anon_ri = new_render<render_item_block>(anon_el);
+
 				anon_ri->add_child(el->init());
 				anon_ri->parent(shared_from_this());
 				new_children.push_back(anon_ri->init());
@@ -699,6 +709,7 @@ void yurba::html::render_item_flex::compute_intrinsic(const containing_block_con
 {
 	bool row = is_one_of(css().get_flex_direction(), flex_direction_row, flex_direction_row_reverse);
 	bool wrap = css().get_flex_wrap() != flex_wrap_nowrap;
+
 	if(!computes_intrinsic() || vertical_flow() != 0 || fx().m_in_vertical)
 	{
 		render_item::compute_intrinsic(cb, fmt_ctx, min_content, max_content, content_min);
@@ -706,6 +717,7 @@ void yurba::html::render_item_flex::compute_intrinsic(const containing_block_con
 	}
 
 	calc_outlines(cb.render_width);
+
 	containing_block_context inner = calculate_containing_block_context(cb).new_width(0_px, containing_block_context::size_mode_content);
 	inner.intrinsic = true; // cyclic percentages act as auto
 	inner.width = 0_px;
@@ -716,6 +728,7 @@ void yurba::html::render_item_flex::compute_intrinsic(const containing_block_con
 	pixel_t min_w = 0_px;
 	pixel_t max_w = 0_px;
 	int count = 0;
+
 	for(const auto& child : m_children)
 	{
 		const auto& c = child->src_el()->css();
@@ -728,6 +741,7 @@ void yurba::html::render_item_flex::compute_intrinsic(const containing_block_con
 		if(const char* t = yurba::html::render_item::intrinsic_trace())
 		{
 			std::string p = intrinsic_path(src_el());
+
 			if(t[0] == '/' && p.size() >= strlen(t) && p.compare(p.size() - strlen(t), strlen(t), t) == 0)
 			{
 				fprintf(stderr, "INTRINSIC-FLEX child %s display %d min %.2f max %.2f [%s]\n", intrinsic_path(child->src_el()).c_str(),
@@ -742,6 +756,7 @@ void yurba::html::render_item_flex::compute_intrinsic(const containing_block_con
 			const css_length* b = !basis.is_predefined()                                                ? &basis
 			                      : basis.predef() == flex_basis_auto && !c.get_width().is_predefined() ? &c.get_width()
 			                                                                                            : nullptr;
+
 			if(b && !b->has_percentage() && (c.get_flex_grow() == 0 || c.get_flex_shrink() == 0))
 			{
 				child->calc_outlines(0_px);
@@ -752,6 +767,7 @@ void yurba::html::render_item_flex::compute_intrinsic(const containing_block_con
 				{
 					if(c.get_flex_grow() == 0) v = std::min(v, outer);
 					if(c.get_flex_shrink() == 0) v = std::max(v, outer);
+
 					const css_length& mx = c.get_max_width();
 					if(!mx.is_predefined() && !mx.has_percentage())
 					{

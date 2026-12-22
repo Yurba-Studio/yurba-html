@@ -62,6 +62,7 @@ void yurba::html::css_properties::set_calc_size(int i, const css_length& value)
 {
 	g_box().m_calc_size[i] = value.is_calc_size() ? value : css_length();
 	g_box().m_has_calc_size = false;
+
 	for(const auto& l : g_box().m_calc_size)
 		g_box().m_has_calc_size = g_box().m_has_calc_size || l.is_calc_size();
 }
@@ -70,6 +71,7 @@ bool yurba::html::css_properties::calc_size_unresolved() const
 {
 	const css_length* const field[] = {&g_box().m_css_width,      &g_box().m_css_height,    &g_box().m_css_min_width,
 	                                   &g_box().m_css_min_height, &g_box().m_css_max_width, &g_box().m_css_max_height};
+
 	for(int i = 0; i < 6; i++)
 	{
 		if(g_box().m_calc_size[i].is_calc_size() && field[i]->is_predefined()) return true;
@@ -114,7 +116,7 @@ void yurba::html::css_properties::compute(const html_tag* el, const document::pt
 	m_zoom = (el->parent() ? el->parent()->css().get_zoom() : 1.0f) * m_zoom_own;
 
 	compute_colors(el, doc);
-	compute_display(el, doc);
+	compute_display(el);
 
 	g_text().m_visibility =
 		static_cast<visibility>(el->get_property<int>(_visibility_, true, visibility_visible, goffset(text, m_visibility)));
@@ -138,6 +140,11 @@ void yurba::html::css_properties::compute(const html_tag* el, const document::pt
 
 	compute_font(el, doc);
 	pixel_t font_size = get_font_size();
+
+	for(auto& l : g_box().m_clip_rect)
+	{
+		if(!l.is_predefined()) doc->cvt_units(l, g_text().m_font_metrics, 0_px);
+	}
 
 	m_overflow_anchor = el->get_property<int>(_overflow_anchor_, false, 0, offset(m_overflow_anchor));
 
@@ -203,6 +210,7 @@ void yurba::html::css_properties::compute_colors(const html_tag* el, const docum
 {
 	g_text().m_color_scheme = el->get_property<int>(_color_scheme_, true, 0, goffset(text, m_color_scheme));
 	g_text().m_dark_scheme = (g_text().m_color_scheme & 2) && (!(g_text().m_color_scheme & 1) || (doc && doc->prefers_dark()));
+
 	g_text().m_color =
 		el->get_property<web_color>(_color_, true, web_color::black, goffset(text, m_color)).for_scheme(g_text().m_dark_scheme);
 
@@ -217,7 +225,7 @@ void yurba::html::css_properties::compute_colors(const html_tag* el, const docum
 		el->get_property<css_length>(_text_stroke_width_, true, css_length(0, css_units_px), goffset(text, m_text_stroke_width));
 }
 
-void yurba::html::css_properties::compute_display(const html_tag* el, const document::ptr& doc)
+void yurba::html::css_properties::compute_display(const html_tag* el)
 {
 	m_el_position = static_cast<element_position>(el->get_property<int>(_position_, false, element_position_static, offset(m_el_position)));
 	m_display = static_cast<style_display>(el->get_property<int>(_display_, false, display_inline, offset(m_display)));
@@ -239,6 +247,7 @@ void yurba::html::css_properties::compute_display(const html_tag* el, const docu
 			m_display = vertical ? display_flow_root : display_flex;
 		else
 			m_display = vertical ? display_inline_block : display_inline_flex;
+
 		m_legacy_box = !vertical;
 	}
 	else
@@ -250,18 +259,7 @@ void yurba::html::css_properties::compute_display(const html_tag* el, const docu
 	if(m_el_position == element_position_absolute || m_el_position == element_position_fixed)
 	{
 		g_box().m_clip_rect = el->get_property<length_vector>(_clip_, false, length_vector(), goffset(box, m_clip_rect));
-		if(g_box().m_clip_rect.size() == 4)
-		{
-			font_metrics fm = metrics_for_size(get_font_size());
-			for(auto& l : g_box().m_clip_rect)
-			{
-				if(!l.is_predefined()) doc->cvt_units(l, fm, 0_px);
-			}
-		}
-		else
-		{
-			g_box().m_clip_rect.clear();
-		}
+		if(g_box().m_clip_rect.size() != 4) g_box().m_clip_rect.clear();
 	}
 
 	int v = el->get_property<int>(_line_clamp_, false, 0, offset(m_line_clamp));
@@ -287,6 +285,7 @@ void yurba::html::css_properties::compute_float(const html_tag* el)
 			m_float = rtl ? float_right : float_left;
 		else if(m_float == float_inline_end)
 			m_float = rtl ? float_left : float_right;
+
 		if(m_clear == clear_inline_start)
 			m_clear = rtl ? clear_right : clear_left;
 		else if(m_clear == clear_inline_end)
@@ -321,6 +320,7 @@ void yurba::html::css_properties::compute_overflow(const html_tag* el)
 
 	// clip on both axes clips like paint containment: no scroll container, no new formatting context
 	m_overflow_clip_both = ox == overflow_clip && oy == overflow_clip;
+
 	if(m_overflow_clip_x || m_overflow_clip_y || m_overflow_clip_both)
 	{
 		ox = oy = overflow_visible;
@@ -329,6 +329,7 @@ void yurba::html::css_properties::compute_overflow(const html_tag* el)
 	m_overflow_clip_axes = static_cast<uint8_t>((ox == overflow_clip ? 1 : 0) | (oy == overflow_clip ? 2 : 0));
 	if(ox == overflow_clip) ox = overflow_hidden;
 	if(oy == overflow_clip) oy = overflow_hidden;
+
 	m_overflow = static_cast<overflow>(rank(ox) >= rank(oy) ? ox : oy);
 	m_overflow_x = ox == overflow_visible && oy != overflow_visible ? overflow_auto : ox;
 	m_overflow_y = oy == overflow_visible && ox != overflow_visible ? overflow_auto : oy;
@@ -456,6 +457,7 @@ void yurba::html::css_properties::blockify_item(const html_tag* el)
 		auto container = el->parent();
 		while(container && container->css().m_display == display_contents)
 			container = container->parent();
+
 		if(container && is_one_of(container->css().m_display, display_flex, display_inline_flex, display_grid, display_inline_grid))
 		{
 			switch(m_display)
@@ -496,6 +498,7 @@ void yurba::html::css_properties::blockify_item(const html_tag* el)
 void yurba::html::css_properties::compute_viewport_overflow(const html_tag* el)
 {
 	m_viewport_overflow = m_viewport_overflow_x = m_viewport_overflow_y = -1;
+
 	int own = m_overflow_clip_both ? overflow_hidden : (int) m_overflow;
 	int own_x = m_overflow_clip_x || m_overflow_clip_both ? (int) overflow_hidden : m_overflow_x;
 	int own_y = m_overflow_clip_y || m_overflow_clip_both ? (int) overflow_hidden : m_overflow_y;
@@ -511,6 +514,7 @@ void yurba::html::css_properties::compute_viewport_overflow(const html_tag* el)
 	else if(el->tag() == _body_)
 	{
 		auto par = el->parent();
+
 		// not when the root or body has containment
 		bool contained = el->get_property<int>(_contain_, false, 0, offset(m_contain)) != 0 ||
 		                 el->get_property<int>(_content_visibility_, false, content_visibility_visible, offset(m_content_visibility)) !=
@@ -546,6 +550,7 @@ void yurba::html::css_properties::compute_viewport_overflow(const html_tag* el)
 void yurba::html::css_properties::compute_containment(const html_tag* el, const document::ptr& doc, pixel_t font_size)
 {
 	int c = el->get_property<int>(_contain_, false, 0, offset(m_contain));
+
 	// TODO: content-visibility: auto should add size containment while off screen
 	int cv = m_content_visibility =
 		el->get_property<int>(_content_visibility_, false, content_visibility_visible, offset(m_content_visibility));
@@ -554,10 +559,12 @@ void yurba::html::css_properties::compute_containment(const html_tag* el, const 
 		c |= contain_layout | contain_style | contain_paint;
 	else if(cv == content_visibility_hidden)
 		c |= contain_size | contain_layout | contain_style | contain_paint;
+
 	if(m_container_type == container_type_size)
 		c |= contain_size | contain_style;
 	else if(m_container_type == container_type_inline_size)
 		c |= contain_inline_size | contain_style;
+
 	if(c & contain_size) c &= ~contain_inline_size;
 
 	if(is_one_of(m_display, display_none, display_contents, display_inline, display_table_row_group, display_table_header_group,
@@ -577,16 +584,17 @@ void yurba::html::css_properties::compute_containment(const html_tag* el, const 
 
 	g_box().m_cis_auto_width = el->get_property<int>(_contain_intrinsic_inline_size_, false, 0, goffset(box, m_cis_auto_width));
 	g_box().m_cis_auto_height = el->get_property<int>(_contain_intrinsic_block_size_, false, 0, goffset(box, m_cis_auto_height));
+
 	if(c & (contain_size | contain_inline_size))
 	{
 		font_metrics fm = metrics_for_size(font_size);
+
 		g_box().m_contain_intrinsic_width = el->get_property<css_length>(_contain_intrinsic_width_, false, css_length::predef_value(0),
 		                                                                 goffset(box, m_contain_intrinsic_width));
 		g_box().m_contain_intrinsic_height = el->get_property<css_length>(_contain_intrinsic_height_, false, css_length::predef_value(0),
 		                                                                  goffset(box, m_contain_intrinsic_height));
 
 		if(!g_box().m_contain_intrinsic_width.is_predefined()) doc->cvt_units(g_box().m_contain_intrinsic_width, fm, 0_px);
-
 		if(!g_box().m_contain_intrinsic_height.is_predefined()) doc->cvt_units(g_box().m_contain_intrinsic_height, fm, 0_px);
 	}
 }
@@ -597,6 +605,7 @@ void yurba::html::css_properties::compute_line_height(const html_tag* el, const 
 	g_text().m_line_height.computed_value = 0_px;
 	g_text().m_line_height.css_value =
 		el->get_property<css_length>(_line_height_, true, css_length::predef_value(0), goffset(text, m_line_height.css_value));
+
 	if(g_text().m_line_height.css_value.is_predefined())
 	{
 		g_text().m_line_height.computed_value = g_text().m_font_metrics.height;
@@ -676,6 +685,7 @@ void yurba::html::css_properties::compute_keywords(const html_tag* el)
 	m_opacity = el->get_property<float>(_opacity_, false, 1.0f, offset(m_opacity));
 	m_mix_blend_mode = el->get_property<int>(_mix_blend_mode_, false, mix_blend_mode_normal, offset(m_mix_blend_mode));
 	m_field_sizing = el->get_property<int>(_field_sizing_, false, field_sizing_fixed, offset(m_field_sizing));
+
 	g_text().m_text_wrap = el->get_property<int>(_text_wrap_style_, true, text_wrap_wrap, goffset(text, m_text_wrap));
 	g_text().m_word_break = el->get_property<int>(_word_break_, true, word_break_normal, goffset(text, m_word_break));
 	g_text().m_line_break = el->get_property<int>(_line_break_, true, line_break_auto, goffset(text, m_line_break));
@@ -695,6 +705,7 @@ void yurba::html::css_properties::compute_keywords(const html_tag* el)
 	g_text().m_tab_size = el->get_property<css_length>(_tab_size_, true, css_length(8, css_units_none), goffset(text, m_tab_size));
 	g_text().m_orphans = el->get_property<css_length>(_orphans_, true, css_length(2, css_units_none), goffset(text, m_orphans));
 	g_text().m_widows = el->get_property<css_length>(_widows_, true, css_length(2, css_units_none), goffset(text, m_widows));
+
 	g_text().m_accent_color = el->get_property<web_color>(_accent_color_, true, web_color::transparent, goffset(text, m_accent_color))
 	                              .for_scheme(g_text().m_dark_scheme);
 	g_text().m_scrollbar_thumb =
@@ -703,12 +714,15 @@ void yurba::html::css_properties::compute_keywords(const html_tag* el)
 	g_text().m_scrollbar_track =
 		el->get_property<web_color>(_scrollbar_track_color_, true, scrollbar_color_auto, goffset(text, m_scrollbar_track))
 			.for_scheme(g_text().m_dark_scheme);
+
 	m_scrollbar_width = el->get_property<int>(_scrollbar_width_, false, scrollbar_width_auto, offset(m_scrollbar_width));
 	m_scrollbar_gutter = el->get_property<int>(_scrollbar_gutter_, false, scrollbar_gutter_auto, offset(m_scrollbar_gutter));
+
 	g_paint().m_outline_style = el->get_property<int>(_outline_style_, false, border_style_none, goffset(paint, m_outline_style));
 	g_paint().m_outline_color =
 		el->get_property<web_color>(_outline_color_, false, web_color::current_color, goffset(paint, m_outline_color))
 			.for_scheme(g_text().m_dark_scheme);
+
 	g_rare().m_scroll_snap_type = el->get_property<int>(_scroll_snap_type_, false, 0, goffset(rare, m_scroll_snap_type));
 	g_rare().m_scroll_snap_align = el->get_property<int>(_scroll_snap_align_, false, 0, goffset(rare, m_scroll_snap_align));
 }
@@ -961,9 +975,11 @@ void yurba::html::css_properties::compute_extra(const html_tag* el, const docume
 	x.transform_style = el->get_property<int>(_transform_style_, false, 0, EXTRA(transform_style));
 	x.perspective = el->get_property<css_length>(_perspective_, false, css_length::predef_value(0), EXTRA(perspective));
 	if(!x.perspective.is_predefined()) doc->cvt_units(x.perspective, g_text().m_font_metrics, 0_px);
+
 	x.perspective_origin = el->get_property<length_vector>(_perspective_origin_, false, length_vector(), EXTRA(perspective_origin));
 	for(auto& l : x.perspective_origin)
 		doc->cvt_units(l, g_text().m_font_metrics, 0_px);
+
 	x.transform_box = el->get_property<int>(_transform_box_, false, transform_box_view, EXTRA(transform_box));
 	x.overscroll_x = el->get_property<int>(_overscroll_behavior_x_, false, overscroll_auto, EXTRA(overscroll_x));
 	x.overscroll_y = el->get_property<int>(_overscroll_behavior_y_, false, overscroll_auto, EXTRA(overscroll_y));
@@ -980,6 +996,7 @@ void yurba::html::css_properties::compute_extra(const html_tag* el, const docume
 		x.scroll_margin[i] =
 			el->get_property<css_length>(margins[i], false, css_length(0, css_units_px), EXTRA(scroll_margin) + i * sizeof(css_length));
 		doc->cvt_units(x.scroll_margin[i], g_text().m_font_metrics, 0_px);
+
 		x.scroll_padding[i] =
 			el->get_property<css_length>(paddings[i], false, css_length::predef_value(0), EXTRA(scroll_padding) + i * sizeof(css_length));
 		if(!x.scroll_padding[i].is_predefined()) doc->cvt_units(x.scroll_padding[i], g_text().m_font_metrics, 0_px);
@@ -1006,6 +1023,7 @@ void yurba::html::css_properties::compute_extra(const html_tag* el, const docume
 	{
 		css_length len = g_text().m_tab_size;
 		doc->cvt_units(len, g_text().m_font_metrics, 0_px);
+
 		pixel_t space = g_text().m_font ? doc->container()->text_width(" ", g_text().m_font) : pixel_t(get_font_size().value() / 4);
 		float n = space > 0_px ? std::round((float) len.val() / (float) space) : 0.0f;
 		g_text().m_tab_size = css_length(std::max(0.0f, n), css_units_none);

@@ -69,6 +69,7 @@ namespace yurba::html
 		{
 			element::ptr el;
 			size_t offset;
+
 			if(text_position_at(x, y, el, offset, editing() ? m_focused : nullptr) &&
 			   (el != m_selection.end_el || offset != m_selection.end))
 			{
@@ -102,6 +103,7 @@ namespace yurba::html
 	{
 		std::string cursor;
 		if(m_over_element) cursor = m_over_element->css().get_cursor();
+
 		if(m_sb_hover_part == render_item::sb_resizer && !m_sb_hover.expired())
 		{
 			auto ri = m_sb_hover.lock();
@@ -116,6 +118,7 @@ namespace yurba::html
 		else if((cursor.empty() || cursor == "auto") && m_over_element && !as_control(m_over_element) &&
 		        (is_text_at(m_over_element, x, y) || editing_host(m_over_element)))
 			cursor = "text";
+
 		m_container->set_cursor(cursor.c_str());
 	}
 
@@ -133,6 +136,7 @@ namespace yurba::html
 		void collect_snap_areas(render_item& ri, bool vertical, float origin, float viewport, float max_scroll, std::vector<snap_area>& out)
 		{
 			const int shift = vertical ? 0 : 2; // block align in bits 0-1, inline align in bits 2-3
+
 			for(const auto& child : ri.children())
 			{
 				const int align = (child->css().get_scroll_snap_align() >> shift) & 3;
@@ -180,9 +184,11 @@ namespace yurba::html
 
 		bool found = false;
 		float next = best;
+
 		for(float t : targets)
 		{
 			if((t - from) * dir <= 0.5f || (found && (t - next) * dir >= 0)) continue;
+
 			next = t;
 			found = true;
 		}
@@ -194,6 +200,7 @@ namespace yurba::html
 		constexpr auto k_gesture = std::chrono::milliseconds(300);
 		const auto now = std::chrono::steady_clock::now();
 		auto& w = m_snap_wheel;
+
 		if(w.box != box || w.dir != dir)
 			w = {box, dir};
 		else if(now - w.stepped < k_gesture)
@@ -256,6 +263,7 @@ namespace yurba::html
 	void document::elements_in_area(const position& area, const std::function<void(const std::shared_ptr<element>&)>& cb)
 	{
 		if(!m_root_render) return;
+
 		cb(m_root_render->src_el());
 		m_root_render->visit_area(area, [&](const std::shared_ptr<render_item>& ri) { cb(ri->src_el()); });
 	}
@@ -379,8 +387,10 @@ namespace yurba::html
 							  if(!on_one && (ri->has_scrollbars() || ri->has_resizer()) &&
 				                 ri->scrollbar_part_at(x, y) != render_item::sb_none)
 								  on_one = true;
+
 							  return false;
 						  });
+
 			if(!on_one) return nullptr;
 		}
 
@@ -397,6 +407,7 @@ namespace yurba::html
 												part = p;
 												return true;
 											});
+
 		return found;
 	}
 
@@ -408,6 +419,7 @@ namespace yurba::html
 						  auto el = w.lock();
 						  return !el || el == dialog;
 					  });
+
 		if(open && dialog) m_modals.push_back(dialog);
 	}
 
@@ -453,6 +465,7 @@ namespace yurba::html
 
 		auto ctl = as_control(old);
 		if(ctl) ctl->end_selecting();
+
 		if(silent) return true;
 
 		if(ctl && ctl->is_text_field())
@@ -637,6 +650,7 @@ namespace yurba::html
 			pressed = true;
 			m_sb_press.x = x;
 			m_sb_press.y = y;
+
 			if(m_sb_press.part == render_item::sb_resizer) return resize_by_grip(ri, x, y);
 
 			const bool vertical = m_sb_press.part == render_item::sb_v_thumb;
@@ -644,6 +658,7 @@ namespace yurba::html
 
 			render_item::scrollbar_parts p;
 			ri->scrollbar_part_at(x, y, &p);
+
 			const auto& sv = ri->get_scroll_view();
 			if(!sv) return false;
 
@@ -686,6 +701,7 @@ namespace yurba::html
 		std::string cur;
 		int depth = 0;
 		char quote = 0;
+
 		auto flush = [&]()
 		{
 			size_t a = cur.find_first_not_of(" \t\r\n");
@@ -827,6 +843,7 @@ namespace yurba::html
 	{
 		while(el && el->parent() && (el->tag() == __tag_before_ || el->tag() == __tag_after_))
 			el = el->parent();
+
 		return el;
 	}
 
@@ -842,6 +859,7 @@ namespace yurba::html
 			const auto& kids = m_focused->children();
 			offset = kids.size();
 			auto before = kids.end();
+
 			while(offset > 0)
 			{
 				--before;
@@ -1002,12 +1020,14 @@ namespace yurba::html
 				ctl->range_begin();
 				if(ctl->range_from_point(x)) state_was_changed = true;
 			}
+
 			break;
 		}
 
 		bool focus_changed = false;
 		bool keep_focus = m_keep_focus;
 		m_keep_focus = false;
+
 		if(!keep_focus) focus_changed = press_focus(over_el, x, y, redraw_box);
 
 		if(state_was_changed)
@@ -1036,6 +1056,7 @@ namespace yurba::html
 
 		if(auto ctl = as_control(m_focused)) ctl->end_selecting();
 		m_text_selecting = false;
+
 		if(auto range = m_range_drag.lock()) as_control(range)->range_end();
 		m_range_drag.reset();
 

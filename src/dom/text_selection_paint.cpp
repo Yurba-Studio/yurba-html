@@ -27,7 +27,9 @@ namespace yurba::html
 	void document::draw_text_highlights(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip)
 	{
 		if(m_find_matches.empty() && m_selection.empty()) return;
+
 		if(!m_selection.empty()) build_selection_paint();
+
 		if(!m_find_vertical && !(m_sel_paint_vertical && !m_selection.empty())) return;
 
 		std::vector<text_run> runs;
@@ -81,6 +83,7 @@ namespace yurba::html
 			m_sel_paint_version = m_selection_version;
 			m_sel_paint_root = m_root.get();
 			m_sel_paint_vertical = false;
+
 			m_sel_paint.clear();
 
 			// document order from the end met first to the other; form controls draw their own selection and
@@ -136,6 +139,7 @@ namespace yurba::html
 
 				// a text field wholly inside shows its text selected, as in Chrome
 				if(control && state == 1 && paint && static_cast<el_control*>(node.get())->is_text_field()) m_sel_paint[e] = {0, SIZE_MAX};
+
 				if(paint && (control || node->css().get_user_select() == user_select_none)) paint = false;
 
 				// an end in an element is a child index (Selection.selectAllChildren, Range.selectNode)
@@ -159,6 +163,7 @@ namespace yurba::html
 					{
 						if(n->is_text()) return !n->is_space() && !n->is_white_space();
 						if(n->is_comment() || n->css().get_display() == display_none) return false;
+
 						for(const auto& c : n->children())
 						{
 							if(has_text(c)) return true;
@@ -193,6 +198,7 @@ namespace yurba::html
 					if(state == 2) return;
 
 					if(state == 1 && paint && child->is_replaced() && !child->is_text()) m_sel_paint[child.get()] = {0, SIZE_MAX};
+
 					walk(child, paint);
 				}
 

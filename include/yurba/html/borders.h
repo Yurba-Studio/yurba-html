@@ -103,32 +103,23 @@ namespace yurba::html
 			{
 				fix_values();
 
-				pixel_t half_width = width / 2.0_px;
-				pixel_t half_height = height / 2.0_px;
-
-				auto fix_one = [&](pixel_t& radii_x, pixel_t& radii_y)
+				// one factor for every corner, so that neighbours fit their side
+				float factor = 1;
+				const auto fit = [&factor](pixel_t side, pixel_t a, pixel_t b)
 				{
-					pixel_t factor = std::min(half_width / radii_x, half_height / radii_y);
-					radii_x *= factor;
-					radii_y *= factor;
+					const float sum = static_cast<float>(a + b);
+					if(sum > static_cast<float>(side)) factor = std::min(factor, static_cast<float>(side) / sum);
 				};
+				fit(width, top_left_x, top_right_x);
+				fit(width, bottom_left_x, bottom_right_x);
+				fit(height, top_left_y, bottom_left_y);
+				fit(height, top_right_y, bottom_right_y);
+				if(factor >= 1) return;
 
-				if(top_left_x > half_width || top_left_y > half_height)
-				{
-					fix_one(top_left_x, top_left_y);
-				}
-				if(top_right_x > half_width || top_right_y > half_height)
-				{
-					fix_one(top_right_x, top_right_y);
-				}
-				if(bottom_right_x > half_width || bottom_right_y > half_height)
-				{
-					fix_one(bottom_right_x, bottom_right_y);
-				}
-				if(bottom_left_x > half_width || bottom_left_y > half_height)
-				{
-					fix_one(bottom_left_x, bottom_left_y);
-				}
+				factor = std::max(factor, 0.0f);
+				for(pixel_t* r : {&top_left_x, &top_left_y, &top_right_x, &top_right_y, &bottom_right_x, &bottom_right_y, &bottom_left_x,
+				                  &bottom_left_y})
+					*r = *r * factor;
 			}
 	};
 
@@ -181,7 +172,7 @@ namespace yurba::html
 
 			std::string to_string() const
 			{
-				return "left: " + left.to_string() + ", top: " + top.to_string() + ", right: " + top.to_string() +
+				return "left: " + left.to_string() + ", top: " + top.to_string() + ", right: " + right.to_string() +
 				       ", bottom: " + bottom.to_string();
 			}
 	};

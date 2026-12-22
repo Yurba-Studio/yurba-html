@@ -665,6 +665,10 @@ input[type="checkbox"]:disabled:checked, input[type="radio"]:disabled:checked {
 a:link:focus-visible {
 	outline-offset: 1px;
 }
+input[type="checkbox"]:indeterminate {
+	background-color: #0075ff;
+	border-color: #0075ff;
+}
 input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
 	outline-offset: 2px;
 }

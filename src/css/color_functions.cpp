@@ -193,6 +193,7 @@ namespace yurba::html
 		// values of 100% for L, a or C, b
 		const float refs[3] = {ok_space ? 1.0f : 100.0f, ok_space ? 0.4f : (polar ? 150.0f : 125.0f), ok_space ? 0.4f : 125.0f};
 		const bool hues[3] = {false, false, polar};
+
 		float c[3];
 		float alpha = 1;
 		if(!components(tok.value, refs, hues, c, alpha)) return false;
@@ -215,8 +216,10 @@ namespace yurba::html
 		else
 		{
 			lab[0] = std::max(0.0f, std::min(100.0f, lab[0]));
+
 			float xyz50[3];
 			float xyz65[3];
+
 			lab_to_xyz50(lab, xyz50);
 			mul(d50_to_d65, xyz50, xyz65);
 			mul(xyz65_to_lin_srgb, xyz65, lin);
@@ -230,15 +233,18 @@ namespace yurba::html
 	{
 		const float refs[3] = {1.0f, 100.0f, 100.0f};
 		const bool hues[3] = {true, false, false};
+
 		float c[3];
 		float alpha = 1;
 		if(!components(tok.value, refs, hues, c, alpha)) return false;
 
 		float w = c[1] / 100.0f;
 		float bl = c[2] / 100.0f;
+
 		float r;
 		float g;
 		float b;
+
 		if(w + bl >= 1)
 		{
 			r = g = b = w / (w + bl);
@@ -278,6 +284,7 @@ namespace yurba::html
 		float lin[3];
 		float xyz[3];
 		float a[3];
+
 		if(space == "srgb")
 		{
 			for(int i = 0; i < 3; i++)
@@ -292,6 +299,7 @@ namespace yurba::html
 		{
 			for(int i = 0; i < 3; i++)
 				a[i] = decode(c[i], srgb_to_linear);
+
 			mul(p3_to_xyz65, a, xyz);
 			mul(xyz65_to_lin_srgb, xyz, lin);
 		}
@@ -299,6 +307,7 @@ namespace yurba::html
 		{
 			for(int i = 0; i < 3; i++)
 				a[i] = decode(c[i], gamma_a98);
+
 			mul(a98_to_xyz65, a, xyz);
 			mul(xyz65_to_lin_srgb, xyz, lin);
 		}
@@ -306,6 +315,7 @@ namespace yurba::html
 		{
 			for(int i = 0; i < 3; i++)
 				a[i] = decode(c[i], gamma_rec2020);
+
 			mul(rec2020_to_xyz65, a, xyz);
 			mul(xyz65_to_lin_srgb, xyz, lin);
 		}
@@ -314,6 +324,7 @@ namespace yurba::html
 			float x50[3];
 			for(int i = 0; i < 3; i++)
 				a[i] = decode(c[i], gamma_prophoto);
+
 			mul(prophoto_to_xyz50, a, x50);
 			mul(d50_to_d65, x50, xyz);
 			mul(xyz65_to_lin_srgb, xyz, lin);
@@ -423,6 +434,7 @@ namespace yurba::html
 		web_color colors[2];
 		float percents[2] = {0, 0};
 		bool has_percent[2] = {false, false};
+
 		for(int i = 0; i < 2; i++)
 		{
 			if(!parse_mix_color(list[i + 1], colors[i], percents[i], has_percent[i], container)) return false;
@@ -457,11 +469,13 @@ namespace yurba::html
 		{
 			float rgb[3] = {colors[i].red / 255.0f, colors[i].green / 255.0f, colors[i].blue / 255.0f};
 			alpha[i] = colors[i].alpha / 255.0f;
+
 			if(mode != mix_srgb)
 			{
 				for(auto& c : rgb)
 					c = srgb_to_linear(c);
 			}
+
 			if(mode == mix_oklab)
 			{
 				linear_to_oklab(rgb, comp[i]);
@@ -557,15 +571,18 @@ namespace yurba::html
 			l = (mx + mn) / 2;
 			h = 0;
 			s = 0;
+
 			if(d > 0)
 			{
 				s = (l == 0 || l == 1) ? 0 : (mx - l) / std::min(l, 1 - l);
+
 				if(mx == r)
 					h = (g - b) / d + (g < b ? 6 : 0);
 				else if(mx == g)
 					h = (b - r) / d + 2;
 				else
 					h = (r - g) / d + 4;
+
 				h *= 60;
 			}
 		}
@@ -654,6 +671,7 @@ namespace yurba::html
 		const float g = origin.green / 255.0f;
 		const float b = origin.blue / 255.0f;
 		const float a = origin.alpha / 255.0f;
+
 		float lin[3] = {srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)};
 
 		if(name == "rgb")
@@ -667,10 +685,12 @@ namespace yurba::html
 			float s;
 			float l;
 			srgb_to_hsl(r, g, b, h, s, l);
+
 			if(name == "hsl")
 				ch = {{"h", h}, {"s", s * 100}, {"l", l * 100}};
 			else
 				ch = {{"h", h}, {"w", std::min({r, g, b}) * 100}, {"b", (1 - std::max({r, g, b})) * 100}};
+
 			refs[1] = refs[2] = 100;
 			hues[0] = true;
 		}
@@ -678,6 +698,7 @@ namespace yurba::html
 		{
 			float lab[3];
 			lin_srgb_to_lab(lin, lab);
+
 			if(name == "lab")
 			{
 				ch = {{"l", lab[0]}, {"a", lab[1]}, {"b", lab[2]}};
@@ -689,6 +710,7 @@ namespace yurba::html
 				float c;
 				float h;
 				to_polar(lab[1], lab[2], c, h);
+
 				ch = {{"l", lab[0]}, {"c", c}, {"h", h}};
 				refs[0] = 100;
 				refs[1] = 150;
@@ -699,6 +721,7 @@ namespace yurba::html
 		{
 			float lab[3];
 			linear_to_oklab(lin, lab);
+
 			if(name == "oklab")
 			{
 				ch = {{"l", lab[0]}, {"a", lab[1]}, {"b", lab[2]}};
@@ -710,6 +733,7 @@ namespace yurba::html
 				float c;
 				float h;
 				to_polar(lab[1], lab[2], c, h);
+
 				ch = {{"l", lab[0]}, {"c", c}, {"h", h}};
 				refs[0] = 1;
 				refs[1] = 0.4f;
@@ -732,6 +756,7 @@ namespace yurba::html
 		std::string name = lowcase(tok.name());
 		if(name == "rgba") name = "rgb";
 		if(name == "hsla") name = "hsl";
+
 		static const char* spaces[] = {"rgb", "hsl", "hwb", "lab", "lch", "oklab", "oklch", "color"};
 		if(!std::ranges::any_of(spaces, [&](const char* s) { return name == s; })) return false;
 
@@ -777,6 +802,7 @@ namespace yurba::html
 
 		// build the absolute function and let its parser convert
 		css_token fn(CV_FUNCTION, name);
+
 		auto num = [&](float x)
 		{
 			return css_token(NUMBER, x, css_number_number);
@@ -798,6 +824,7 @@ namespace yurba::html
 
 		fn.value.push_back(css_token((css_token_type) '/'));
 		fn.value.push_back(num(std::max(0.0f, std::min(1.0f, alpha))));
+
 		return parse_func_color(fn, color) || parse_lab_color(fn, color);
 	}
 } // namespace yurba::html

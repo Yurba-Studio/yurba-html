@@ -126,6 +126,7 @@ namespace yurba::html
 
 		// fonts are keyed by description, so a new @font-face wouldn't be noticed
 		doc.retire_fonts(families);
+
 		if(!doc.m_finalized || !doc.m_root) return;
 
 		// YURBA_HTML_TEST_STALE_STYLES=1: the first rules added after the first styling restyle nothing, for check_styles'
@@ -240,6 +241,7 @@ namespace yurba::html
 				{
 					const css_element_selector compound = cur.left().right();
 					if(compound.m_tag != star_id) c.ancestors.push_back(compound.m_tag);
+
 					for(const auto& attr : compound.m_attrs)
 					{
 						if(attr.type == select_id || attr.type == select_class) c.ancestors.push_back(attr.name);
@@ -346,6 +348,7 @@ namespace yurba::html
 
 		bool hit = try_bucket(general, tag, el) || (!slotted.empty() && el->is_slotted() && try_slotted()) ||
 		           (!parts.empty() && el->get_attr("part") && try_list(parts, el));
+
 		if(!hit && !scoped.empty())
 		{
 			auto try_scopes = [&](int cls)
@@ -360,6 +363,7 @@ namespace yurba::html
 
 			const int own = doc.scope_class(el->tree_scope());
 			try_scopes(own);
+
 			const int shadow = el->shadow_scope() != 0 ? doc.scope_class(el->shadow_scope()) : 0;
 			if(!hit && shadow != 0 && shadow != own) try_scopes(shadow);
 		}
@@ -382,6 +386,7 @@ namespace yurba::html
 		if(el->is_text() || el->is_comment()) return;
 
 		rep.walked++;
+
 		if(uses_new_rules(el))
 		{
 			matched.push_back(el);
@@ -392,6 +397,7 @@ namespace yurba::html
 
 		const html_tag* tag = el->as_html_tag();
 		if(matches(el, tag)) matched.push_back(el);
+
 		if(tag) filter_names(tag, true);
 		for(const auto& child : el->children())
 		{
@@ -420,6 +426,7 @@ namespace yurba::html
 		const bool rules_changed = !selectors.empty() || !keyframes.empty() || !families.empty();
 		element::ptr host = only_scope > 0 && keyframes.empty() && families.empty() ? doc.shadow_host(only_scope) : nullptr;
 		rep.scope = only_scope;
+
 		if(host)
 		{
 			element::ptr top = host;
@@ -451,6 +458,7 @@ namespace yurba::html
 	{
 		if(el->is_text() || el->is_comment()) return;
 		if(seen.insert(el.get()).second) matched.push_back(el);
+
 		for(const auto& child : el->children())
 			take(child, seen);
 	}
@@ -485,6 +493,7 @@ namespace yurba::html
 
 			if(!tag->m_var_decls.empty()) tag->m_style.restore_vars(tag->m_var_decls.get());
 			tag->compute_styles(false);
+
 			for(const auto& child : tag->children())
 			{
 				if(!child->as_html_tag()) child->compute_styles(false);
@@ -508,6 +517,7 @@ namespace yurba::html
 			// in place: elements that share the style object have the same font description
 			const_cast<css_properties&>(tag->css()).refresh_font(&doc);
 			el->m_text_css.reset();
+
 			auto dirty = [](const std::shared_ptr<render_item>& ri)
 			{
 				ri->note_restyled();
@@ -516,6 +526,7 @@ namespace yurba::html
 			};
 
 			el->run_on_renderers(dirty);
+
 			for(const auto& child : el->children())
 			{
 				if(child->as_html_tag()) continue;

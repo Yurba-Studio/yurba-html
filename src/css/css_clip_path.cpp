@@ -60,6 +60,7 @@ namespace yurba::html
 			css_length x[4];
 			css_length y[4];
 			if(!four(toks, from, slash, x, true)) return false;
+
 			if(slash < toks.size())
 			{
 				if(!four(toks, slash + 1, toks.size(), y, true)) return false;
@@ -190,6 +191,7 @@ namespace yurba::html
 		{
 			std::string name = lowcase(fn.name());
 			auto args = split_args(fn);
+
 			out.at_x = css_length(50, css_units_percentage);
 			out.at_y = css_length(50, css_units_percentage);
 
@@ -205,6 +207,7 @@ namespace yurba::html
 				}
 
 				out.kind = css_clip_path::k_inset;
+
 				if(name == "inset")
 				{
 					if(!four(a, 0, round, out.v, false)) return false;
@@ -245,6 +248,7 @@ namespace yurba::html
 
 				size_t radii = name == "circle" ? 1 : 2;
 				out.kind = name == "circle" ? css_clip_path::k_circle : css_clip_path::k_ellipse;
+
 				if(at != 0)
 				{
 					if(at != radii) return false;
@@ -355,6 +359,7 @@ namespace yurba::html
 		float r;
 		float b;
 		float l;
+
 		if(cp.inset_form == css_clip_path::f_xywh)
 		{
 			l = pc(cp.v[0], w);
@@ -368,6 +373,7 @@ namespace yurba::html
 			r = pc(cp.v[1], w);
 			b = pc(cp.v[2], h);
 			l = pc(cp.v[3], w);
+
 			if(cp.inset_form == css_clip_path::f_rect)
 			{
 				// rect() right and bottom are measured from the left and top
@@ -430,6 +436,7 @@ namespace yurba::html
 			float r = cp.radius_kind[0] == css_clip_path::r_closest_side    ? std::min({dx1, dx2, dy1, dy2})
 			          : cp.radius_kind[0] == css_clip_path::r_farthest_side ? std::max({dx1, dx2, dy1, dy2})
 			                                                                : pc(cp.v[0], std::sqrt(w * w + h * h) / std::sqrt(2.0f));
+
 			s.rx = s.ry = r;
 		}
 		else
@@ -437,6 +444,7 @@ namespace yurba::html
 			s.rx = cp.radius_kind[0] == css_clip_path::r_closest_side    ? std::min(dx1, dx2)
 			       : cp.radius_kind[0] == css_clip_path::r_farthest_side ? std::max(dx1, dx2)
 			                                                             : pc(cp.v[0], w);
+
 			s.ry = cp.radius_kind[1] == css_clip_path::r_closest_side    ? std::min(dy1, dy2)
 			       : cp.radius_kind[1] == css_clip_path::r_farthest_side ? std::max(dy1, dy2)
 			                                                             : pc(cp.v[1], h);

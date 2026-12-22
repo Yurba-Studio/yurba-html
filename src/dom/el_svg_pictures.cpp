@@ -11,6 +11,7 @@ namespace yurba::html
 	{
 		ranges.clear();
 		keys.clear();
+
 		auto whole = [&]
 		{
 			ranges.assign(1, {0, m_element_count});
@@ -134,9 +135,13 @@ namespace yurba::html
 			{
 				std::string css = svg_css_declarations(el);
 				const bool has_css = !css.empty();
+				std::string name_buf;
 				for(const auto& attr : el->attributes())
 				{
-					if(has_css && attr.first == "style")
+					const std::string& name = svg_attribute_name(attr.first, name_buf);
+					if(name.empty()) continue;
+
+					if(has_css && name == "style")
 					{
 						css += attr.second;
 						continue;
@@ -144,14 +149,14 @@ namespace yurba::html
 
 					std::string resolved;
 					const std::string* value = &attr.second;
-					if(svg_var_attribute(el, attr.first, attr.second, resolved))
+					if(svg_var_attribute(el, name, attr.second, resolved))
 					{
 						if(resolved.empty()) continue;
 						value = &resolved;
 					}
 
-					made.setMarkupAttribute(el_svg::svg_name(attr.first), *value);
-					note_references(attr.first, *value);
+					made.setMarkupAttribute(el_svg::svg_name(name), *value);
+					note_references(name, *value);
 				}
 
 				if(has_css)
@@ -165,6 +170,7 @@ namespace yurba::html
 			void add(const element::ptr& el, yurba::svg::Element& parent, bool whole)
 			{
 				if(el->is_comment()) return;
+
 				if(el->is_text())
 				{
 					std::string text;
@@ -224,13 +230,16 @@ namespace yurba::html
 	{
 		auto doc = yurba::svg::Document::create();
 		yurba::svg::Element root = doc->documentElement();
+
+		std::string name_buf;
 		for(const auto& attr : attributes())
 		{
-			if(std::any_of(std::begin(svg_root_skip), std::end(svg_root_skip), [&](const char* skip) { return attr.first == skip; }))
-			{
-				continue;
-			}
-			root.setMarkupAttribute(svg_name(attr.first), attr.second);
+			const std::string& name = svg_attribute_name(attr.first, name_buf);
+			if(name.empty()) continue;
+
+			if(std::any_of(std::begin(svg_root_skip), std::end(svg_root_skip), [&](const char* skip) { return name == skip; })) continue;
+
+			root.setMarkupAttribute(svg_name(name), attr.second);
 		}
 
 		root.setMarkupAttribute("width", format_number((float) width));
@@ -239,6 +248,7 @@ namespace yurba::html
 		const std::string color_str = "rgba(" + std::to_string(color.red) + "," + std::to_string(color.green) + "," +
 		                              std::to_string(color.blue) + "," + format_number(color.alpha / 255.0f) + ")";
 		root.setMarkupAttribute("color", color_str);
+
 		if(!paint.empty())
 		{
 			// YurbaSVG may resolve the root's currentColor before its color attribute
@@ -378,7 +388,6 @@ namespace yurba::html
 			                       (m.b * m.e - m.a * m.f) / det);
 			return true;
 		}
-
 	} // namespace el_svg_detail
 
 	svg_foreign_geometry el_svg::foreign_geometry(size_t index, pixel_t width, pixel_t height)
@@ -393,6 +402,7 @@ namespace yurba::html
 		if(it == s.elements.end() || it->first != index) return out;
 
 		std::lock_guard<std::mutex> guard(*s.picture->lock);
+
 		const yurba::svg::Element& fo = it->second;
 		yurba::svg::Box box;
 		if(!fo.foreignObjectBox(box) || !(box.w > 0) || !(box.h > 0) || !fo.rendered()) return out;
@@ -461,6 +471,7 @@ namespace yurba::html
 			if(!s.draws) continue;
 
 			std::lock_guard<std::mutex> guard(*s.picture->lock);
+
 			yurba::svg::Element shape = s.picture->doc->elementFromPoint(static_cast<float>(x), static_cast<float>(y));
 			// inside a <use> the pointer is over the <use>
 			while(!shape.isNull() && shape.sourceOffset() < 0)
@@ -533,5 +544,4 @@ namespace yurba::html
 
 		return true;
 	}
-
 } // namespace yurba::html

@@ -20,6 +20,7 @@ namespace yurba::html
 	std::shared_ptr<render_text> render_text::new_piece(std::shared_ptr<element> src_el)
 	{
 		scratch_scope scratch;
+
 		auto t = new_render<render_text>(std::move(src_el));
 		t->m_scratch = true;
 		return t;
@@ -77,6 +78,7 @@ namespace yurba::html
 				const char* v = getenv("YURBA_HTML_JOIN_TEXT");
 				return v && *v == '0';
 			}();
+
 			return !off;
 		}
 	} // namespace
@@ -137,6 +139,7 @@ namespace yurba::html
 	{
 		m_join_queued = false;
 		m_joined_ms = document::join_clock_ms();
+
 		if(m_line_boxes.empty() || fx().m_vertical != 0 || fx().m_in_vertical) return;
 
 		// line-clamp marks pieces after this context's layout
@@ -147,6 +150,7 @@ namespace yurba::html
 		}
 
 		join_state s;
+
 		for(auto& lb : m_line_boxes)
 		{
 			for(const auto& lbi : lb->m_items)
@@ -208,6 +212,7 @@ namespace yurba::html
 	static item_list::iterator find_piece(item_list& kids, item_list::iterator from, const render_item* first)
 	{
 		auto ci = from;
+
 		while(ci != kids.end() && ci->get() != first)
 			++ci;
 
@@ -228,6 +233,7 @@ namespace yurba::html
 			const auto& first_ri = (*it)->get_el();
 			render_text* first =
 				(*it)->get_type() == line_box_item::type_text_part && first_ri->m_text_leaf ? joinable(first_ri.get()) : nullptr;
+
 			if(!first || first_ri->m_skip)
 			{
 				++it;
@@ -245,6 +251,7 @@ namespace yurba::html
 				{
 					break;
 				}
+
 				++run_end;
 			}
 
@@ -258,6 +265,7 @@ namespace yurba::html
 			}
 
 			join_holder& h = holder_of(parent, s);
+
 			auto& kids = parent->m_children;
 
 			auto ci = find_piece(kids, h.at, first);
@@ -288,6 +296,7 @@ namespace yurba::html
 			auto next = kids.erase(run.from, run.to);
 			kids.insert(next, line);
 			h.at = next;
+
 			if(s.texts.empty() || s.texts.back() != first->m_element.get()) s.texts.push_back(first->m_element.get());
 
 			(*it)->m_element = line;
@@ -296,8 +305,8 @@ namespace yurba::html
 		}
 	}
 
-	// the run's pieces in the parent's children, with the collapsed spaces between and after them
-	// and the collapsed spaces of the text before it that no line has
+	// the run's pieces in the parent's children, with the collapsed spaces between and after them and those of the
+	// text before it that no line has
 	void render_item_inline_context::collect_pieces(join_run& run, join_state& s)
 	{
 		const render_text* first = run.first;
@@ -320,11 +329,13 @@ namespace yurba::html
 		run.from = ci;
 		s.members.clear();
 		s.pieces.clear();
+
 		while(ci != kids.end())
 		{
 			render_item* c = ci->get();
 			render_text* t = nullptr;
 			bool on_line = false;
+
 			if(li != run.end && c == (*li)->get_el().get())
 			{
 				t = c->as_text();
@@ -351,6 +362,7 @@ namespace yurba::html
 			}
 
 			text_line_piece p;
+
 			p.lbi = on_line;
 			p.part = t->is_fragment();
 			p.begin = static_cast<uint32_t>(p.part ? t->m_frag_begin : t->m_piece_begin);
@@ -366,6 +378,7 @@ namespace yurba::html
 			p.kind = t->m_piece;
 			p.skip = c->m_skip;
 			if(!p.part && t->m_piece_font)
+
 			{
 				if(!run.font) run.font = t->m_piece_font;
 				if(t->m_piece_font == run.font) p.measured = t->m_piece_width;
@@ -382,6 +395,7 @@ namespace yurba::html
 		const render_text* first = run.first;
 		auto line = new_render<render_text>(first->m_element);
 		render_item::s_created.fetch_sub(1, std::memory_order_relaxed); // never positioned
+
 		line->m_parent = first->m_parent;
 		line->m_piece = render_text::piece_word;
 		line->m_piece_font = run.font;
@@ -395,9 +409,9 @@ namespace yurba::html
 		bool restyled = false;
 		unsigned epoch = 0;
 		position ink;
-		size_t last_begin = 0;
 		size_t last_end = 0;
 		bool begun = false;
+
 		for(size_t i = 0; i < s.members.size(); i++)
 		{
 			render_item* c = s.members[i];
@@ -417,7 +431,6 @@ namespace yurba::html
 
 			if(!begun) line->m_piece_begin = s.pieces[i].begin;
 			begun = true;
-			last_begin = s.pieces[i].begin;
 			last_end = s.pieces[i].end;
 
 			if(c->m_dmg_epoch == 0 || (epoch && c->m_dmg_epoch != epoch)) valid = false;
@@ -427,7 +440,6 @@ namespace yurba::html
 			restyled = restyled || c->m_dmg_restyled;
 		}
 
-		(void) last_begin;
 		line->m_piece_end = last_end;
 		line->m_pos = box;
 		line->set_line_pieces(std::move(s.pieces));
@@ -461,7 +473,9 @@ namespace yurba::html
 
 		m_text_joined = false;
 		split_state s;
+
 		if(!lines) m_line_boxes.clear();
+
 		for(auto& lb : m_line_boxes)
 		{
 			auto& items = lb->m_items;
@@ -482,6 +496,7 @@ namespace yurba::html
 		{
 			std::vector<std::weak_ptr<render_item>> now;
 			now.reserve(el->m_renders.size() * 4);
+
 			for(const auto& w : el->m_renders)
 			{
 				auto ri = w.lock();
@@ -506,9 +521,11 @@ namespace yurba::html
 		size_t sig = 0;
 		bool changed = false;
 		auto& kids = holder->m_children;
+
 		for(auto ci = kids.begin(); ci != kids.end();)
 		{
 			render_item* c = ci->get();
+
 			if(!c->m_text_leaf)
 			{
 				if(dynamic_cast<render_item_inline*>(c)) split_children(c, s);
@@ -553,6 +570,7 @@ namespace yurba::html
 		const render_text* line = &item;
 		const pixel_t dx = line->m_pos.x - line->line_base_x();
 		const position self = line->m_dmg_self;
+
 		made.clear();
 
 		// as el_text::add_render_items: white space alone is often on no line after the next layout
@@ -561,6 +579,7 @@ namespace yurba::html
 		{
 			auto t = scratch ? render_text::new_piece(line->m_element) : new_render<render_text>(line->m_element);
 			render_item::s_created.fetch_sub(1, std::memory_order_relaxed); // never positioned
+
 			t->m_parent = line->m_parent;
 			t->m_piece = static_cast<render_text::piece_kind>(p.kind);
 			if(p.part)
@@ -583,6 +602,7 @@ namespace yurba::html
 
 			t->m_pos = position(pixel_t(p.x) + dx, line->m_pos.y, pixel_t(p.width), line->m_pos.height);
 			t->m_skip = p.skip;
+
 			if(!p.skip)
 			{
 				// what it painted: its part of the line item's area
@@ -591,6 +611,7 @@ namespace yurba::html
 				t->m_dmg_hidden = line->m_dmg_hidden;
 				t->m_dmg_dirty = line->m_dmg_dirty;
 				t->m_dmg_restyled = line->m_dmg_restyled;
+
 				if(self.width > 0_px && self.height > 0_px)
 				{
 					position own = self;
@@ -612,11 +633,13 @@ namespace yurba::html
 		const int logical = (*li)->m_logical;
 		bool first = true;
 		auto after = std::next(li);
+
 		for(size_t i = 0; i < made.size(); i++)
 		{
 			if(!pieces[i].lbi) continue;
 
 			const auto& t = made[i];
+
 			if(first)
 			{
 				(*li)->m_element = t;

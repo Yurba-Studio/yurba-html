@@ -45,6 +45,7 @@ struct yurba::html::render_item::layer_painter
 					fprintf(layer_draw_log(), "%.1f ms %s%s%s%s clip %.0fx%.0f\n", ms, who.c_str(), ri->is_layer() ? " layer" : "",
 					        el->css().get_filter().empty() ? "" : " filter", el->css().has_mask() ? " mask" : "",
 					        clip ? (double) clip->width : -1.0, clip ? (double) clip->height : -1.0);
+
 					fflush(layer_draw_log());
 				}
 		};
@@ -62,14 +63,13 @@ struct yurba::html::render_item::layer_painter
 		const float opacity;
 
 		transform_matrix m;
-		uint_ptr content_hdc = hdc; // the filter content may go to another context
-		position filter_clip;
 
 		void draw();
 		bool find_transform();
 		bool draw_cached();
 		void draw_backdrop();
-		bool open_filter();
+		void draw_content(const position* clip, uint64_t version, filter_draw draw);
+		const position* widened(const position* clip, position& out) const;
 };
 
 void yurba::html::render_item::layer_painter::draw()
@@ -92,24 +92,70 @@ void yurba::html::render_item::layer_painter::draw()
 
 	if(layer && !ri.css().get_backdrop_filter().empty()) draw_backdrop();
 
-	// outside the layer, so the filter works in transformed coordinates
-	if(!filter.empty() && !open_filter()) return;
-
 	if(layer)
 	{
-		container->push_layer(content_hdc, opacity, transform.empty() ? nullptr : &m, masked, layer_bounds,
+		container->push_layer(hdc, opacity, transform.empty() ? nullptr : &m, masked, layer_bounds,
 		                      ri.src_el()->css().get_mix_blend_mode());
 
 		// the clip is in untransformed coordinates
 		if(!transform.empty()) clip = nullptr;
 	}
 
-	ri.draw_layer_content(content_hdc, x, y, clip, layer && masked);
-	if(layer) container->pop_layer(content_hdc);
-	if(!filter.empty())
+	// only a version that says the content is the same lets the container keep the result
+	draw_content(clip, filter.empty() ? 0 : ri.filter_content_version(), filter_draw_clip);
+
+	if(layer) container->pop_layer(hdc);
+}
+
+// Inside the element's transform, in the order CSS gives: the content, its filter, clip-path, the mask.
+void yurba::html::render_item::layer_painter::draw_content(const position* clip, uint64_t version, filter_draw draw)
+{
+	const bool clipped = !ri.css().get_clip_path().empty();
+
+	if(filter.empty())
 	{
+		if(clipped) ri.set_clip_path(x, y);
+		ri.draw_layer_content(hdc, x, y, clip);
+	}
+	else
+	{
+		position bounds = ri.ink_bounds_local();
+		bounds.x += x;
+		bounds.y += y;
+
+		position filter_clip;
+		uint_ptr content_hdc = container->push_filter(hdc, filter, bounds, &ri, version, draw);
+
+		if(draw == filter_draw_clip) clip = widened(clip, filter_clip);
+		if(draw != filter_draw_none) ri.draw_layer_content(content_hdc, x, y, draw == filter_draw_all ? nullptr : clip);
+
+		// what is set here cuts the filter's result and not what it filters
+		if(clipped) ri.set_clip_path(x, y);
 		container->pop_filter(hdc, content_hdc);
 	}
+
+	if(clipped) container->del_clip();
+	if(layer && masked) ri.draw_mask(hdc, x, y);
+}
+
+// a blur pulls in pixels from around the drawn area
+const yurba::html::position* yurba::html::render_item::layer_painter::widened(const position* clip, position& out) const
+{
+	pixel_t l;
+	pixel_t t;
+	pixel_t r;
+	pixel_t b;
+	filter_extent(filter, l, t, r, b);
+
+	const pixel_t margin = std::max({l, t, r, b});
+	if(!clip || margin <= 0_px) return clip;
+
+	out = *clip;
+	out.x -= margin;
+	out.y -= margin;
+	out.width += margin * 2_px;
+	out.height += margin * 2_px;
+	return &out;
 }
 
 // false: nothing shows
@@ -125,6 +171,7 @@ bool yurba::html::render_item::layer_painter::find_transform()
 
 		double ox = static_cast<float>(border_box.x + ri.src_el()->css().get_transform_origin_x().calc_percent(border_box.width));
 		double oy = static_cast<float>(border_box.y + ri.src_el()->css().get_transform_origin_y().calc_percent(border_box.height));
+
 		m = transform_matrix::translate(ox, oy) * transform_to_matrix(transform, border_box.width, border_box.height) *
 		    transform_matrix::translate(-ox, -oy);
 
@@ -179,16 +226,9 @@ bool yurba::html::render_item::layer_painter::draw_cached()
 			layer_cache cache = container->begin_cached_layer(hdc, &ri, version, local, opacity, transform.empty() ? nullptr : &m);
 			if(cache == layer_cache_record)
 			{
-				filter_draw draw = filter_draw_all;
-				if(!filter.empty()) content_hdc = container->push_filter(hdc, filter, local, &ri, version, draw);
-				if(draw != filter_draw_none)
-				{
-					if(masked) container->push_layer(content_hdc, 1.0f, nullptr, true, &local, mix_blend_mode_normal);
-					ri.draw_layer_content(content_hdc, x, y, nullptr, masked);
-					if(masked) container->pop_layer(content_hdc);
-				}
-
-				if(!filter.empty()) container->pop_filter(hdc, content_hdc);
+				if(masked) container->push_layer(hdc, 1.0f, nullptr, true, &local, mix_blend_mode_normal);
+				draw_content(nullptr, version, filter_draw_all);
+				if(masked) container->pop_layer(hdc);
 				container->end_cached_layer(hdc);
 			}
 
@@ -207,6 +247,7 @@ void yurba::html::render_item::layer_painter::draw_backdrop()
 	area.border_box.y += y;
 	area.border_box += ri.bx().m_padding;
 	area.border_box += ri.bx().m_borders;
+
 	area.border_radius = ri.css().get_borders().radius.calc_percents(area.border_box.width, area.border_box.height);
 
 	container->draw_backdrop_filter(hdc, ri.css().get_backdrop_filter(), area);
@@ -216,6 +257,7 @@ void yurba::html::render_item::layer_painter::draw_backdrop()
 	pixel_t r;
 	pixel_t b;
 	filter_extent(ri.css().get_backdrop_filter(), l, t, r, b);
+
 	position reach = area.border_box;
 	reach.x -= l;
 	reach.y -= t;
@@ -223,51 +265,6 @@ void yurba::html::render_item::layer_painter::draw_backdrop()
 	reach.height += t + b;
 
 	ri.src_el()->get_document()->note_backdrop(&ri, reach);
-}
-
-// false: the container has drawn the filter's result itself
-bool yurba::html::render_item::layer_painter::open_filter()
-{
-	position filter_bounds = ri.ink_bounds();
-	filter_bounds.x += x;
-	filter_bounds.y += y;
-	const auto& doc = ri.src_el()->get_document();
-
-	// only a version that says the content is the same lets the container keep the result
-	uint64_t version = ri.filter_content_version();
-	filter_draw draw = filter_draw_clip;
-	content_hdc = container->push_filter(hdc, filter, filter_bounds, &ri, version, draw);
-	if(draw == filter_draw_none)
-	{
-		container->pop_filter(hdc, content_hdc);
-		return false;
-	}
-
-	if(draw == filter_draw_all)
-	{
-		clip = nullptr;
-	}
-	else
-	{
-		// blur pulls in pixels from around the drawn area
-		pixel_t l;
-		pixel_t t;
-		pixel_t r;
-		pixel_t b;
-		filter_extent(filter, l, t, r, b);
-		pixel_t margin = std::max({l, t, r, b});
-		if(clip && margin > 0_px)
-		{
-			filter_clip = *clip;
-			filter_clip.x -= margin;
-			filter_clip.y -= margin;
-			filter_clip.width += margin * 2_px;
-			filter_clip.height += margin * 2_px;
-			clip = &filter_clip;
-		}
-	}
-
-	return true;
 }
 
 void yurba::html::render_item::draw_layer(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip)
@@ -312,7 +309,9 @@ void yurba::html::render_item::draw_layer(uint_ptr hdc, pixel_t x, pixel_t y, co
 		pixel_t r = edge(1, bb.width);
 		pixel_t b = edge(2, bb.height);
 		pixel_t l = edge(3, 0_px);
+
 		position rc(bb.x + l, bb.y + t, std::max(0_px, r - l), std::max(0_px, b - t));
+
 		if(rc.width <= 0_px || rc.height <= 0_px) return;
 
 		rclip.c = src_el()->get_document()->container();
@@ -329,6 +328,7 @@ void yurba::html::render_item::draw_layer(uint_ptr hdc, pixel_t x, pixel_t y, co
 		position ink = ink_bounds();
 		ink.x += x;
 		ink.y += y;
+
 		if(!ink.does_intersect(clip)) return;
 	}
 
@@ -338,6 +338,7 @@ void yurba::html::render_item::draw_layer(uint_ptr hdc, pixel_t x, pixel_t y, co
 
 	static const css_filter no_filter;
 	const css_filter& filter = layer ? src_el()->css().get_filter() : no_filter;
+
 	static const css_transform no_transform;
 	const auto& transform = host_effects ? no_transform : src_el()->css().get_transform();
 	const float opacity = host_effects ? 1.0f : src_el()->css().get_opacity();
@@ -350,31 +351,35 @@ void yurba::html::render_item::draw_layer(uint_ptr hdc, pixel_t x, pixel_t y, co
 	painter.draw();
 }
 
-void yurba::html::render_item::draw_layer_content(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, bool masked)
+// to be taken off with del_clip()
+void yurba::html::render_item::set_clip_path(pixel_t x, pixel_t y)
 {
-	document_container* container = src_el()->get_document()->container();
-	const css_clip_path& clip_path = src_el()->css().get_clip_path();
-	if(!clip_path.empty())
-	{
-		position content = m_pos;
-		content.x += x;
-		content.y += y;
-		position padding = content;
-		padding += bx().m_padding;
-		position border = padding;
-		border += bx().m_borders;
-		position margin = border;
-		margin += bx().m_margins;
+	position content = m_pos;
+	content.x += x;
+	content.y += y;
 
-		border_radiuses radius = css().get_borders().radius.calc_percents(border.width, border.height);
-		container->set_clip_shape(resolve_clip_path(clip_path, border, padding, content, margin, radius));
-	}
+	position padding = content;
+	padding += bx().m_padding;
 
+	position border = padding;
+	border += bx().m_borders;
+
+	position margin = border;
+	margin += bx().m_margins;
+
+	border_radiuses radius = css().get_borders().radius.calc_percents(border.width, border.height);
+	src_el()->get_document()->container()->set_clip_shape(
+		resolve_clip_path(src_el()->css().get_clip_path(), border, padding, content, margin, radius));
+}
+
+void yurba::html::render_item::draw_layer_content(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip)
+{
 	src_el()->draw(hdc, x, y, clip, shared_from_this());
 
 	if(fx().m_vertical)
 	{
 		transform_matrix t = vertical_matrix(x, y);
+		document_container* container = src_el()->get_document()->container();
 		container->push_layer(hdc, 1.0f, &t, false);
 		draw_stacking_context(hdc, x, y, nullptr, creates_stacking_context());
 		container->pop_layer(hdc);
@@ -386,9 +391,12 @@ void yurba::html::render_item::draw_layer_content(uint_ptr hdc, pixel_t x, pixel
 	}
 
 	if(has_scrollbars() || has_resizer()) draw_scrollbars(hdc, x, y);
-	if(!clip_path.empty()) container->del_clip();
-	if(!masked) return;
+}
 
+// into the masked layer the content is in
+void yurba::html::render_item::draw_mask(uint_ptr hdc, pixel_t x, pixel_t y)
+{
+	document_container* container = src_el()->get_document()->container();
 	container->begin_mask(hdc);
 
 	const background& mask = src_el()->css().get_mask();
@@ -429,6 +437,7 @@ bool yurba::html::render_item::is_overlay_box() const
 {
 	const auto& c = css();
 	auto pos = c.get_position();
+
 	if(pos != element_position_fixed && pos != element_position_sticky) return false;
 	if(paint_z_index() < 0 || m_overlay_blocked) return false;
 
@@ -569,6 +578,7 @@ void yurba::html::render_item::children_painter::push_clip(pixel_t x, pixel_t y)
 	clip_box.x += x;
 	clip_box.y += y;
 	clip_box += ri.bx().m_padding;
+
 	position border_box = clip_box;
 	border_box += ri.bx().m_borders;
 
@@ -586,6 +596,7 @@ void yurba::html::render_item::children_painter::push_clip(pixel_t x, pixel_t y)
 
 	border_radiuses bdr_radius = ri.src_el()->css().get_borders().radius.calc_percents(border_box.width, border_box.height);
 	bdr_radius -= ri.bx().m_borders;
+
 	if(ri.src_el()->css().overflow_clip_x() || ri.src_el()->css().overflow_clip_y())
 	{
 		bdr_radius = border_radiuses();
@@ -602,6 +613,7 @@ void yurba::html::render_item::children_painter::draw(const std::shared_ptr<rend
 		position ink = el->ink_bounds();
 		ink.x += pos.x;
 		ink.y += pos.y;
+
 		if(!ink.does_intersect(clip)) return;
 	}
 
@@ -613,6 +625,7 @@ void yurba::html::render_item::children_painter::draw(const std::shared_ptr<rend
 		{
 			const int clips = el->src_el()->css().get_position() == element_position_absolute ? el->escaped_clips() : 0;
 			auto out = doc->escape_drawn_clips(clips);
+
 			el->draw_children(hdc, pos.x, pos.y, clip, flag, zindex);
 			doc->restore_drawn_clips(out);
 		}
@@ -682,6 +695,7 @@ bool yurba::html::render_item::children_painter::draw_positioned_box(const std::
 {
 	// viewport-attached boxes go to the overlay, the rest to the content
 	auto mode = ri.src_el()->get_document()->draw_mode();
+
 	if(mode != document::draw_all && !(mode == document::draw_overlay && doc->in_overlay_box()))
 	{
 		bool overlay = el->is_overlay_box() || el->is_promoted();
@@ -715,12 +729,18 @@ bool yurba::html::render_item::children_painter::draw_positioned_box(const std::
 	{
 		// ancestors' overflow clips up to the containing block don't apply
 		auto escaped = doc->escape_drawn_clips();
-		el->draw_layer(hdc, doc->fixed_origin_x(), doc->fixed_origin_y(), clip);
+
+		pixel_t shift_x;
+		pixel_t shift_y;
+		el->fixed_shift(shift_x, shift_y);
+
+		el->draw_layer(hdc, doc->fixed_origin_x() + shift_x, doc->fixed_origin_y() + shift_y, clip);
 		doc->restore_drawn_clips(escaped);
 	}
 	else if(int clips = el->src_el()->css().get_position() == element_position_absolute ? el->escaped_clips() : 0)
 	{
 		auto escaped = doc->escape_drawn_clips(clips);
+
 		el->draw_layer(hdc, pos.x, pos.y, clip);
 		doc->restore_drawn_clips(escaped);
 	}
@@ -746,6 +766,7 @@ void yurba::html::render_item::draw_columns(uint_ptr hdc, pixel_t x, pixel_t y, 
 		if(clip && !part.does_intersect(clip)) continue;
 
 		src_el()->get_document()->push_drawn_clip(part, border_radiuses(), true);
+
 		fxw().m_drawing_column = true;
 		draw_children(hdc, x + p.x, y + p.top - p.start, clip, flag, zindex);
 		fxw().m_drawing_column = false;
@@ -766,6 +787,7 @@ void yurba::html::render_item::draw_columns(uint_ptr hdc, pixel_t x, pixel_t y, 
 				const auto& p = fx().m_multicol->parts[s.first + i];
 				position at(x + m_pos.x + p.x - fx().m_multicol->gap / 2_px - rule.left.width / 2_px, y + m_pos.y + s.top, rule.left.width,
 				            s.height);
+
 				container->draw_borders(hdc, rule, at, false);
 			}
 		}
@@ -794,6 +816,7 @@ void yurba::html::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y,
 
 	std::list<std::shared_ptr<render_item>> ordered;
 	const auto& painted = paint_order(ordered);
+
 	const z_pass_list* pass = nullptr;
 	const auto keep_pass = flag == draw_positioned ? z_pass(zindex, &painted == &m_children, pass) : nullptr;
 
@@ -802,6 +825,7 @@ void yurba::html::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y,
 	while(true)
 	{
 		const std::shared_ptr<render_item>* elp;
+
 		if(pass)
 		{
 			if(next == pass->size()) break;
@@ -841,7 +865,7 @@ struct yurba::html::render_item::z_passes
 		bool off = false;               // walk the children: few values, or many children every pass visits
 		std::vector<int> zs;            // sorted
 		std::vector<z_pass_list> lists; // per value in zs: its stacking contexts and the rest, in tree order
-		z_pass_list rest;               // the children that are not stacking contexts: any other value
+		z_pass_list rest;               // the other children but texts: any other value
 };
 
 std::shared_ptr<yurba::html::render_item::z_passes> yurba::html::render_item::z_pass(int zindex, bool tree_order, const z_pass_list*& list)
@@ -853,6 +877,7 @@ std::shared_ptr<yurba::html::render_item::z_passes> yurba::html::render_item::z_
 
 	const int generation = src_el()->get_document()->z_generation();
 	std::shared_ptr<z_passes> zp = fx().m_z_passes;
+
 	if(!zp || zp->generation != generation || zp->children != m_children.size())
 	{
 		zp = std::make_shared<z_passes>();
@@ -862,9 +887,14 @@ std::shared_ptr<yurba::html::render_item::z_passes> yurba::html::render_item::z_
 		std::vector<std::pair<int, size_t>> own; // z, index
 		std::vector<size_t> rest_at;
 		std::vector<const std::shared_ptr<render_item>*> all;
+
 		all.reserve(m_children.size());
 		for(const auto& c : m_children)
 		{
+			// nothing of a text is drawn or hit in these passes, and joined lines and overflow splits replace its boxes
+			// without a new generation
+			if(c->m_text_leaf) continue;
+
 			if(c->is_painted_positioned() && c->creates_stacking_context())
 				own.emplace_back(c->paint_z_index(), all.size());
 			else
@@ -899,6 +929,7 @@ std::shared_ptr<yurba::html::render_item::z_passes> yurba::html::render_item::z_
 				merged.reserve(end - i + rest_at.size());
 				size_t a = i;
 				size_t b = 0;
+
 				while(a < end || b < rest_at.size())
 				{
 					if(b == rest_at.size() || (a < end && own[a].second < rest_at[b]))
@@ -927,9 +958,11 @@ const std::vector<int>& yurba::html::render_item::painted_z_indexes()
 {
 	// cached per z generation
 	int generation = src_el()->get_document()->z_generation();
+
 	if(fx().m_z_generation != generation)
 	{
 		fxw().m_z_generation = generation;
+
 		std::map<int, bool> z_indexes;
 		collect_z_indexes(z_indexes);
 

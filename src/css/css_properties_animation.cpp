@@ -15,6 +15,7 @@ namespace yurba::html
 		static const string_id animation_ids[] = {_animation_name_,      _animation_duration_,        _animation_timing_function_,
 		                                          _animation_delay_,     _animation_iteration_count_, _animation_direction_,
 		                                          _animation_fill_mode_, _animation_play_state_};
+
 		for(int i = 0; i < 5; i++)
 		{
 			g_anim().m_transition_tokens[i] = el->get_property<css_token_vector>(
@@ -43,6 +44,7 @@ namespace yurba::html
 			std::vector<anim_timeline> timelines;
 			std::vector<anim_range_edge> starts;
 			std::vector<anim_range_edge> ends;
+
 			if(!g_anim().m_animation_timeline_tokens[0].empty())
 				parse_animation_timelines(g_anim().m_animation_timeline_tokens[0], timelines);
 			if(!g_anim().m_animation_timeline_tokens[1].empty())
@@ -65,6 +67,7 @@ namespace yurba::html
 				a.range_end.offset = css_length(100, css_units_percentage);
 				if(!starts.empty()) a.range_start = starts[i % starts.size()];
 				if(!ends.empty()) a.range_end = ends[i % ends.size()];
+
 				for(css_length* l : {&a.timeline.inset_start, &a.timeline.inset_end, &a.range_start.offset, &a.range_end.offset})
 				{
 					if(!l->is_predefined() && l->units() != css_units_percentage) doc->cvt_units(*l, g_text().m_font_metrics, 0_px);
@@ -100,12 +103,14 @@ namespace yurba::html
 		g_rare().m_view_timeline_inset[0].predef(0);
 		g_rare().m_view_timeline_inset[1].predef(0);
 		static constexpr auto auto_kw = split_css_values<1>("auto");
+
 		for(size_t i = 0; i < g_anim().m_timeline_tokens[4].size() && i < 2; i++)
 		{
 			css_length l;
 			if(l.from_token(g_anim().m_timeline_tokens[4][i], f_length_percentage, auto_kw))
 			{
 				if(!l.is_predefined() && l.units() != css_units_percentage) doc->cvt_units(l, g_text().m_font_metrics, 0_px);
+
 				g_rare().m_view_timeline_inset[i] = l;
 				if(i == 0) g_rare().m_view_timeline_inset[1] = l;
 			}
@@ -115,5 +120,4 @@ namespace yurba::html
 		                                      ? g_anim().m_timeline_tokens[5][0].name()
 		                                      : std::string();
 	}
-
 } // namespace yurba::html

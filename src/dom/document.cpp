@@ -1,5 +1,6 @@
 #include <atomic>
 #include <mutex>
+#include "attr_key.h"
 #include "document.h"
 #include "document_container.h"
 #include "element_animations.h"
@@ -54,6 +55,7 @@ namespace yurba::html
 		std::lock_guard<std::mutex> guard(live_counts_lock());
 		for(const live_counts* c : live_counts_all())
 			sum += c->n[(int) kind].load(std::memory_order_relaxed);
+
 		return sum;
 	}
 
@@ -128,6 +130,7 @@ namespace yurba::html
 			static const char* raw[] = {"script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"};
 			std::vector<size_t> out;
 			size_t i = 0;
+
 			while(i < s.size())
 			{
 				size_t lt = s.find('<', i);
@@ -167,6 +170,7 @@ namespace yurba::html
 					}
 
 					if(name == raw[0]) out.push_back(p + 1);
+
 					size_t close = find_nocase(s, std::string("</") + name, p + 1);
 					i = close == std::string::npos ? s.size() : close;
 					break;
@@ -200,6 +204,7 @@ namespace yurba::html
 		void collect_scripts(const element::ptr& el, std::vector<el_script*>& out)
 		{
 			if(auto script = dynamic_cast<el_script*>(el.get())) out.push_back(script);
+
 			for(const auto& child : el->children())
 				collect_scripts(child, out);
 		}
@@ -295,6 +300,8 @@ namespace yurba::html
 		// the XML path rewrote the source, so its offsets are not the page's
 		if(root && !str.xml) assign_script_positions(doc->m_text, root);
 
+		if(root && str.xml) name_xml_attributes(root, doc->m_text);
+
 		doc->m_root = root;
 		return doc;
 	}
@@ -328,6 +335,7 @@ namespace yurba::html
 			restyle_new_selectors();
 		}
 
+		update_counters();
 		flush_children_changes();
 
 		if(m_tree_dirty)
@@ -380,11 +388,13 @@ namespace yurba::html
 			size_t start = 0;
 			int depth = 0;
 			char quote = 0;
+
 			auto take = [&](size_t end)
 			{
 				std::string_view decl = text.substr(start, end - start);
 				size_t colon = decl.find(':');
 				std::string_view name = decl.substr(0, colon == std::string_view::npos ? decl.size() : colon);
+
 				while(!name.empty() && isspace((unsigned char) name.front()))
 					name.remove_prefix(1);
 				while(!name.empty() && isspace((unsigned char) name.back()))
@@ -452,6 +462,7 @@ namespace yurba::html
 
 		// var() is substituted per element: such a text keeps its own cache entries
 		if(key.find("var(") == std::string_view::npos) entry->has_near = near_style_text(key, entry->near_text);
+
 		m_inline_styles.emplace(key, entry);
 		return entry;
 	}
@@ -469,6 +480,7 @@ namespace yurba::html
 			fi.font = m_container->create_font(descr, this, &fi.metrics);
 			m_fonts[key] = fi;
 			ret = fi.font;
+
 			if(fm)
 			{
 				*fm = fi.metrics;
@@ -542,6 +554,7 @@ namespace yurba::html
 				position p = child->get_placement(false);
 				pixel_t t = p.y - child->get_paddings().top - child->get_borders().top;
 				pixel_t b = p.y + p.height + child->get_paddings().bottom + child->get_borders().bottom;
+
 				if(b <= vp.y || b - t <= 0_px) continue;
 				if(t >= vp.y + vp.height) return nullptr;
 
@@ -682,6 +695,7 @@ namespace yurba::html
 			// line-height in lh uses the parent's line height
 			if(lh <= 0_px && el && el->parent()) lh = el->parent()->css().line_height().computed_value;
 			if(lh <= 0_px) lh = val.units() == css_units_rlh && m_root ? m_root->css().get_font_metrics().height : metrics.height;
+
 			ret = pixel_t(lh.value() * val.val());
 		}
 		break;
@@ -801,6 +815,7 @@ namespace yurba::html
 			ret = val.calc() ? pixel_t(val.calc()->eval([&](float v, css_units units)
 			                                            { return static_cast<float>(to_pixels(css_length(v, units), metrics, size)); }))
 			                 : 0_px;
+			if(val.non_negative() && ret.value() < 0) ret = 0_px;
 			break;
 
 		default:
@@ -808,7 +823,7 @@ namespace yurba::html
 			break;
 		}
 
-		return ret;
+		return clamp_length(ret.value());
 	}
 
 	void document::cvt_units(css_length& val, const font_metrics& metrics, pixel_t size) const

@@ -42,6 +42,7 @@ namespace yurba::html
 				const pixel_t top = std::clamp(m_top, 0_px, get_max_v_scroll());
 
 				if(left != m_left || top != m_top) s_moves.fetch_add(1, std::memory_order_relaxed);
+
 				m_left = left;
 				m_top = top;
 			}
@@ -54,6 +55,7 @@ namespace yurba::html
 				{
 					return false;
 				}
+
 				return m_left != std::clamp(m_left + dx, m_min_left, get_max_h_scroll());
 			}
 
@@ -68,6 +70,7 @@ namespace yurba::html
 				const pixel_t ret = new_left - m_left;
 
 				if(new_left != m_left) s_moves.fetch_add(1, std::memory_order_relaxed);
+
 				m_left = new_left;
 				return ret;
 			}
@@ -78,6 +81,7 @@ namespace yurba::html
 				{
 					return false;
 				}
+
 				return m_top != std::clamp(m_top + dy, 0_px, get_max_v_scroll());
 			}
 
@@ -92,11 +96,11 @@ namespace yurba::html
 				const pixel_t ret = new_top - m_top;
 
 				if(new_top != m_top) s_moves.fetch_add(1, std::memory_order_relaxed);
+
 				m_top = new_top;
 				return ret;
 			}
 	};
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_SCROLL_VIEW_H

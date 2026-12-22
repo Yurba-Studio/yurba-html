@@ -5,6 +5,7 @@
 #include "css_clip_path.h"
 #include "css_border_image.h"
 #include "css_animation.h"
+#include <cmath>
 #include <cstring>
 #include "style.h"
 #include "css_parser.h"
@@ -17,7 +18,6 @@
 
 namespace yurba::html
 {
-
 	std::map<string_id, css_values> style::m_valid_values = {
 		{_display_, style_display_strings},
 		{__webkit_box_orient_, box_orient_strings},
@@ -138,6 +138,7 @@ namespace yurba::html
 	const css_values* style::keywords(string_id name)
 	{
 		if(name == _overflow_x_ || name == _overflow_y_) name = _overflow_;
+
 		auto it = m_valid_values.find(name);
 		return it == m_valid_values.end() ? nullptr : &it->second;
 	}
@@ -300,6 +301,7 @@ namespace yurba::html
 	bool is_var_function(const css_token& tok)
 	{
 		if(tok.type != CV_FUNCTION) return false;
+
 		const std::string& n = tok.name();
 		return n.size() == 3 && (n[0] | 0x20) == 'v' && (n[1] | 0x20) == 'a' && (n[2] | 0x20) == 'r';
 	}
@@ -384,6 +386,7 @@ namespace yurba::html
 				if(i >= args.size() || args[i].type != IDENT) return false;
 
 				std::string var = args[i].name();
+
 				size_t comma = i + 1;
 				while(comma < args.size() && args[comma].type != COMMA)
 					comma++;
@@ -396,6 +399,7 @@ namespace yurba::html
 				if(std::any_of(std::begin(zero), std::end(zero), [&](const char* z) { return var == z; }))
 				{
 					static const css_token_vector zero_px = normalize("0px", f_componentize | f_remove_whitespace);
+
 					out.insert(out.end(), zero_px.begin(), zero_px.end());
 				}
 				else if(comma < args.size())
@@ -434,6 +438,7 @@ namespace yurba::html
 		{
 			for(auto atomic : atomic_properties)
 				revert_property(atomic, important);
+
 			return;
 		}
 
@@ -472,6 +477,27 @@ namespace yurba::html
 		return length.from_token(tok, options, keywords);
 	}
 
+	const css_token& number_token(const css_token& tok, css_token& buf, int options, float min, float max)
+	{
+		if(tok.type != CV_FUNCTION || !calc_expr::is_math_function(tok.name())) return tok;
+
+		css_length value;
+		if(!value.from_token(tok, options | f_number)) return tok;
+
+		if(value.units() != css_units_none)
+		{
+			const float percent = value.calc_percent(100_px).value();
+			buf = css_token(PERCENTAGE, percent, css_number_number, std::to_string(percent) + "%");
+			return buf;
+		}
+
+		const bool integer = options & f_integer;
+		const float number = integer ? std::floor(value.val() + 0.5f) : value.val();
+		const float used = std::min(std::max(number, min), max);
+		buf = css_token(NUMBER, used, integer ? css_number_integer : css_number_number, std::to_string(used));
+		return buf;
+	}
+
 	// one length is used for both
 	bool parse_two_lengths(const css_token_vector& tokens, css_length len[2], int options)
 	{
@@ -487,6 +513,7 @@ namespace yurba::html
 		{
 			return false;
 		}
+
 		if(n == 1)
 		{
 			b = a;
@@ -528,6 +555,7 @@ namespace yurba::html
 	{
 		if(a.m_important != b.m_important) return a.m_important;
 		if(a.m_cascade != b.m_cascade) return a.m_important ? a.m_cascade < b.m_cascade : a.m_cascade > b.m_cascade;
+
 		return a.m_order > b.m_order;
 	}
 
@@ -625,6 +653,7 @@ namespace yurba::html
 		std::string inside;
 		bool list_item = false;
 		bool valid = true;
+
 		for(const auto& tok : value)
 		{
 			std::string word = tok.ident();
@@ -644,6 +673,7 @@ namespace yurba::html
 		{
 			// an inline list item is not laid out here: it stays a block-level one
 			if(!is_one_of(inside, "", "flow", "flow-root")) return false;
+
 			ident = "list-item";
 		}
 		else if(outside.empty() || inside.empty())

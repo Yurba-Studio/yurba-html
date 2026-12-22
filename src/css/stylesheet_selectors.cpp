@@ -65,6 +65,7 @@ namespace yurba::html
 				cross = true;
 			else
 				scopes.insert(removed[i]->m_scope);
+
 			removed[i]->m_indexed = false;
 		}
 
@@ -131,6 +132,7 @@ namespace yurba::html
 		std::unordered_map<const css_rule_info*, std::shared_ptr<const css_rule_info>> infos;
 		std::unordered_map<const media_query_list_list*, media_query_list_list::ptr> medias;
 		out.reserve(out.size() + from.size());
+
 		for(const auto& sel : from)
 		{
 			auto copy = std::make_shared<css_selector>(*sel);
@@ -185,6 +187,7 @@ namespace yurba::html
 		auto end = std::stable_partition(m_selectors.begin(), m_selectors.end(), [&](const css_selector::ptr& s) { return !of_rule(s); });
 		removed.insert(removed.end(), end, m_selectors.end());
 		m_selectors.erase(end, m_selectors.end());
+
 		m_version = m_removal_version = next_version();
 
 		for(const auto& sel : fresh)
@@ -227,6 +230,7 @@ namespace yurba::html
 		std::vector<css_selector*> moved;
 		for(const auto& sel : fresh)
 			moved.push_back(sel.get());
+
 		std::stable_sort(moved.begin(), moved.end(), [](const css_selector* a, const css_selector* b) { return a->m_order < b->m_order; });
 
 		const int k = static_cast<int>(moved.size());
@@ -236,6 +240,7 @@ namespace yurba::html
 		for(const auto& sel : m_selectors)
 		{
 			if(mine.contains(sel.get()) || sel->m_order <= after) continue;
+
 			sel->m_order += k;
 			top = std::max(top, sel->m_order);
 		}
@@ -278,6 +283,7 @@ namespace yurba::html
 		// the merge keeps the indexed selectors' relative order, so their lists stay ascending
 		for(size_t i = 0; i < m_selectors.size(); i++)
 			m_selectors[i]->m_pos = static_cast<int>(i);
+
 		m_version = next_version();
 	}
 } // namespace yurba::html

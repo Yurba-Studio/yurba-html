@@ -63,7 +63,7 @@ Environment variables read by the engine:
 | `YURBA_HTML_NO_SHEET_REPAIR`, `YURBA_HTML_TEST_DROP_SHEET=1` | turn [sheet repair](04-architecture/08-sheets-and-selectors.md#sheet-repair) off / drop the first background sheet load, for its test |
 | `YURBA_HTML_INHERIT_REMATCH`, `YURBA_HTML_FONT_REMATCH`, `YURBA_HTML_LAYERS_RESTYLE_ALL` | match rules again where only inherited values or fonts changed / restyle the document for a late `@layer` (for comparisons) |
 | `YURBA_HTML_JOIN_TEXT` | `0` turns [joined text lines](04-architecture/04-render-tree.md#joined-text-lines) off, `now` joins at every layout |
-| `LH_SHARE_DEBUG` | prints why an element can't share a style (to stderr) |
+| `YURBA_HTML_SHARE_DEBUG` | prints why an element can't share a style (to stderr) |
 
 `document::dump(dumper&)` prints the element tree, `live_total()` counts live documents, elements and render items,
 and `document::sheet_stats()` and `css::index_bytes()` measure the author sheets and the selector index (see

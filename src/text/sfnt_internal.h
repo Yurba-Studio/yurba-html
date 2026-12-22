@@ -1,4 +1,3 @@
-// Reading and writing font tables, shared by the sfnt files.
 #pragma once
 
 #include "sfnt.h"
@@ -12,6 +11,7 @@ namespace yurba::html::sfnt
 	inline uint32_t u32(const std::string& s, size_t pos)
 	{
 		if(pos > s.size() || s.size() - pos < 4) return 0;
+
 		const auto* p = reinterpret_cast<const unsigned char*>(s.data()) + pos;
 		return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
 	}
@@ -19,6 +19,7 @@ namespace yurba::html::sfnt
 	inline uint16_t u16(const std::string& s, size_t pos)
 	{
 		if(pos > s.size() || s.size() - pos < 2) return 0;
+
 		const auto* p = reinterpret_cast<const unsigned char*>(s.data()) + pos;
 		return uint16_t((p[0] << 8) | p[1]);
 	}
@@ -60,6 +61,7 @@ namespace yurba::html::sfnt
 	inline void set16(std::string& s, size_t pos, uint16_t v)
 	{
 		if(pos > s.size() || s.size() - pos < 2) return;
+
 		s[pos] = char(v >> 8);
 		s[pos + 1] = char(v);
 	}

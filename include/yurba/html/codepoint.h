@@ -32,7 +32,6 @@
 
 namespace yurba::html
 {
-
 	bool is_ascii_codepoint(char c);
 
 	// RFC 3986 §2.2
@@ -40,7 +39,6 @@ namespace yurba::html
 
 	// RFC 3986 §3.1
 	bool is_url_scheme_codepoint(char c);
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_CODEPOINT_H

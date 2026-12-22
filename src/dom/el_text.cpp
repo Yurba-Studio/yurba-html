@@ -24,6 +24,7 @@ void yurba::html::el_text::text_changed()
 {
 	m_rtl = -1;
 	m_breaks_key.clear();
+
 	if(has_rtl())
 	{
 		if(auto doc = get_document()) doc->note_rtl_text();
@@ -75,12 +76,14 @@ void yurba::html::el_text::set_first_letter(size_t bytes, bool joined)
 		rare_w().m_letter_bytes = bytes;
 		rare_w().m_letter_joined = joined;
 	}
+
 	apply_hidden();
 }
 
 void yurba::html::el_text::set_first_line(size_t bytes)
 {
 	if(m_rare_part || bytes) rare_w().m_line_bytes = bytes;
+
 	apply_hidden();
 }
 
@@ -89,8 +92,10 @@ void yurba::html::el_text::apply_hidden()
 	if(!rare().m_first_letter.empty()) m_text = rare().m_whole_text;
 
 	const size_t bytes = std::min(std::max(rare().m_letter_bytes, rare().m_line_bytes), m_text.size());
+
 	// nonzero bytes: the part exists
 	if(m_rare_part) m_rare_part->m_first_letter = m_text.substr(0, bytes);
+
 	if(bytes)
 	{
 		rare_w().m_whole_text = m_text;
@@ -110,6 +115,7 @@ yurba::html::el_text::el_text(const std::string& text, const document::ptr& doc)
 {
 	m_text = text;
 	if(doc && has_rtl()) doc->note_rtl_text();
+
 	m_use_transformed = false;
 	m_draw_spaces = true;
 
@@ -133,6 +139,7 @@ void yurba::html::el_text::get_content_size(size& sz, pixel_t /*max_width*/)
 		                                                       m_width_font);
 		m_width_valid = true;
 	}
+
 	sz = m_size;
 }
 
@@ -168,6 +175,7 @@ static std::string tab_spaces(const yurba::html::element::ptr& par)
 	int spaces = par ? par->css().get_tab_size() : 8;
 	if(spaces < 0) spaces = 8;
 	if(spaces > 1000) spaces = 1000;
+
 	return std::string(static_cast<size_t>(spaces), ' ');
 }
 
@@ -233,6 +241,7 @@ void yurba::html::el_text::share_parent_style(const element::ptr& el_parent)
 	// shared per parent style unless a relative inline ancestor puts offsets into it
 	std::shared_ptr<document> doc = el_parent && !el_parent->m_text_css ? get_document() : nullptr;
 	bool relative_inline = false;
+
 	if(doc)
 	{
 		for(auto p = el_parent; p && p->css().get_display() == display_inline; p = p->parent())
@@ -298,6 +307,7 @@ void yurba::html::el_text::share_parent_style(const element::ptr& el_parent)
 				css.set_position(element_position_relative);
 				break;
 			}
+
 			p = p->parent();
 		}
 
@@ -548,6 +558,7 @@ yurba::html::pixel_t yurba::html::el_text::widest_character_width() const
 	auto* container = get_document()->container();
 	const std::string& text = display_text();
 	std::vector<code_point> cps = decode_utf8(text);
+
 	pixel_t widest = 0_px;
 	size_t start = 0;
 	for(size_t i = 1; i <= cps.size(); i++)
@@ -576,6 +587,7 @@ std::string yurba::html::el_text::piece_text(const render_item* ri) const
 {
 	auto* t = ri ? const_cast<render_item*>(ri)->as_text() : nullptr;
 	if(!t || !t->has_piece()) return m_has_shy ? rare().m_shy_free_text : display_text();
+
 	return piece_text(t->m_piece, t->m_piece_begin, t->m_piece_end, ri->is_white_space());
 }
 
@@ -683,6 +695,7 @@ bool yurba::html::el_text::wraps_anywhere(const render_item* ri) const
 {
 	auto* t = ri ? const_cast<render_item*>(ri)->as_text() : nullptr;
 	if(!t || !t->has_piece()) return wraps_anywhere();
+
 	if(t->m_piece != render_text::piece_word) return false;
 
 	const auto& css = this->css();
@@ -712,6 +725,7 @@ yurba::html::pixel_t yurba::html::el_text::widest_character_width(const render_i
 	auto* container = get_document()->container();
 	const std::string text = piece_text(ri);
 	std::vector<code_point> cps = decode_utf8(text);
+
 	pixel_t widest = 0_px;
 	size_t start = 0;
 	for(size_t i = 1; i <= cps.size(); i++)

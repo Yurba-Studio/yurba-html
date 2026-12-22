@@ -99,12 +99,15 @@ namespace yurba::html
 			pending_run = 0_px;
 			line += pending_space + w;
 			pending_space = 0_px;
+
 			glue_next = false;
 			space_break = false;
 			nowrap_space = false;
 			nonspace = true;
+
 			run += min_piece;
 			min_w = std::max(min_w, run);
+
 			line_content = true;
 			edges_only = false;
 			after_space = false;
@@ -153,6 +156,7 @@ namespace yurba::html
 			const auto& c = src->css();
 			std::string t;
 			src->get_text(t);
+
 			fprintf(stderr, "INTRINSIC-TRACE <%s> type %d display %d space %d/%d break %d ws %d break_before %d \"%s\"\n",
 			        src->get_tagName(), (int) type, (int) c.get_display(), (int) el->is_space(), (int) el->is_white_space(),
 			        (int) el->is_break(), (int) c.get_white_space(), (int) break_before, t.substr(0, 30).c_str());
@@ -175,9 +179,11 @@ namespace yurba::html
 			}
 
 			pending_run = 0_px;
+
 			line += w;
 			run += w;
 			min_w = std::max(min_w, run);
+
 			if(!line_content) edges_only = true;
 			line_content = true;
 			if(start || !space_break) break_before = space_break = false;
@@ -188,6 +194,7 @@ namespace yurba::html
 		{
 			auto s = el->intrinsic(inner, fmt_ctx);
 			min_w = std::max(min_w, s.min_content);
+
 			if(el->src_el()->css().get_clear() != clear_none)
 			{
 				max_w = std::max(max_w, line);
@@ -206,6 +213,7 @@ namespace yurba::html
 			// between two elements it is the white-space of their common ancestor, not the parent's
 			const bool junction = prev_word && line_box::junction_wraps(prev_word, el);
 			add(s.max_content, s.min_content, (wrap || junction) && line_content && !glue_next && !nowrap_space);
+
 			glue_next = false;
 			break_before = wrap;
 			prev_word.reset();
@@ -215,6 +223,7 @@ namespace yurba::html
 		{
 			const auto& src = el->src_el();
 			const white_space ws = src->css().get_white_space();
+
 			size sz;
 			if(auto* t = dynamic_cast<el_text*>(src.get()))
 				t->piece_size(el, sz);
@@ -240,6 +249,7 @@ namespace yurba::html
 				after_space = true;
 				pending_space += sz.width;
 				nowrap_space = !wraps(ws);
+
 				if(wraps(ws))
 				{
 					break_before = true;
@@ -286,12 +296,14 @@ namespace yurba::html
 			const auto& src = el->src_el();
 			const white_space ws = src->css().get_white_space();
 			auto* text = dynamic_cast<el_text*>(src.get());
+
 			pixel_t w = 0_px;
 			pixel_t hyphen = 0_px;
 			bool hyphen_after = false;
 			bool ends_text = false; // a fragment with a hyphen at the text's end (a trailing soft hyphen)
 			bool glued = false;
 			bool inner_break = false; // fragment after a break opportunity inside the word (word-break: break-all)
+
 			if(text && skip_split == text && el->text_fragment() && (el->text_fragment()->m_frag_flags & render_text::frag_glue))
 			{
 				return;
@@ -301,6 +313,7 @@ namespace yurba::html
 			if(el->text_fragment() && el->text_fragment()->m_overflow_split)
 			{
 				skip_split = text;
+
 				size sz;
 				text->piece_size(el, sz);
 				w = sz.width;
@@ -333,6 +346,7 @@ namespace yurba::html
 			bool breakable =
 				!glued && (break_before || (inner_break && wraps(ws)) ||
 			               (prev_word && line_box::junction_wraps(prev_word, el) && line_box::break_between(prev_word, el, word_before)));
+
 			if(text && wraps(ws) && text->wraps_in_min_content(el.get()))
 			{
 				add(w, std::min(w, text->widest_character_width(el.get())), true);
@@ -343,6 +357,7 @@ namespace yurba::html
 			{
 				add(w, w, breakable);
 				break_before = false;
+
 				if(hyphen_after && wraps(ws))
 				{
 					if(ends_text)
@@ -416,6 +431,7 @@ namespace yurba::html
 	                                                   pixel_t& min_content, pixel_t& max_content, pixel_t& content_min)
 	{
 		split_for_layout();
+
 		if(css().get_writing_mode() != writing_mode_horizontal_tb || vertical_flow() != 0 || fx().m_in_vertical)
 		{
 			render_item::compute_intrinsic(cb, fmt_ctx, min_content, max_content, content_min);
@@ -451,6 +467,7 @@ namespace yurba::html
 			const char* id = src_el()->get_attr("id");
 			const char* cls = src_el()->get_attr("class");
 			trace = (id && strstr(id, t)) || (cls && strstr(cls, t));
+
 			if(t[0] == '/')
 			{
 				std::string p = intrinsic_path(src_el());

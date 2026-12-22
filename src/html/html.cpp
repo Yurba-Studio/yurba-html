@@ -139,11 +139,13 @@ namespace yurba::html
 			{
 				break;
 			}
+
 			token_start++;
 			if(token_start == str.length())
 			{
 				break;
 			}
+
 			token_end = str.find_first_of(all_delims, token_start);
 		}
 	}
@@ -218,6 +220,7 @@ namespace yurba::html
 	std::string get_escaped_string(const std::string& in_str)
 	{
 		std::string ret;
+
 		for(auto ch : in_str)
 		{
 			switch(ch)

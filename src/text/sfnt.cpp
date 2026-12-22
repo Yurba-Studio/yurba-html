@@ -50,6 +50,7 @@ namespace yurba::html::sfnt
 				uint32_t offset = u32(font, rec + 8);
 				uint32_t length = u32(font, rec + 12);
 				if(offset > font.size() || length > font.size() - offset) return false;
+
 				out.assign(font, offset, length);
 				return true;
 			}
@@ -68,6 +69,9 @@ namespace yurba::html::sfnt
 		uint16_t num_tables = u16(font, 4);
 		if(font.size() < 12 + num_tables * 16u) return false;
 
+		// many tables over the same bytes would make gigabytes of copies from a small file
+		size_t left = font.size() * 2;
+
 		for(uint16_t i = 0; i < num_tables; i++)
 		{
 			size_t rec = 12 + i * 16u;
@@ -77,6 +81,10 @@ namespace yurba::html::sfnt
 
 			if(offset > font.size() || length > font.size() - offset) return false;
 			if(tag == make_tag("DSIG")) continue; // the signature is invalid after any change
+
+			if(length > left) return false;
+			left -= length;
+
 			tables[tag] = font.substr(offset, length);
 		}
 
@@ -117,10 +125,12 @@ namespace yurba::html::sfnt
 		}
 
 		out.reserve(offset);
+
 		size_t head_offset = 0;
 		for(const auto& t : tables)
 		{
 			if(t.first == tag_head) head_offset = out.size();
+
 			out += t.second;
 			out.append((4 - out.size() % 4) % 4, '\0');
 		}
@@ -161,10 +171,12 @@ bool yurba::html::sfnt::set_family_name(std::string& font, const std::wstring& f
 		const std::string& t = old_name->second;
 		uint16_t count = u16(t, 2);
 		uint16_t storage = u16(t, 4);
+
 		for(uint16_t i = 0; i < count && 6 + (i + 1) * 12u <= t.size(); i++)
 		{
 			size_t r = 6 + i * 12u;
 			name_record rec{u16(t, r), u16(t, r + 2), u16(t, r + 4), u16(t, r + 6), {}};
+
 			size_t len = u16(t, r + 8);
 			size_t off = size_t(storage) + u16(t, r + 10);
 
@@ -180,6 +192,7 @@ bool yurba::html::sfnt::set_family_name(std::string& font, const std::wstring& f
 	}
 
 	if(encodings.empty()) encodings.insert(1);
+
 	for(uint16_t enc : encodings)
 	{
 		for(uint16_t id : {1, 2, 3, 4, 6})
@@ -210,6 +223,7 @@ bool yurba::html::sfnt::set_family_name(std::string& font, const std::wstring& f
 	}
 
 	if(strings.size() > 0xFFFF) return false;
+
 	tables[tag_name] = name + strings;
 
 	font = write_tables(version, tables);

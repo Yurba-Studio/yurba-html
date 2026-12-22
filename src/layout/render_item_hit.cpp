@@ -43,6 +43,7 @@ void yurba::html::render_item::log_layout_dirty()
 	if(const char* cls = src_el()->get_attr("class")) what += std::string(" class=") + cls;
 	what += ">";
 	if(src_el()->is_text()) what += " (text)";
+
 	for(auto p = parent(); p; p = p->parent())
 		what += std::string(" < ") + _s(p->src_el()->tag()) + (p->m_layout_dirty ? "*" : "");
 
@@ -59,6 +60,7 @@ void yurba::html::render_item::visit_area(const position& area, const std::funct
 	// in the children's coordinates
 	position local = area;
 	bool all = area.width >= 1000000_px || fx().m_multicol || fx().m_vertical != 0 || !css().get_transform().empty();
+
 	if(all)
 		local = everything;
 	else
@@ -130,6 +132,7 @@ struct yurba::html::render_item::child_hit
 				untransform_guard(position& p, const std::shared_ptr<render_item>& el, bool fixed) : p(p), x(p.x), y(p.y)
 				{
 					const auto& t = el->src_el()->css().get_transform();
+
 					if(t.empty() || el->src_el()->css().get_display() == display_inline ||
 					   (el->src_el()->css().get_position() == element_position_fixed) != fixed)
 						return;
@@ -144,7 +147,9 @@ struct yurba::html::render_item::child_hit
 					                     transform_matrix::translate(-ox, -oy);
 
 					double det = m.a * m.d - m.b * m.c;
+
 					active = true;
+
 					if(std::abs(det) < 1e-9)
 					{
 						p.x = p.y = pixel_t(-1e9f);
@@ -234,6 +239,7 @@ bool yurba::html::render_item::child_hit::in_phase()
 			ret = el->get_child_by_point(el_pos.x, el_pos.y, client_x, client_y, flag, zindex, check);
 
 			if(!ret) ret = box_at(el_pos.x, el_pos.y);
+
 			process = false;
 		}
 		break;
@@ -244,6 +250,7 @@ bool yurba::html::render_item::child_hit::in_phase()
 			ret = el->get_element_by_point(el_pos.x, el_pos.y, client_x, client_y, check);
 
 			if(!ret) ret = box_at(el_pos.x, el_pos.y);
+
 			process = false;
 		}
 		break;
@@ -274,6 +281,7 @@ void yurba::html::render_item::child_hit::positioned()
 	if(el->src_el()->css().get_position() == element_position_fixed)
 	{
 		document::hit_fixed_scope all(doc, false);
+
 		ret = el->get_element_by_point(client.x, client.y, client.x, client.y, check);
 		if(!ret) ret = box_at(client.x, client.y);
 	}
@@ -281,6 +289,7 @@ void yurba::html::render_item::child_hit::positioned()
 	{
 		const bool whole = doc.hit_absolute() && el->src_el()->css().get_position() == element_position_absolute;
 		document::hit_fixed_scope all(doc, doc.hit_fixed_only() && !whole, doc.hit_absolute() && !whole);
+
 		ret = el->get_element_by_point(el_pos.x, el_pos.y, client_x, client_y, check);
 		if(!ret && !doc.hit_fixed_only()) ret = box_at(el_pos.x, el_pos.y);
 	}
@@ -317,6 +326,7 @@ yurba::html::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t clien
 	if(src_el()->css().skips_contents()) return nullptr;
 
 	document& doc = *src_el()->get_document();
+
 	if(doc.hit_fixed_only() && flag != draw_positioned) return nullptr;
 
 	bool escaping = false;
@@ -327,12 +337,15 @@ yurba::html::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t clien
 		clip_box.x += fx().m_sb_vl;
 		clip_box.width -= fx().m_sb_v;
 		clip_box.height -= fx().m_sb_h;
+
 		if(!clip_box.is_point_inside(x, y))
 		{
 			// boxes whose containing block is outside aren't clipped
 			ink_bounds();
+
 			bool fixed = m_ink_fixed && !contains_fixed();
 			bool absolute = m_ink_abs && !contains_absolute();
+
 			if(flag != draw_positioned || (!fixed && !absolute)) return nullptr;
 
 			escaping = true;
@@ -348,9 +361,11 @@ yurba::html::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t clien
 		// a column owns the gap after it
 		pixel_t lx = x - m_pos.x;
 		pixel_t ly = y - m_pos.y;
+
 		for(const auto& p : fx().m_multicol->parts)
 		{
 			pixel_t w = p.spanner ? m_pos.width : fx().m_multicol->width + fx().m_multicol->gap;
+
 			if(ly >= p.top && ly < p.top + (p.end - p.start) && (p.spanner || (lx >= p.x && lx < p.x + w) || (p.x == 0_px && lx < 0_px)))
 			{
 				x -= p.x;
@@ -370,6 +385,7 @@ yurba::html::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t clien
 	const z_pass_list* pass = nullptr;
 	const auto keep_pass = flag == draw_positioned ? z_pass(zindex, &painted == &m_children, pass) : nullptr;
 	size_t left = pass ? pass->size() : 0;
+
 	auto it = painted.crbegin();
 	while(!ret)
 	{
@@ -402,15 +418,24 @@ yurba::html::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t clien
 				continue;
 		}
 
+		const pixel_t was_x = el_pos.x;
+		const pixel_t was_y = el_pos.y;
 		child_hit::untransform_guard untransformed(el_pos, el, false);
 
 		// A fixed box moved by its transform is hit where it is drawn: eneyida.tv hides its menu by
 		// translateX(-100%), and its links took the clicks meant for the player under it.
-		position client{client_x, client_y, 0_px, 0_px};
+		// The fixed boxes inside a transformed one are drawn under its transform too: the client point moves with
+		// the local one, the two differ by an offset only.
+		pixel_t shift_x = 0_px;
+		pixel_t shift_y = 0_px;
+		if(el->css().get_position() == element_position_fixed) el->fixed_shift(shift_x, shift_y);
+
+		position client{client_x + (el_pos.x - was_x) - shift_x, client_y + (el_pos.y - was_y) - shift_y, 0_px, 0_px};
 		child_hit::untransform_guard untransformed_client(client, el, true);
+
 		if(el->is_visible() && el->src_el()->css().get_display() != display_inline_text)
 		{
-			child_hit hit{el, doc, flag, zindex, check, el_pos, client, client_x, client_y, nullptr};
+			child_hit hit{el, doc, flag, zindex, check, el_pos, client, client.x, client.y, nullptr};
 			hit.run();
 			ret = hit.ret;
 		}
@@ -526,9 +551,9 @@ std::shared_ptr<yurba::html::element> yurba::html::render_item::hit_target(pixel
 bool yurba::html::render_item::is_point_inside(pixel_t x, pixel_t y) const
 {
 	position pos = m_pos;
-
 	pos += bx().m_padding;
 	pos += bx().m_borders;
+
 	return pos.is_point_inside(x, y);
 }
 
@@ -571,10 +596,12 @@ static yurba::html::position mapped_bounds(const yurba::html::transform_matrix& 
 	double min_y = 0;
 	double max_x = 0;
 	double max_y = 0;
+
 	for(int i = 0; i < 4; i++)
 	{
 		double tx = m.a * xs[i] + m.c * ys[i] + m.e;
 		double ty = m.b * xs[i] + m.d * ys[i] + m.f;
+
 		if(i == 0 || tx < min_x) min_x = tx;
 		if(i == 0 || ty < min_y) min_y = ty;
 		if(i == 0 || tx > max_x) max_x = tx;
@@ -593,29 +620,28 @@ static void document_offset(const yurba::html::render_item& ri, yurba::html::pix
 	if(ri.src_el()->css().get_position() != element_position_fixed)
 	{
 		auto cur_el = ri.parent();
-
 		while(cur_el)
 		{
 			if(cur_el->css().get_position() == element_position_fixed)
 			{
-				position view_port;
-				ri.src_el()->get_document()->container()->get_viewport(view_port);
-				add_x += cur_el->pos().x + view_port.left() - cur_el->get_scroll_left();
-				add_y += cur_el->pos().y + view_port.top() - cur_el->get_scroll_top();
+				pixel_t left;
+				pixel_t top;
+				cur_el->fixed_origin(left, top);
+
+				add_x += cur_el->pos().x + left - cur_el->get_scroll_left();
+				add_y += cur_el->pos().y + top - cur_el->get_scroll_top();
 				break;
 			}
 
 			add_x += cur_el->pos().x - cur_el->get_scroll_left();
 			add_y += cur_el->pos().y - cur_el->get_scroll_top();
+
 			cur_el = cur_el->parent();
 		}
 	}
 	else
 	{
-		position view_port;
-		ri.src_el()->get_document()->container()->get_viewport(view_port);
-		add_x = view_port.left();
-		add_y = view_port.top();
+		ri.fixed_origin(add_x, add_y);
 	}
 }
 
@@ -635,6 +661,7 @@ static yurba::html::position painted_area(const yurba::html::render_item& ri, co
 		b.y += sh.y.calc_percent(0_px) - extent;
 		b.width += extent * 2_px;
 		b.height += extent * 2_px;
+
 		unite(ink, b);
 	}
 
@@ -643,6 +670,7 @@ static yurba::html::position painted_area(const yurba::html::render_item& ri, co
 	{
 		float ox = (float) (pos.x + ri.css().get_transform_origin_x().calc_percent(pos.width));
 		float oy = (float) (pos.y + ri.css().get_transform_origin_y().calc_percent(pos.height));
+
 		transform_matrix m = transform_matrix::translate(ox, oy) * transform_to_matrix(transform, pos.width, pos.height) *
 		                     transform_matrix::translate(-ox, -oy);
 
@@ -653,10 +681,12 @@ static yurba::html::position painted_area(const yurba::html::render_item& ri, co
 		float min_y = 0;
 		float max_x = 0;
 		float max_y = 0;
+
 		for(int i = 0; i < 4; i++)
 		{
 			float tx = (float) (m.a * xs[i] + m.c * ys[i] + m.e);
 			float ty = (float) (m.b * xs[i] + m.d * ys[i] + m.f);
+
 			if(i == 0 || tx < min_x) min_x = tx;
 			if(i == 0 || ty < min_y) min_y = ty;
 			if(i == 0 || tx > max_x) max_x = tx;
@@ -705,6 +735,7 @@ void yurba::html::render_item::get_rendering_boxes(const std::function<void(cons
 			box_.width += gx * 2;
 			box_.height += gy * 2;
 			redraw_box(box_);
+
 			return true;
 		});
 
@@ -715,6 +746,7 @@ void yurba::html::render_item::get_rendering_boxes(const std::function<void(cons
 		auto* self = const_cast<render_item*>(this);
 		self->m_ink_generation = -1;
 		position ink = self->ink_bounds();
+
 		if(ink.width < 1000000_px && ink.height < 1000000_px)
 		{
 			ink.x += add_x;
@@ -729,6 +761,7 @@ void yurba::html::render_item::get_rendering_boxes(const std::function<void(cons
 		position pos = m_pos;
 		pos += bx().m_padding;
 		pos += bx().m_borders;
+
 		pos.x += add_x;
 		pos.y += add_y;
 
@@ -778,17 +811,52 @@ yurba::html::position yurba::html::render_item::border_box_placement(bool sticky
 	box.y -= bx().m_padding.top + bx().m_borders.top;
 	box.width += bx().m_padding.width() + bx().m_borders.width();
 	box.height += bx().m_padding.height() + bx().m_borders.height();
+
 	return placement_of(box, sticky);
+}
+
+void yurba::html::render_item::fixed_origin(pixel_t& x, pixel_t& y) const
+{
+	const held_position& held = cold_or_empty().held;
+	if(held.held)
+	{
+		x = held.left;
+		y = held.top;
+		return;
+	}
+
+	position view_port;
+	src_el()->get_document()->container()->get_viewport(view_port);
+
+	x = view_port.left();
+	y = view_port.top();
+}
+
+void yurba::html::render_item::fixed_shift(pixel_t& x, pixel_t& y) const
+{
+	x = 0_px;
+	y = 0_px;
+
+	const held_position& held = cold_or_empty().held;
+	if(!held.held) return;
+
+	position view_port;
+	src_el()->get_document()->container()->get_viewport(view_port);
+
+	x = held.left - view_port.left();
+	y = held.top - view_port.top();
 }
 
 yurba::html::position yurba::html::render_item::placement_of(position pos, bool sticky) const
 {
 	if(css().get_position() == element_position_fixed)
 	{
-		position view_port;
-		src_el()->get_document()->container()->get_viewport(view_port);
-		pos.x += view_port.left();
-		pos.y += view_port.top();
+		pixel_t left;
+		pixel_t top;
+		fixed_origin(left, top);
+		pos.x += left;
+		pos.y += top;
+
 		return pos;
 	}
 
@@ -814,9 +882,11 @@ yurba::html::position yurba::html::render_item::placement_of(position pos, bool 
 		}
 
 		if(cur_el->fx().m_multicol) cur_el->multicol_map(pos.x, pos.y, pos.height);
+
 		auto p = cur_el->calc_placement();
 		pos.x += p.x;
 		pos.y += p.y;
+
 		if(sticky && cur_el->css().get_position() == element_position_sticky)
 		{
 			pixel_t dx;
@@ -828,10 +898,12 @@ yurba::html::position yurba::html::render_item::placement_of(position pos, bool 
 
 		if(cur_el->css().get_position() == element_position_fixed)
 		{
-			position view_port;
-			src_el()->get_document()->container()->get_viewport(view_port);
-			pos.x += view_port.left();
-			pos.y += view_port.top();
+			pixel_t left;
+			pixel_t top;
+			cur_el->fixed_origin(left, top);
+			pos.x += left;
+			pos.y += top;
+
 			return pos;
 		}
 

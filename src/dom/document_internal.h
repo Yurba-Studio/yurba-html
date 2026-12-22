@@ -70,6 +70,7 @@ namespace yurba::html
 					while(end < text.size() && text[end] != quote && text[end] != '\n')
 					{
 						if(text[end] == '\\') end++;
+
 						end++;
 					}
 
@@ -126,9 +127,10 @@ namespace yurba::html
 
 		// Sheets of earlier documents (a reload, the next page of a site): the same text gets copies of the parsed rules
 		// instead of a parse (Chrome keeps parsed sheets by text too). Google's sign-in adds a 500 KB sheet from a script on
-		// every load; YouTube links a 3.2 MB one, whose parse took 40 ms of its first layout. Each page load runs on a thread of its own, so the cache is the process's: what a
-		// document can change is copied for it (css::clone_selectors: top selectors, rule infos, media lists, rule texts,
-		// declarations bound to its container); the compounds and keyframes are shared and only read.
+		// every load; YouTube links a 3.2 MB one, whose parse took 40 ms of its first layout. Each page load runs on a thread
+		// of its own, so the cache is the process's: what a document can change is copied for it (css::clone_selectors: top
+		// selectors, rule infos, media lists, rule texts, declarations bound to its container); the compounds and keyframes
+		// are shared and only read.
 		struct cached_sheet
 		{
 				uint64_t hash = 0;
@@ -163,6 +165,7 @@ namespace yurba::html
 		{
 			auto& c = the_sheet_cache();
 			std::lock_guard<std::mutex> guard(c.lock);
+
 			for(size_t i = 0; i < c.entries.size(); i++)
 			{
 				const auto& e = *c.entries[i];
@@ -184,6 +187,7 @@ namespace yurba::html
 
 			auto& c = the_sheet_cache();
 			std::lock_guard<std::mutex> guard(c.lock);
+
 			for(const auto& e : c.entries)
 			{
 				if(e->hash == entry->hash && e->mode == entry->mode && e->text == entry->text && e->baseurl == entry->baseurl &&
@@ -231,13 +235,16 @@ namespace yurba::html
 										 {
 												 ~untag() { set_thread_tag(0); }
 										 } after_done; // destroyed after worker_done
+
 										 // allocate under the starting thread's tag, so the memory is charged to the tab
 										 set_thread_tag(tag);
 										 worker_done done;
+
 										 bool ok = css::clone_selectors(c->cached->selectors, nullptr, c->selectors);
 										 c->finished = std::chrono::steady_clock::now();
 										 return ok;
 									 });
+
 			return clone;
 		}
 
@@ -388,6 +395,7 @@ namespace yurba::html
 						for(const auto& [k, v] : rows)
 							fprintf(f, "%-32s calls %8llu elements %10llu\n", k.c_str(), (unsigned long long) v.first,
 							        (unsigned long long) v.second);
+
 						fprintf(f, "%-32s %8llu\n", "distinct computed", (unsigned long long) computed.size());
 
 						// compute counts per source
@@ -407,6 +415,7 @@ namespace yurba::html
 						std::sort(top.rbegin(), top.rend());
 						for(size_t i = 0; i < top.size() && i < 12; i++)
 							fprintf(f, "insert x%d %s\n", top[i].first, names[top[i].second].c_str());
+
 						for(const auto& [src, h] : hist)
 						{
 							fprintf(f, "times %-26s", src.c_str());
@@ -452,6 +461,7 @@ namespace yurba::html
 		{
 			auto* t = stats();
 			if(!t) return;
+
 			t->add(std::string(kind) + ":" + t_style_source, whole ? subtree_size(el) : 1);
 		}
 

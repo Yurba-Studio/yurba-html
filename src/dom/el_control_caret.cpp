@@ -128,6 +128,7 @@ namespace yurba::html
 				}
 
 				std::stable_sort(parts.begin(), parts.end(), [](const part& a, const part& b) { return a.begin < b.begin; });
+
 				size_t at = 0;
 
 				// text between the pieces has no box (it is not laid out yet)
@@ -219,6 +220,7 @@ namespace yurba::html
 					rc = position(prev->pos.right(), prev->pos.y, 1, prev->pos.height);
 				else
 					rc = position(box_pos.x, prev->pos.y + line_h * (float) breaks, 1, prev->pos.height);
+
 				return true;
 			}
 
@@ -292,9 +294,11 @@ namespace yurba::html
 			const pixel_t top = box_ri->get_placement().y;
 			const text_run* prev = nullptr;
 			size_t at = 0;
+
 			for(size_t i = 0; i < runs.size() && line_h > 0_px; i++)
 			{
 				const text_run& run = runs[i];
+
 				if(run.laid_out)
 					prev = &run;
 				else
@@ -394,9 +398,11 @@ namespace yurba::html
 		size_t sel_start = to_display_offset(this, start);
 		size_t sel_end = to_display_offset(this, end);
 		size_t off = 0;
+
 		for(const auto& run : runs)
 		{
 			size_t len = run.text.size();
+
 			if(run.laid_out && run.text != "\n" && off < sel_end && off + len > sel_start)
 			{
 				size_t from = std::max(off, sel_start) - off;
@@ -453,10 +459,12 @@ namespace yurba::html
 
 			position content = ri->get_placement();
 			pixel_t dy = 0_px;
+
 			if(rc.y < content.y)
 				dy = rc.y - content.y;
 			else if(rc.bottom() > content.bottom())
 				dy = rc.bottom() - content.bottom();
+
 			return dy != 0_px && ri->v_scroll(dy) != 0_px;
 		}
 
@@ -500,5 +508,4 @@ namespace yurba::html
 
 		return true;
 	}
-
 } // namespace yurba::html

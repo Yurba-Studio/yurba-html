@@ -28,6 +28,7 @@ namespace yurba::html
 		if(!m_finalized || !el) return;
 
 		if(paints_canvas(el)) mark_paint_all();
+
 		el->invalidate_paint();
 		for_painted_renders(el.get(),
 		                    [&](const std::shared_ptr<render_item>& ri)
@@ -64,6 +65,7 @@ namespace yurba::html
 						  if(el) out.push_back(el);
 						  return !el;
 					  });
+
 		return out;
 	}
 
@@ -99,6 +101,7 @@ namespace yurba::html
 
 		boxes.swap(m_layout_damage);
 		m_layout_damage.clear();
+
 		if(layer_roots)
 		{
 			layer_roots->swap(m_layout_damage_roots);
@@ -246,6 +249,7 @@ namespace yurba::html
 					for(const auto& [ri, l] : after)
 						if(!before.contains(ri) || before[ri] != l)
 							fprintf(check, "  walk  %s\n", render_item::positioned_list_text(ri, l).c_str());
+
 					fflush(check);
 				}
 
@@ -285,6 +289,7 @@ namespace yurba::html
 		std::vector<const element*> pb;
 		for(auto e = a; e; e = e->parent_ptr())
 			pa.push_back(e);
+
 		for(auto e = b; e; e = e->parent_ptr())
 			pb.push_back(e);
 
@@ -723,7 +728,7 @@ namespace yurba::html
 		bool tree_updated = false;
 		bool tree_rebuilt = false;
 		if(!m_finalized || m_restyle_all || m_tree_dirty || !m_new_selectors.empty() || !m_new_keyframes.empty() ||
-		   !m_new_font_families.empty() || !m_pending_children.empty() || !m_pseudo_owners.empty() || m_check_sheets)
+		   !m_new_font_families.empty() || !m_pending_children.empty() || !m_pseudo_owners.empty() || m_check_sheets || m_counters_dirty)
 		{
 			tree_rebuilt = !m_finalized || m_tree_dirty;
 			update_tree();
@@ -829,26 +834,33 @@ namespace yurba::html
 	{
 		if(m_backdrop_boxes.empty()) return;
 
+		// The edges are kept apart from the rectangle: its right and bottom come out of a sum, and with large coordinates
+		// they never reach the box's.
+		position all = rc;
+		pixel_t left = rc.left();
+		pixel_t top = rc.top();
+		pixel_t right = rc.right();
+		pixel_t bottom = rc.bottom();
+
 		// A box reached by the grown rectangle grows it again.
 		for(bool grown = true; grown;)
 		{
 			grown = false;
 			for(const auto& [key, box] : m_backdrop_boxes)
 			{
-				if(!rc.does_intersect(&box)) continue;
+				if(!all.does_intersect(&box)) continue;
+				if(box.left() >= left && box.top() >= top && box.right() <= right && box.bottom() <= bottom) continue;
 
-				pixel_t l = std::min(rc.left(), box.left());
-				pixel_t t = std::min(rc.top(), box.top());
-				pixel_t r = std::max(rc.right(), box.right());
-				pixel_t b = std::max(rc.bottom(), box.bottom());
-
-				if(l < rc.left() || t < rc.top() || r > rc.right() || b > rc.bottom())
-				{
-					rc = position(l, t, r - l, b - t);
-					grown = true;
-				}
+				left = std::min(left, box.left());
+				top = std::min(top, box.top());
+				right = std::max(right, box.right());
+				bottom = std::max(bottom, box.bottom());
+				all = position(left, top, right - left, bottom - top);
+				grown = true;
 			}
 		}
+
+		rc = all;
 	}
 
 	void document::draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip)

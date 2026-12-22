@@ -4,7 +4,6 @@
 
 namespace yurba::html
 {
-
 	bool parse_linear_gradient_direction(const css_token_vector& tokens, int& index, float& angle, int& side);
 	bool parse_linear_gradient_direction_and_interpolation(const css_token_vector& tokens, gradient& gradient);
 	bool parse_color_interpolation_method(const css_token_vector& tokens, int& index, color_space_t& color_space,
@@ -129,6 +128,7 @@ namespace yurba::html
 
 			const std::string name = lowcase(list[i][0].name());
 			auto args = parse_comma_separated_list(list[i][0].value);
+
 			if(name == "from" && args.size() == 1)
 				stops.emplace_back(0.f, get_repr(args[0], 0, -1, true));
 			else if(name == "to" && args.size() == 1)
@@ -175,11 +175,13 @@ namespace yurba::html
 		float r0 = 0;
 		float r1 = 0;
 		size_t first;
+
 		if(radial)
 		{
 			if(list.size() < 6 || !gradient_point(list[1], x0, y0) || !number(list[2], r0) || !gradient_point(list[3], x1, y1) ||
 			   !number(list[4], r1))
 				return false;
+
 			first = 5;
 		}
 		else
@@ -196,6 +198,7 @@ namespace yurba::html
 		float to = 1;
 		bool pixels = false;
 		char buf[96];
+
 		if(radial)
 		{
 			auto side = [&](const gradient_coord& c)
@@ -282,6 +285,7 @@ namespace yurba::html
 			for(const auto& t : item)
 			{
 				if(t.type != IDENT) return false;
+
 				const std::string name = lowcase(t.name());
 				if(std::none_of(known.begin(), known.end(), [&](const char* k) { return name == k; })) return false;
 			}
@@ -418,7 +422,6 @@ namespace yurba::html
 		}
 
 		bool ok;
-
 		if(grad.is_linear())
 		{
 			ok = parse_linear_gradient_direction_and_interpolation(list[0], grad);
@@ -651,6 +654,7 @@ namespace yurba::html
 
 			side = a == "left" ? gradient_side_left : gradient_side_right;
 			side |= b == "top" ? gradient_side_top : gradient_side_bottom;
+
 			index += 3;
 			return true;
 		}
@@ -685,6 +689,7 @@ namespace yurba::html
 		auto hue_interpolation = hue_interpolation_shorter;
 
 		int index = 0;
+
 		// interpolation first: parse_conic_angle_position always succeeds
 		if(parse_color_interpolation_method(tokens, index, color_space, hue_interpolation))
 		{
@@ -822,6 +827,7 @@ namespace yurba::html
 		}
 
 		gradient.m_side = 0;
+
 		if(x.is_predefined())
 		{
 			if(x.predef() == background_position_center)

@@ -48,6 +48,7 @@ namespace yurba::html
 		auto ret = std::make_shared<calc_expr>(*this);
 		for(auto& arg : ret->m_args)
 			arg = arg->with_size(value);
+
 		return ret;
 	}
 
@@ -97,6 +98,7 @@ namespace yurba::html
 
 					int sign = peek().ch == '+' ? 1 : -1;
 					m_pos++;
+
 					auto next = parse_product();
 					if(!next || next->m_type != sum->m_type) return nullptr;
 
@@ -128,9 +130,11 @@ namespace yurba::html
 
 					bool divide = peek().ch == '/';
 					m_pos++;
+
 					auto next = parse_value();
 					if(!next) return nullptr;
 					if(next->m_type == calc_expr::t_length) power += divide ? -1 : 1;
+
 					prod->m_args.push_back(next);
 					prod->m_signs.push_back(divide ? -1 : 1);
 				}
@@ -182,6 +186,9 @@ namespace yurba::html
 					std::string id = lowcase(tok.name());
 					if(id == "pi") return make_value(3.14159265358979f, css_units_none);
 					if(id == "e") return make_value(2.71828182845905f, css_units_none);
+					if(id == "infinity") return make_value(std::numeric_limits<float>::infinity(), css_units_none);
+					if(id == "-infinity") return make_value(-std::numeric_limits<float>::infinity(), css_units_none);
+					if(id == "nan") return make_value(std::numeric_limits<float>::quiet_NaN(), css_units_none);
 					if(id == "size" && t_size_allowed) return calc_expr::make_size();
 
 					return nullptr;
@@ -301,6 +308,7 @@ namespace yurba::html
 		{
 			auto sum = std::make_shared<calc_expr>(k_sum);
 			sum->m_type = t_length;
+
 			if(s != 0)
 			{
 				auto number = std::make_shared<calc_expr>(k_value);
@@ -400,6 +408,9 @@ namespace yurba::html
 			if(!body || !parser.at_end() || body->type() != t_length) return false;
 		}
 
+		// every size of the body is one more copy of the basis, so nesting multiplies them
+		int budget = 2000;
+
 		const css_token& head = first.front();
 		if(first.size() == 1 && head.type == IDENT)
 		{
@@ -410,13 +421,16 @@ namespace yurba::html
 			              : id == "fit-content" ? 3
 			              : id == "stretch"     ? 4
 			                                    : -1;
+
 			if(id == "content" && flex) keyword = calc_size_basis_content;
+
 			if(keyword >= 0)
 			{
 				basis = keyword;
 				expr = body;
 				return true;
 			}
+
 			if(id != "any" || body->uses_size()) return false;
 
 			// a percentage of an indefinite size is 0 here, not auto
@@ -431,7 +445,7 @@ namespace yurba::html
 			if(!parse_calc_size(head.value, basis, inner, max, flex)) return false;
 
 			expr = body->with_size(inner);
-			return true;
+			return expr->fits(budget);
 		}
 
 		allow off(false);
@@ -442,7 +456,7 @@ namespace yurba::html
 
 		basis = -1;
 		expr = body->with_size(length);
-		return true;
+		return expr->fits(budget);
 	}
 
 	calc_expr::ptr calc_expr::parse_anchor(const css_token_vector& args, bool size)
@@ -461,6 +475,7 @@ namespace yurba::html
 				ret->m_anchor_name = t.name();
 				continue;
 			}
+
 			if(size)
 			{
 				if(t.type != IDENT) return nullptr;
@@ -478,12 +493,14 @@ namespace yurba::html
 			if(side) return nullptr;
 
 			side = true;
+
 			if(t.type == PERCENTAGE)
 			{
 				ret->m_anchor_side = as_percent;
 				ret->m_anchor_percent = t.n.number;
 				continue;
 			}
+
 			if(t.type != IDENT) return nullptr;
 
 			std::string k = lowcase(t.name());
@@ -510,6 +527,7 @@ namespace yurba::html
 		}
 
 		if(!size && !side) return nullptr;
+
 		if(i < args.size())
 		{
 			css_token_vector rest(args.begin() + i + 1, args.end());
@@ -630,14 +648,17 @@ namespace yurba::html
 		if(!function_kind(fn, kind)) return nullptr;
 
 		auto ret = std::make_shared<calc_expr>(kind);
+
 		const css_token_vector* list = &args;
 		css_token_vector rest;
+
 		if(kind == k_round_nearest)
 		{
 			// round(<rounding-strategy>?, A, B?)
 			size_t i = 0;
 			while(i < args.size() && args[i].type == WHITESPACE)
 				i++;
+
 			if(i < args.size() && args[i].type == IDENT)
 			{
 				std::string s = lowcase(args[i].name());
@@ -651,6 +672,7 @@ namespace yurba::html
 					kind = k_round_zero;
 				else
 					s.clear();
+
 				if(!s.empty())
 				{
 					i++;
@@ -677,6 +699,7 @@ namespace yurba::html
 			{
 				std::string u = lowcase(t[0].unit());
 				float v = t[0].n.number;
+
 				float rad;
 				if(u == "deg")
 					rad = v * 3.14159265358979f / 180;
@@ -708,6 +731,7 @@ namespace yurba::html
 		}
 
 		if(kind == k_sign) ret->m_type = t_number;
+
 		if((kind == k_sin || kind == k_cos || kind == k_tan || kind == k_pow || kind == k_sqrt || kind == k_exp || kind == k_log) &&
 		   ret->m_args[0]->m_type != t_number)
 		{
@@ -904,6 +928,7 @@ namespace yurba::html
 					return 0;
 				}
 			});
+
 		return absolute && out == out;
 	}
 
@@ -916,6 +941,7 @@ namespace yurba::html
 	calc_expr::ptr calc_expr::map_leaves(const std::function<std::pair<float, css_units>(float, css_units)>& func) const
 	{
 		auto ret = std::make_shared<calc_expr>(*this);
+
 		if(m_kind == k_value)
 		{
 			if(m_units != css_units_none)

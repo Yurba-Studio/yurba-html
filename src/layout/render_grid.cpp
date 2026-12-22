@@ -40,6 +40,7 @@ namespace yurba::html
 		auto contributions = [&](grid_item& it) -> std::pair<float, float>
 		{
 			if(contained) return {0.0f, 0.0f};
+
 			measure_item_width(it, inner, fmt_ctx);
 			return {it.min_contribution, it.max_width};
 		};
@@ -51,9 +52,8 @@ namespace yurba::html
 		finish_intrinsic(pixel_t(min_w), pixel_t(max_w), min_content, max_content, content_min);
 	}
 
-	// subgrids take their parent's tracks; aspect-ratio may give the width, but only from a height that is set (with an
-	// auto height the width is the content's, as without it: github.com's footer grid of cards has a ratio and was laid
-	// out at its max-content width, every card too, on each layout a script asked for)
+	// Subgrids take their parent's tracks. aspect-ratio gives the width only from a height that is set: with an auto one
+	// github.com's footer grid of cards was laid out at its max-content width on each layout a script asked for.
 	bool render_item_grid::computes_intrinsic() const
 	{
 		bool has_subgrid = std::any_of(m_children.begin(), m_children.end(),
@@ -73,6 +73,7 @@ namespace yurba::html
 
 		const bool ratio_width =
 			c.get_aspect_ratio() > 0 && (!c.get_height().is_predefined() || set(c.get_min_height()) || !c.get_max_height().is_predefined());
+
 		return intrinsic_used("gridbox") && c.get_writing_mode() == writing_mode_horizontal_tb && !subgrid_columns() && !ratio_width &&
 		       !has_subgrid;
 	}
@@ -139,6 +140,7 @@ namespace yurba::html
 
 		const bool rtl = css().get_direction() == direction_rtl;
 		const float full = static_cast<float>(m_pos.width + bx().m_padding.width());
+
 		edges(parse_grid_line(ec.get_grid_column_start()), parse_grid_line(ec.get_grid_column_end()), info.cols, info.col_start,
 		      info.col_end, static_cast<float>(rtl ? bx().m_padding.right : bx().m_padding.left), full, x0, x1);
 		if(rtl)
@@ -199,6 +201,7 @@ namespace yurba::html
 			if(!count) return;
 
 			if(!ret.empty()) ret += ' ';
+
 			ret += '[';
 			for(size_t i = 0; i < count; i++)
 				ret += (i ? " " : "") + axis.names[line][i];
@@ -212,6 +215,7 @@ namespace yurba::html
 
 			char buf[32];
 			snprintf(buf, sizeof(buf), "%gpx", std::round((end[i] - start[i]) * 100) / 100);
+
 			if(!ret.empty()) ret += ' ';
 			ret += buf;
 		}
@@ -262,6 +266,7 @@ namespace yurba::html
 				{
 					auto anon_el = std::make_shared<html_tag>(src_el());
 					auto anon_ri = new_render<render_item_block>(anon_el);
+
 					for(const auto& inl : inlines)
 					{
 						anon_ri->add_child(inl);
@@ -287,6 +292,7 @@ namespace yurba::html
 			else
 			{
 				convert_inlines();
+
 				if(el->src_el()->is_block_box() || el->src_el()->is_positioned())
 				{
 					el->parent(shared_from_this());
@@ -311,6 +317,7 @@ namespace yurba::html
 	static flex_align_items resolve_self_alignment(flex_align_items self, flex_align_items items)
 	{
 		int v = (self & 0xFF) == flex_align_items_auto ? items : self;
+
 		if((v & 0xFF) == flex_align_items_anchor_center) return flex_align_items_center;
 		return static_cast<flex_align_items>(v & 0xFF);
 	}
@@ -408,11 +415,13 @@ namespace yurba::html
 		{
 			size_tracks(col_tracks, col_ptrs, true, 0, false, column_gap, false, &owner, intrinsic_contributions, &min_content_width);
 			float max_content_width = place_tracks(col_tracks, column_gap, 0, false, flex_justify_content_start);
+
 			ret_width.natural_width = pixel_t(max_content_width);
 			ret_width.min_width = pixel_t(min_content_width);
 
 			// max-content capped by the available width; min-content at zero width
 			float w = avail_width > 0 ? std::min(max_content_width, avail_width) : min_content_width;
+
 			for(auto& t : col_tracks)
 				t.base = t.limit = 0;
 
@@ -486,6 +495,7 @@ namespace yurba::html
 				// half the gap difference goes to the tracks on each side
 				g->m_sub_col_gap = sub_gap(g, true, column_gap);
 				float delta = (column_gap - g->m_sub_col_gap) / 2;
+
 				for(int i = 0; i < it.col.span; i++)
 				{
 					g->m_sub_cols.push_back(col_tracks[it.col.start + i].base + delta * adjacent_gaps(i, it.col.span));
@@ -511,9 +521,11 @@ namespace yurba::html
 
 		// normal: start with a natural size or ratio, else stretch
 		const bool sized = el->src_el()->is_replaced() && el->src_el()->has_natural_ratio();
+
 		const auto& w_css = el->src_el()->css().get_width();
 		const bool auto_w = (w_css.is_predefined() && (w_css.predef() == width_auto || w_css.predef() == width_stretch)) ||
 		                    el->src_el()->width_is_intrinsic();
+
 		bool stretch = ((justify == flex_align_items_normal && !sized) || justify == flex_align_items_stretch) && auto_w &&
 		               !el->src_el()->css().get_margins().left.is_predefined() && !el->src_el()->css().get_margins().right.is_predefined();
 
@@ -521,6 +533,7 @@ namespace yurba::html
 		auto in_area = [&](containing_block_context cb)
 		{
 			cb.percent_base = pixel_t(w);
+
 			const auto& c = el->src_el()->css();
 			if(c.get_height().has_percentage() || c.get_min_height().has_percentage() || c.get_max_height().has_percentage())
 			{
@@ -563,6 +576,7 @@ namespace yurba::html
 			float edges = static_cast<float>(el->render_offset_width());
 			el->calc_outlines(pixel_t(w));
 			edges = static_cast<float>(el->render_offset_width()) - edges;
+
 			float fit = std::min(it.max_width + edges, std::max(it.min_width + edges, w));
 
 			lay_out(
@@ -579,6 +593,7 @@ namespace yurba::html
 		// item collapses (myaccount.google.com hides the nav labels under the icons that way)
 		const auto& ec = el->src_el()->css();
 		it.min_height = it.height;
+
 		if(ec.scrolls_y() && ec.get_min_height().is_predefined() && ec.get_height().is_predefined())
 		{
 			it.min_height = static_cast<float>(el->render_offset_height());
@@ -593,6 +608,7 @@ namespace yurba::html
 		for(auto& it : items)
 		{
 			const int self = it.el->src_el()->css().get_flex_align_self();
+
 			it.baseline = resolve_self_alignment(static_cast<flex_align_items>(self), align_items) == flex_align_items_baseline;
 			if(!it.baseline)
 			{
@@ -601,6 +617,7 @@ namespace yurba::html
 
 			it.last_baseline =
 				(((self & 0xFF) == flex_align_items_auto ? static_cast<int>(align_items) : self) & flex_align_items_last) != 0;
+
 			// a last baseline is shared in the row the item ends in
 			it.ascent = it.last_baseline ? it.height - static_cast<float>(it.el->get_last_baseline())
 			                             : static_cast<float>(it.el->get_first_baseline());
@@ -608,6 +625,7 @@ namespace yurba::html
 			auto& rows = it.last_baseline ? row_descent : row_ascent;
 			int row = it.last_baseline ? it.row.start + it.row.span : it.row.start;
 			auto found = rows.find(row);
+
 			if(found == rows.end() || it.ascent > found->second)
 			{
 				rows[row] = it.ascent;
@@ -646,9 +664,11 @@ namespace yurba::html
 				part.row.start = it.row.start + k;
 				part.row.span = 1;
 				part.baseline_shift = 0;
+
 				part.height = g->m_sub_row_needs[static_cast<size_t>(k)] - (row_gap - g->m_sub_row_gap) / 2 * adjacent_gaps(k, it.row.span);
 				if(k == 0) part.height += static_cast<float>(g->content_offset_top());
 				if(k == it.row.span - 1) part.height += static_cast<float>(g->content_offset_bottom());
+
 				part.min_height = part.height;
 
 				sub_parts.push_back(part);
@@ -719,9 +739,8 @@ namespace yurba::html
 		auto& el = it.el;
 		const auto& ec = el->src_el()->css();
 
-		// A grid that is only measured needs the items' sizes, not their insides: laid out anew at the measured
-		// widths they lost the layout they keep at their real ones. github.com's footer of 24 cards was laid out at
-		// both on each layout a script asked for while it typed into one card, 9 ms each, forty times in a task.
+		// Measuring needs the items' sizes, not their insides: laid out anew at the measured widths they lose the layout
+		// they keep at their real ones (github.com's footer of 24 cards took 9 ms for each layout a script asked for).
 		const bool by_measure = measuring && align != flex_align_items_baseline && !is_subgrid(it);
 
 		auto lay_out = [&](const containing_block_context& cb)
@@ -780,10 +799,12 @@ namespace yurba::html
 		const auto& ec = el->src_el()->css();
 		float el_w = static_cast<float>(el->width());
 		float dx = 0;
+
 		const bool item_rtl = ec.get_direction() == direction_rtl;
 
 		const int self_x = ec.get_justify_self();
 		bool safe_x = (((self_x & 0xFF) == flex_align_items_auto ? justify_items : self_x) & flex_align_items_safe) != 0;
+
 		if(ec.get_margins().left.is_predefined() || ec.get_margins().right.is_predefined())
 		{
 			safe_x = true;
@@ -839,6 +860,7 @@ namespace yurba::html
 
 		const int self_y = ec.get_flex_align_self();
 		bool safe_y = (((self_y & 0xFF) == flex_align_items_auto ? align_items : self_y) & flex_align_items_safe) != 0;
+
 		if(ec.get_margins().top.is_predefined() || ec.get_margins().bottom.is_predefined())
 		{
 			safe_y = true;
@@ -881,6 +903,7 @@ namespace yurba::html
 		const auto& c0 = col_tracks[it.col.start];
 		const auto& r0 = row_tracks[it.row.start];
 		const auto& rl = row_tracks[it.row.start + it.row.span - 1];
+
 		float w = area_width(it);
 		float x = rtl ? grid_width - c0.pos - w : c0.pos;
 		float y = r0.pos;
@@ -889,7 +912,9 @@ namespace yurba::html
 		flex_align_items justify = resolve_self_alignment(ec.get_justify_self(), justify_items);
 		flex_align_items align = resolve_self_alignment(ec.get_flex_align_self(), align_items);
 		bool replaced = el->src_el()->is_replaced() && el->src_el()->has_natural_ratio();
+
 		if(align == flex_align_items_normal) align = replaced ? flex_align_items_start : flex_align_items_stretch;
+
 		const bool stretched_x = justify == flex_align_items_stretch || (justify == flex_align_items_normal && !replaced);
 		if(justify == flex_align_items_normal) justify = replaced ? flex_align_items_start : flex_align_items_stretch;
 
@@ -908,6 +933,7 @@ namespace yurba::html
 
 		const grid_item* first = nullptr;
 		const grid_item* last = nullptr;
+
 		for(const auto& it : items)
 		{
 			auto order = [](const grid_item& a)

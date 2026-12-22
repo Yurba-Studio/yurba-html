@@ -29,23 +29,27 @@ namespace yurba::html
 
 				bool grow(const css_token& tok)
 				{
-					if(tok.type != NUMBER || tok.n.number < 0)
+					css_token buf;
+					const css_token& val = number_token(tok, buf, f_number, 0, css_max_number);
+					if(val.type != NUMBER || val.n.number < 0)
 					{
 						return false;
 					}
 
-					m_grow = tok.n.number;
+					m_grow = val.n.number;
 					return true;
 				}
 
 				bool shrink(const css_token& tok)
 				{
-					if(tok.type != NUMBER || tok.n.number < 0)
+					css_token buf;
+					const css_token& val = number_token(tok, buf, f_number, 0, css_max_number);
+					if(val.type != NUMBER || val.n.number < 0)
 					{
 						return false;
 					}
 
-					m_shrink = tok.n.number;
+					m_shrink = val.n.number;
 					return true;
 				}
 
@@ -56,6 +60,7 @@ namespace yurba::html
 					{
 						return false;
 					}
+
 					if(tok.type == CV_FUNCTION && lowcase(tok.name()) == "calc-size") return m_basis.from_calc_size(tok, false, true);
 
 					return m_basis.from_token(tok, f_length_percentage | f_positive, flex_basis_strings);
@@ -230,6 +235,7 @@ namespace yurba::html
 		bool ok = false;
 		bool with_auto = false;
 		size_t i = 0;
+
 		if(i < value.size() && value[i].ident() == "auto")
 		{
 			i++;
@@ -244,6 +250,7 @@ namespace yurba::html
 				out = t.n.number;
 				return true;
 			}
+
 			if(t.type != CV_FUNCTION || !calc_expr::is_math_function(t.name())) return false;
 
 			auto expr = calc_expr::parse(t.name(), t.value);
@@ -266,6 +273,7 @@ namespace yurba::html
 			{
 				h = 1;
 			}
+
 			if(w > 0 && h > 0) ratio = w / h;
 			ok = true;
 		}
@@ -273,11 +281,13 @@ namespace yurba::html
 		{
 			ok = true;
 		}
+
 		if(i < value.size() && value[i].ident() == "auto")
 		{
 			i++;
 			with_auto = true;
 		}
+
 		if(ok && i == value.size())
 		{
 			// negative means auto <ratio>
@@ -299,12 +309,16 @@ namespace yurba::html
 
 		case _flex_grow_:
 		case _flex_shrink_:
-			if(d.val.type == NUMBER && d.val.n.number >= 0)
+		{
+			css_token buf;
+			const css_token& val = number_token(d.val, buf, f_number, 0, css_max_number);
+			if(val.type == NUMBER && val.n.number >= 0)
 			{
-				add_parsed_property(d.name, property_value(d.val.n.number, d.important));
+				add_parsed_property(d.name, property_value(val.n.number, d.important));
 			}
+		}
 
-			break;
+		break;
 
 		case _flex_basis_:
 			if(d.val.type == CV_FUNCTION && lowcase(d.val.name()) == "calc-size")
@@ -342,6 +356,7 @@ namespace yurba::html
 			{
 				css_length gaps[2];
 				bool ok = true;
+
 				for(size_t i = 0; i < d.value.size(); i++)
 				{
 					ok = ok && gaps[i].from_token(d.value[i], f_length_percentage | f_positive, split_css_values<1>("normal"));
@@ -350,6 +365,7 @@ namespace yurba::html
 				if(ok)
 				{
 					if(d.value.size() == 1) gaps[1] = gaps[0];
+
 					add_parsed_property(_row_gap_, property_value(gaps[0], d.important));
 					add_parsed_property(_column_gap_, property_value(gaps[1], d.important));
 				}
@@ -371,26 +387,37 @@ namespace yurba::html
 			break;
 
 		case _order_:
-			if(d.val.type == NUMBER && d.val.n.number_type == css_number_integer)
+		{
+			css_token buf;
+			const css_token& val = number_token(d.val, buf, f_integer, -css_max_number, css_max_number);
+			if(val.type == NUMBER && val.n.number_type == css_number_integer)
 			{
-				// 2147483520 is the largest float below 2^31
-				float n = std::max(-2147483520.f, std::min(d.val.n.number, 2147483520.f));
-				add_parsed_property(d.name, property_value(static_cast<int>(n), d.important));
+				add_parsed_property(d.name, property_value(static_cast<int>(clamp_number(val.n.number)), d.important));
 			}
+		}
 
-			break;
+		break;
 
 		case __webkit_box_flex_:
-			if(d.val.type == NUMBER) add_parsed_property(d.name, property_value(d.val.n.number, d.important));
-			break;
+		{
+			css_token buf;
+			const css_token& val = number_token(d.val, buf, f_number, 0, css_max_number);
+			if(val.type == NUMBER) add_parsed_property(d.name, property_value(val.n.number, d.important));
+		}
+
+		break;
 
 		case __webkit_box_ordinal_group_:
-			if(d.val.type == NUMBER && d.val.n.number_type == css_number_integer && d.val.n.number >= 1)
+		{
+			css_token buf;
+			const css_token& val = number_token(d.val, buf, f_integer, 1, css_max_number);
+			if(val.type == NUMBER && val.n.number_type == css_number_integer && val.n.number >= 1)
 			{
-				add_parsed_property(d.name, property_value((int) std::min(d.val.n.number, 2147483520.f), d.important));
+				add_parsed_property(d.name, property_value((int) clamp_number(val.n.number), d.important));
 			}
+		}
 
-			break;
+		break;
 
 		default:
 			return false;

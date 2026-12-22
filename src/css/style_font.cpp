@@ -16,6 +16,7 @@ namespace yurba::html
 			{"normal", 100.0f},   {"ultra-condensed", 50.0f}, {"extra-condensed", 62.5f},
 			{"condensed", 75.0f}, {"semi-condensed", 87.5f},  {"semi-expanded", 112.5f},
 			{"expanded", 125.0f}, {"extra-expanded", 150.0f}, {"ultra-expanded", 200.0f}};
+
 		for(const auto& k : keywords)
 		{
 			if(ident == k.first) return k.second;
@@ -37,6 +38,7 @@ namespace yurba::html
 			std::string k = tok.ident();
 			int bit = 0;
 			int group = 0;
+
 			if(name == _font_variant_ligatures_)
 			{
 				static const char* names[] = {"common-ligatures",
@@ -47,6 +49,7 @@ namespace yurba::html
 				                              "no-historical-ligatures",
 				                              "contextual",
 				                              "no-contextual"};
+
 				for(int i = 0; i < 8; i++)
 				{
 					if(k == names[i])
@@ -60,6 +63,7 @@ namespace yurba::html
 			{
 				static const char* names[] = {"lining-nums",        "oldstyle-nums",     "proportional-nums", "tabular-nums",
 				                              "diagonal-fractions", "stacked-fractions", "ordinal",           "slashed-zero"};
+
 				for(int i = 0; i < 8; i++)
 				{
 					if(k == names[i])
@@ -72,6 +76,7 @@ namespace yurba::html
 			else
 			{
 				static const char* variants[] = {"jis78", "jis83", "jis90", "jis04", "simplified", "traditional"};
+
 				for(int i = 0; i < 6; i++)
 				{
 					if(k == variants[i])
@@ -86,6 +91,7 @@ namespace yurba::html
 					bit = k == "full-width" ? 8 : 16;
 					group = 24;
 				}
+
 				if(k == "ruby") bit = group = 32;
 			}
 
@@ -118,6 +124,7 @@ namespace yurba::html
 				std::string k = tok.ident();
 				css_token_vector one{tok};
 				if(k.empty()) return;
+
 				if(parse_font_variant_bits(_font_variant_ligatures_, one) > 0)
 					lig.push_back(tok);
 				else if(parse_font_variant_bits(_font_variant_numeric_, one) > 0)
@@ -161,9 +168,11 @@ namespace yurba::html
 			return true;
 		}
 
-		if(tok.type == NUMBER && tok.n.number >= 1 && tok.n.number <= 1000)
+		css_token buf;
+		const css_token& number = number_token(tok, buf, f_number, 1, 1000);
+		if(number.type == NUMBER && number.n.number >= 1 && number.n.number <= 1000)
 		{
-			weight.set_value(static_cast<float>(tok.n.number), css_units_none);
+			weight.set_value(number.n.number, css_units_none);
 			return true;
 		}
 
@@ -174,6 +183,7 @@ namespace yurba::html
 	static int parse_oblique(const css_token_vector& tokens, int at, int& style)
 	{
 		if(at >= static_cast<int>(tokens.size()) || tokens[at].ident() != "oblique") return 0;
+
 		if(at + 1 < static_cast<int>(tokens.size()) && tokens[at + 1].type == DIMENSION && lowcase(tokens[at + 1].unit()) == "deg")
 		{
 			const float angle = tokens[at + 1].n.number;
@@ -269,6 +279,8 @@ namespace yurba::html
 		std::string result;
 		for(const auto& name : list)
 		{
+			if(name.empty()) return false;
+
 			if(name.size() == 1 && name[0].type == STRING)
 			{
 				result += name[0].str() + ',';
@@ -308,14 +320,13 @@ namespace yurba::html
 		if(tokens.size() == 1 && (tokens[0].type == STRING || tokens[0].type == IDENT) &&
 		   css_values(font_system_family_name_strings).has(tokens[0].str()))
 		{
-			// A system font, as Chrome on Windows gives them: menu, small-caption and status-bar are 12px
-			// "Segoe UI", caption, icon and message-box 16px Arial. Kept as the keyword, the family was not a font
-			// at all and the text was drawn with the default serif one.
+			// a system font, as Chrome on Windows gives it: menu, small-caption and status-bar are 12px Segoe UI,
+			// caption, icon and message-box 16px Arial
 			if(tokens[0].type != IDENT) return;
 
 			const bool small = is_one_of(lowcase(tokens[0].str()), "menu", "small-caption", "status-bar");
 			font_family = small ? "Segoe UI" : "Arial";
-			size = css_length(small ? 12 : 16, css_units_px);
+			size = css_length(small ? 12.0f : 16.0f, css_units_px);
 		}
 		else
 		{
@@ -332,7 +343,7 @@ namespace yurba::html
 			if(at(tokens, index).ch == '/')
 			{
 				index++;
-				if(!line_height.from_token(at(tokens, index), f_number | f_length_percentage, line_height_strings))
+				if(!line_height.from_token(at(tokens, index), f_number | f_length_percentage | f_positive, line_height_strings))
 				{
 					return;
 				}
@@ -350,6 +361,7 @@ namespace yurba::html
 		add_parsed_property(_font_style_, property_value(style, important));
 		add_parsed_property(_font_variant_, property_value(variant, important));
 		add_parsed_property(_font_variant_caps_, property_value(variant == font_variant_small_caps ? 1 : 0, important));
+
 		for(string_id id : {_font_variant_ligatures_, _font_variant_numeric_, _font_variant_east_asian_, _font_variant_position_,
 		                    _font_variant_emoji_, _font_kerning_, _font_optical_sizing_})
 		{
@@ -373,9 +385,11 @@ namespace yurba::html
 		if(!(value.size() == 1 && value[0].ident() == "normal"))
 		{
 			std::string tag;
+
 			for(const auto& tok : value)
 			{
 				if(tok.type == WHITESPACE) continue;
+
 				if(tok.type == STRING && tag.empty() && tok.str().size() == 4)
 				{
 					tag = tok.str();
@@ -414,6 +428,7 @@ namespace yurba::html
 		std::string out;
 		std::map<std::string, int> tags;
 		bool ok = true;
+
 		for(const auto& layer : parse_comma_separated_list(value))
 		{
 			if(layer.empty() || layer.size() > 2 || layer[0].type != STRING || layer[0].str().size() != 4 ||
@@ -446,6 +461,7 @@ namespace yurba::html
 		// Serialized sorted by tag, the last of each tag winning.
 		for(const auto& [tag, v] : tags)
 			out += (out.empty() ? "" : ",") + tag + "=" + std::to_string(v);
+
 		if(ok) add_parsed_property(_font_feature_settings_, property_value(out, important));
 	}
 
@@ -517,12 +533,14 @@ namespace yurba::html
 		{
 			int on = 0;
 			bool ok = !d.value.empty();
+
 			if(!(d.value.size() == 1 && d.ident == "none"))
 			{
 				for(const auto& tok : d.value)
 				{
 					std::string t = tok.ident();
 					int b = t == "weight" ? 1 : t == "style" ? 2 : t == "small-caps" ? 4 : t == "position" ? 8 : 0;
+
 					if(!b || (on & b)) ok = false;
 					on |= b;
 				}

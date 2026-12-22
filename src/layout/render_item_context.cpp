@@ -38,6 +38,7 @@ yurba::html::rendered_width yurba::html::render_item::render_fit(pixel_t x, pixe
 	containing_block_context exact = cb.new_width(
 		content + box_sizing_width(), (cb.size_mode & containing_block_context::size_mode_content) |
 										  containing_block_context::size_mode_exact_width | containing_block_context::size_mode_used_width);
+
 	exact.percent_base = base;
 	return render(x, y, exact, fmt_ctx);
 }
@@ -71,10 +72,13 @@ void yurba::html::render_item::resolve_width_keywords(const containing_block_con
 	auto margins = bx().m_margins;
 	auto padding = bx().m_padding;
 	auto borders = bx().m_borders;
+
 	auto s = intrinsic(cb_context, nullptr);
+
 	bxw().m_margins = margins;
 	bxw().m_padding = padding;
 	bxw().m_borders = borders;
+
 	fxw().m_resolving_keywords = false;
 
 	auto size_of = [&](const css_length& l)
@@ -157,6 +161,7 @@ void yurba::html::render_item::context_sizer::set_width()
 	else
 	{
 		const auto* width = &ri.css().get_width();
+
 		if(par && (par->css().get_display() == display_flex || par->css().get_display() == display_inline_flex))
 		{
 			if(!ri.css().get_flex_basis().is_predefined() && ri.css().get_flex_basis().val() >= 0)
@@ -192,6 +197,7 @@ void yurba::html::render_item::context_sizer::set_height()
 	else
 	{
 		const auto* height = &ri.css().get_height();
+
 		if(par && (par->css().get_display() == display_flex || par->css().get_display() == display_inline_flex))
 		{
 			if(!ri.css().get_flex_basis().is_predefined() && ri.css().get_flex_basis().val() >= 0)
@@ -223,6 +229,7 @@ void yurba::html::render_item::context_sizer::set_height()
 void yurba::html::render_item::context_sizer::stretch_limits()
 {
 	const auto& c = ri.css();
+
 	pixel_t w = std::max(cb_context.width.value - ri.content_offset_width(), 0_px) + ri.box_sizing_width();
 	bool defh = stretch_h && cb_context.height.type != containing_block_context::cbc_value_type_auto;
 	pixel_t h = std::max(cb_context.height.value - ri.content_offset_height(), 0_px) + ri.box_sizing_height();
@@ -270,6 +277,7 @@ void yurba::html::render_item::context_sizer::width_from_ratio()
 	   ri.css().get_float() == float_none && is_one_of(ri.css().get_position(), element_position_static, element_position_relative))
 	{
 		pixel_t box_width = ret.height.value * pixel_t(ri.css().get_aspect_ratio());
+
 		if(ri.css().get_min_width().is_predefined() && ri.css().get_overflow() <= overflow_visible)
 		{
 			auto* self = &ri;
@@ -278,6 +286,7 @@ void yurba::html::render_item::context_sizer::width_from_ratio()
 				self->measure(0_px, 0_px, cb_context.new_width(ri.content_offset_width(), containing_block_context::size_mode_content),
 			                  nullptr)
 					.natural_width;
+
 			self->m_pos = place;
 			box_width = std::max(box_width, least - ri.content_offset_width() + ri.box_sizing_width());
 		}
@@ -304,6 +313,7 @@ void yurba::html::render_item::context_sizer::height_from_ratio()
 	   (cb_context.size_mode & containing_block_context::size_mode_content) == 0)
 	{
 		pixel_t box_width = -1_px;
+
 		if(ret.width.type == containing_block_context::cbc_value_type_absolute)
 		{
 			box_width = ret.width.value;
@@ -342,6 +352,7 @@ void yurba::html::render_item::context_sizer::clamp_to_limits()
 	             display_inline_flex, display_inline_grid))
 	{
 		pixel_t w = ret.render_width;
+
 		if(ret.max_width.type != containing_block_context::cbc_value_type_none && w > ret.max_width.value)
 		{
 			w = ret.max_width.value;
@@ -366,6 +377,7 @@ void yurba::html::render_item::context_sizer::clamp_to_limits()
 	{
 		const pixel_t content = ret.height.value - ri.box_sizing_height();
 		pixel_t h = content;
+
 		if(ret.max_height.type != containing_block_context::cbc_value_type_none && h > ret.max_height.value) h = ret.max_height.value;
 		if(ret.min_height.type != containing_block_context::cbc_value_type_none && h < ret.min_height.value) h = ret.min_height.value;
 		if(h != content) ret.height.value += h - content;
@@ -378,7 +390,9 @@ yurba::html::render_item::calculate_containing_block_context(const containing_bl
 	containing_block_context ret;
 	ret.context_idx = cb_context.context_idx + 1;
 	ret.intrinsic = cb_context.intrinsic;
+
 	ret.width.value = ret.max_width.value = cb_context.width.value - content_offset_width();
+
 	if(src_el()->css().get_position() != element_position_absolute && src_el()->css().get_position() != element_position_fixed)
 	{
 		ret.height.value = cb_context.height.value - content_offset_height();
@@ -388,11 +402,13 @@ yurba::html::render_item::calculate_containing_block_context(const containing_bl
 	auto par = parent();
 	bool par_flex = par && is_one_of(par->css().get_display(), display_flex, display_inline_flex);
 	bool par_grid = par && is_one_of(par->css().get_display(), display_grid, display_inline_grid);
+
 	bool stretch_w =
 		!(par_grid || (par_flex && !is_one_of(par->css().get_flex_direction(), flex_direction_row, flex_direction_row_reverse)));
 	bool stretch_h = !(par_grid || par_flex);
 
 	context_sizer sizer{*this, cb_context, ret, par, stretch_w, stretch_h};
+
 	if(src_el()->css().get_display() != display_table_cell)
 	{
 		sizer.set_width();
@@ -410,8 +426,10 @@ yurba::html::render_item::calculate_containing_block_context(const containing_bl
 	}
 
 	ret.render_width = ret.width;
+
 	const css_length& height_size = css().calc_size(1);
 	ret.height_indefinite = height_size.is_calc_size() && height_size.size_basis() != width_stretch;
+
 	if((cb_context.size_mode & containing_block_context::size_mode_exact_height) != 0 &&
 	   (cb_context.size_mode & containing_block_context::size_mode_indefinite_height) != 0)
 	{
@@ -452,6 +470,7 @@ yurba::html::render_item::calculate_containing_block_context(const containing_bl
 	if((cb_context.size_mode & containing_block_context::size_mode_exact_width) != 0)
 	{
 		auto par = parent();
+
 		if((par && (par->css().get_display() == display_flex || par->css().get_display() == display_inline_flex)) ||
 		   css().get_position() == element_position_absolute || css().get_position() == element_position_fixed ||
 		   (cb_context.size_mode & containing_block_context::size_mode_used_width) != 0)

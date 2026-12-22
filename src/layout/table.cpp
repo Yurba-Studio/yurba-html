@@ -2,6 +2,7 @@
 #include "element.h"
 #include "html_tag.h"
 #include "render_item.h"
+#include "style_same.h"
 #include "types.h"
 
 static int parse_span(const char* str, int def, int lo, int hi)
@@ -52,6 +53,7 @@ void yurba::html::table_grid::add_cell(const std::shared_ptr<render_item>& el)
 	}
 
 	m_cells.back().push_back(cell);
+
 	for(int i = 1; i < cell.colspan; i++)
 	{
 		table_cell empty_cell;
@@ -92,6 +94,7 @@ void yurba::html::table_grid::finish()
 {
 	m_rows_count = static_cast<int>(m_cells.size());
 	m_cols_count = 0;
+
 	for(auto& cell : m_cells)
 	{
 		m_cols_count = std::max(m_cols_count, static_cast<int>(cell.size()));
@@ -158,6 +161,7 @@ void yurba::html::table_grid::finish()
 			if(table_cell* c = cell(col, row); c->el)
 			{
 				c->own_width = c->el->src_el()->css().get_width();
+
 				const html_tag* tag = c->el->src_el()->as_html_tag();
 				c->own_epoch = tag ? tag->style_epoch() : 0;
 			}
@@ -198,6 +202,7 @@ void yurba::html::table_grid::apply_css_widths()
 	{
 		m_columns[col].css_width.predef(0);
 		if(col < (int) m_col_widths.size()) merge(m_columns[col].css_width, m_col_widths[col]);
+
 		for(int row = 0; row < m_rows_count; row++)
 		{
 			if(cell(col, row)->el && cell(col, row)->colspan <= 1) merge(m_columns[col].css_width, cell(col, row)->own_width);
@@ -239,12 +244,31 @@ void yurba::html::table_grid::refresh_css_widths()
 	if(changed) apply_css_widths();
 }
 
+void yurba::html::table_grid::restore_css_widths()
+{
+	for(auto& row : m_cells)
+	{
+		for(auto& c : row)
+		{
+			if(!c.el || c.colspan != 1) continue;
+
+			// a style computed since then has the cell's own width
+			const auto& src = c.el->src_el();
+			const html_tag* tag = src->as_html_tag();
+			if((tag ? tag->style_epoch() : 0) != c.own_epoch) continue;
+
+			if(!style_same(src->css().get_width(), c.own_width)) src->css_w().set_width(c.own_width);
+		}
+	}
+}
+
 yurba::html::table_cell* yurba::html::table_grid::cell(int t_col, int t_row)
 {
 	if(t_col >= 0 && t_col < m_cols_count && t_row >= 0 && t_row < m_rows_count)
 	{
 		return &m_cells[t_row][t_col];
 	}
+
 	return nullptr;
 }
 
@@ -310,6 +334,7 @@ namespace
 			{
 				float total = 0;
 				int count = 0;
+
 				for(int i = 0; i < n; i++)
 				{
 					if(!pick(i)) continue;
@@ -367,11 +392,14 @@ std::vector<float> yurba::html::table_grid::distribute_widths(float W, int start
 	std::vector<float> maxs(n);
 	std::vector<float> pcts(n, 0.0f);
 	float pct_sum = 0;
+
 	for(int i = 0; i < n; i++)
 	{
 		const auto& col = m_columns[start + i];
+
 		mins[i] = (float) col.min_width;
 		maxs[i] = std::max((float) col.max_width, mins[i]);
+
 		if(!col.css_width.is_predefined() && col.css_width.units() == css_units_percentage)
 		{
 			kinds[i] = k_percent;
@@ -427,6 +455,7 @@ void yurba::html::table_grid::distribute_spanning_cells(pixel_t spacing)
 		table_cell* c = cell(sc.col, sc.row);
 		int start = sc.col;
 		int end = sc.col + sc.span - 1;
+
 		if(sc.span < 2) continue;
 
 		auto pct_of = [&](int k)
@@ -442,10 +471,12 @@ void yurba::html::table_grid::distribute_spanning_cells(pixel_t spacing)
 			float have = 0;
 			float nonpct_max = 0;
 			int nonpct = 0;
+
 			for(int k = start; k <= end; k++)
 			{
 				float p = pct_of(k);
 				have += p;
+
 				if(p <= 0 && m_columns[k].css_width.is_predefined())
 				{
 					nonpct++;
@@ -512,6 +543,7 @@ yurba::html::pixel_t yurba::html::table_grid::calc_fixed_widths(pixel_t W, pixel
 		{
 			table_cell* cl = cell(c, 0);
 			int span = cl && cl->el ? std::max(1, std::min(cl->colspan, n - c)) : 1;
+
 			if(cl && cl->el && usable(cl->own_width))
 			{
 				float bw = (float) cl->own_width.calc_percent(W);
@@ -557,6 +589,7 @@ yurba::html::pixel_t yurba::html::table_grid::calc_fixed_widths(pixel_t W, pixel
 
 	float total = std::max((float) W, sum);
 	float rest = total - sum;
+
 	if(autos)
 	{
 		for(auto& x : w)
@@ -618,11 +651,13 @@ yurba::html::pixel_t yurba::html::table_grid::calc_table_width(pixel_t block_wid
 	float pct_sum = 0;
 	float min_sum = 0;
 	float max_nonpct = 0;
+
 	for(int c = 0; c < n; c++)
 	{
 		const auto& col = m_columns[c];
 		mins[c] = (float) col.min_width;
 		maxs[c] = std::max((float) col.max_width, mins[c]);
+
 		if(col.css_width.is_predefined() && col.span_percent > 0)
 		{
 			kinds[c] = k_percent;
@@ -655,6 +690,7 @@ yurba::html::pixel_t yurba::html::table_grid::calc_table_width(pixel_t block_wid
 	if(pct_sum > 0)
 	{
 		if(pct_sum < 1) max_w = std::max(max_w, max_nonpct / (1 - pct_sum));
+
 		for(int c = 0; c < n; c++)
 		{
 			if(kinds[c] == k_percent && pcts[c] > 0) max_w = std::max(max_w, maxs[c] / pcts[c]);
@@ -668,6 +704,7 @@ yurba::html::pixel_t yurba::html::table_grid::calc_table_width(pixel_t block_wid
 	W = std::max(W, min_sum);
 
 	std::vector<float> w = share_width(W, W, true, kinds, mins, maxs, pcts);
+
 	pixel_t total = 0_px;
 	for(int c = 0; c < n; c++)
 	{
@@ -726,6 +763,7 @@ void yurba::html::table_grid::mirror_columns()
 	if(!m_cols_count) return;
 
 	pixel_t total = m_columns[0].left + m_columns[m_cols_count - 1].right;
+
 	for(int i = 0; i < m_cols_count; i++)
 	{
 		pixel_t l = m_columns[i].left;
@@ -799,6 +837,7 @@ void yurba::html::table_grid::calc_rows_height(pixel_t blockHeight, pixel_t /*bo
 	{
 		pixel_t extra_height = blockHeight - min_table_height;
 		int auto_count = 0;
+
 		for(auto& row : m_rows)
 		{
 			if(!row.css_height.is_predefined() && row.css_height.units() == css_units_percentage)
@@ -879,6 +918,7 @@ yurba::html::table_row::table_row(pixel_t h, const std::shared_ptr<render_item>&
 	border_top = 0;
 	top = 0;
 	bottom = 0;
+
 	if(row)
 	{
 		css_height = row->src_el()->css().get_height();

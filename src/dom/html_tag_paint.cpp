@@ -28,6 +28,7 @@ namespace yurba::html
 
 		const css_borders& cb = css().get_borders();
 		margins bw = ri->get_borders();
+
 		auto inset = [](const css_border& b, pixel_t width)
 		{
 			bool opaque = b.color.alpha == 255 && !b.color.is_current_color &&
@@ -71,6 +72,7 @@ namespace yurba::html
 	{
 		first = first && !ri->no_start_edge();
 		last = last && !ri->no_end_edge();
+
 		const background* bg = economy ? nullptr : self.get_background();
 
 		position content_box;
@@ -212,6 +214,7 @@ namespace yurba::html
 			{
 				position padding_box = border_box;
 				padding_box -= ri->get_borders();
+
 				border_radiuses radius = outer_radius;
 				radius -= ri->get_borders();
 
@@ -298,6 +301,7 @@ namespace yurba::html
 			}
 
 			borders bdr = self.css().get_borders();
+
 			// border styles are drawn until the border-image loads
 			bool image_drawn = self.css().get_border_image().is_set() &&
 			                   draw_border_image(hdc, self.css().get_border_image(), border_box, ri->get_borders(),
@@ -335,6 +339,7 @@ namespace yurba::html
 	{
 		document::ptr doc = get_document();
 		document_container* container = doc->container();
+
 		if(doc->text_mask_mode()) return;
 
 		position bounds = layers.front().second.clip_box;
@@ -356,6 +361,7 @@ namespace yurba::html
 		}
 
 		container->begin_mask(hdc);
+
 		bool old_mode = doc->set_text_mask_mode(true);
 		ri->draw_stacking_context(hdc, x, y, clip, ri->creates_stacking_context());
 		doc->set_text_mask_mode(old_mode);
@@ -405,14 +411,17 @@ namespace yurba::html
 
 			web_color color = css().get_outline_color();
 			if(color.is_current_color) color = css().get_color();
+
 			const pixel_t offset = static_cast<pixel_t>(css().get_outline_offset().val());
 
 			// a ring of the given width whose outer edge is grow outside the border box
 			auto ring = [&](pixel_t grow, pixel_t width, border_style style, web_color c)
 			{
 				position box = border_box;
+
 				// rounded corners grow by the offset and width; square ones stay square
 				border_radiuses radius = css().get_borders().radius.calc_percents(box.width, box.height);
+
 				auto grow_corner = [grow](pixel_t& r)
 				{
 					if(r > 0_px) r = std::max(0_px, r + grow);
@@ -548,6 +557,7 @@ namespace yurba::html
 			{
 				lm.pos.y = pos.y + pos.height - img_size.height;
 			}
+
 			if(img_size.width > lm.pos.width)
 			{
 				lm.pos.x -= img_size.width - lm.pos.width;
@@ -621,6 +631,7 @@ namespace yurba::html
 		{
 			std::string out;
 			if(index < 0) out = "-";
+
 			unsigned n = index < 0 ? 0u - (unsigned) index : (unsigned) index;
 			std::vector<char32_t> ds;
 			do
@@ -666,6 +677,7 @@ namespace yurba::html
 			std::vector<const std::string*> out;
 			int n = index;
 			int len = (int) symbols.size();
+
 			while(n > 0)
 			{
 				n--;
@@ -676,6 +688,7 @@ namespace yurba::html
 			std::string s;
 			for(auto it = out.rbegin(); it != out.rend(); ++it)
 				s += **it;
+
 			return s;
 		}
 
@@ -699,6 +712,7 @@ namespace yurba::html
 		{
 			static const char32_t digit[] = {0x96F6, 0x4E00, 0x4E8C, 0x4E09, 0x56DB, 0x4E94, 0x516D, 0x4E03, 0x516B, 0x4E5D};
 			static const char32_t unit[] = {0, 0x5341, 0x767E, 0x5343}; // 十 百 千
+
 			std::string s;
 			const int d[4] = {n / 1000 % 10, n / 100 % 10, n / 10 % 10, n % 10};
 			bool started = false;
@@ -757,6 +771,7 @@ namespace yurba::html
 			{list_style_type_kannada, 0xCE6},      {list_style_type_malayalam, 0xD66}, {list_style_type_thai, 0xE50},
 			{list_style_type_lao, 0xED0},          {list_style_type_tibetan, 0xF20},   {list_style_type_myanmar, 0x1040},
 			{list_style_type_khmer, 0x17E0},       {list_style_type_mongolian, 0x1810}};
+
 		for(const auto& [st, zero] : numeric)
 		{
 			if(st == style)
@@ -764,6 +779,7 @@ namespace yurba::html
 				char32_t digits[10];
 				for(int i = 0; i < 10; i++)
 					digits[i] = zero + (char32_t) i;
+
 				return numeric_counter(index, digits);
 			}
 		}
@@ -781,6 +797,7 @@ namespace yurba::html
 		static const char32_t* iroha_list = U"いろはにほへとちりぬるをわかよたれそ"
 											U"つねならむうゐのおくやまけふこえてあ"
 											U"さきゆめみしゑひもせす";
+
 		static const auto hiragana = symbols_of(hiragana_list);
 		static const auto hiragana_iroha = symbols_of(iroha_list);
 		static const auto katakana = symbols_of(hiragana_list, false, 0x60);
@@ -839,12 +856,14 @@ namespace yurba::html
 											   U"ԼԻԺԹԸԷԶԵԴԳԲԱ";
 		static const auto upper_armenian = symbols_of(armenian_list);
 		static const auto lower_armenian = symbols_of(armenian_list, false, 0x30);
+
 		static const int georgian_w[] = {10000, 9000, 8000, 7000, 6000, 5000, 4000, 3000, 2000, 1000, 900, 800, 700,
 		                                 600,   500,  400,  300,  200,  100,  90,   80,   70,   60,   50,  40,  30,
 		                                 20,    10,   9,    8,    7,    6,    5,    4,    3,    2,    1};
 		static const auto georgian = symbols_of(U"ჵჰჯჴხჭწძცჩშყ"
 		                                        U"ღქფჳტსრჟპოჲნ"
 		                                        U"მლკითჱზვედგბა");
+
 		static const int hebrew_w[] = {400, 300, 200, 100, 90, 80, 70, 60, 50, 40, 30, 20, 19, 18,
 		                               17,  16,  15,  10,  9,  8,  7,  6,  5,  4,  3,  2,  1};
 		static const auto hebrew = symbols_of(U"ת ש ר ק צ פ ע ס נ מ ל "
@@ -866,8 +885,10 @@ namespace yurba::html
 			{
 				std::string s;
 				if(index >= 1000) s = additive_counter(index / 1000, hebrew_w, hebrew) + "\xD7\xB3";
+
 				return s + additive_counter(index % 1000, hebrew_w, hebrew);
 			}
+
 			return std::to_string(index);
 		case list_style_type_cjk_ideographic:
 			if(index == 0) return "\xE9\x9B\xB6";

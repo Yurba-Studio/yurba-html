@@ -20,6 +20,7 @@ int main()
 		std::string u;
 		for(char32_t c : {U'A', U'\u00e9', U'\u20ac', U'\U0001F600', (char32_t) 0xD800, (char32_t) 0x110000})
 			append_utf8(u, c);
+
 		check(u == "A\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80\xef\xbf\xbd\xef\xbf\xbd", "append_utf8");
 	}
 

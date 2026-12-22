@@ -6,6 +6,12 @@
 #include "el_text.h"
 #include "render_inline.h"
 
+// clear applies to block-level boxes and <br>, not to other inline ones
+static bool clears_floats(const yurba::html::render_item& item)
+{
+	return item.is_break() || !item.src_el()->is_inline();
+}
+
 struct yurba::html::render_item_inline_context::content_builder
 {
 		struct positioned_static
@@ -38,6 +44,7 @@ struct yurba::html::render_item_inline_context::content_builder
 void yurba::html::render_item_inline_context::content_builder::note_positioned(const std::shared_ptr<render_item>& el)
 {
 	positioned_static st{el};
+
 	if(!owner.m_line_boxes.empty())
 	{
 		const auto& line = owner.m_line_boxes.back();
@@ -46,8 +53,10 @@ void yurba::html::render_item_inline_context::content_builder::note_positioned(c
 			st.line = int(owner.m_line_boxes.size()) - 1;
 			st.x = st.x_hanging = line->right();
 			st.y = line->top();
+
 			const pixel_t hang =
 				!line->items().empty() && line->items().back()->get_el()->is_white_space() ? line->items().back()->width() : 0_px;
+
 			st.x_hanging -= hang;
 
 			// rtl: measured from the right edge
@@ -70,7 +79,10 @@ void yurba::html::render_item_inline_context::content_builder::note_positioned(c
 // true if the space is dropped after another one
 bool yurba::html::render_item_inline_context::content_builder::collapse_space(const std::shared_ptr<render_item>& el)
 {
-	if(el->is_white_space())
+	// a pre-line newline is white space too, but never dropped
+	if(el->is_break())
+		was_space = true;
+	else if(el->is_white_space())
 	{
 		if(was_space)
 		{
@@ -82,9 +94,7 @@ bool yurba::html::render_item_inline_context::content_builder::collapse_space(co
 		was_space = true;
 	}
 	else
-	{
-		was_space = el->is_break();
-	}
+		was_space = false;
 
 	return false;
 }
@@ -95,10 +105,12 @@ void yurba::html::render_item_inline_context::content_builder::split_word(const 
 	auto* text = static_cast<el_text*>(el->src_el().get());
 	const bool measuring = (self_size.size_mode & containing_block_context::size_mode_content) != 0 || render_item::measuring_min_content();
 	const bool can_split = measuring ? text->wraps_in_min_content(el.get()) : text->wraps_anywhere(el.get());
+
 	if(el->text_fragment())
 	{
 		size sz;
 		text->piece_size(el, sz);
+
 		if(!(sz.width > self_size.render_width && can_split) || el->text_fragment()->m_split_width != self_size.render_width)
 		{
 			text->join_overflow_split(el);
@@ -127,6 +139,7 @@ void yurba::html::render_item_inline_context::content_builder::add_child(const s
 	if(el->src_el()->is_text() && (!el->text_fragment() || el->text_fragment()->m_overflow_split)) split_word(el);
 
 	owner.place_inline(std::make_unique<line_box_item>(el), kids, fmt_ctx);
+
 	if(!el->is_white_space() && !owner.m_line_boxes.empty())
 	{
 		for(auto& st : positioned)
@@ -168,6 +181,7 @@ yurba::html::rendered_width yurba::html::render_item_inline_context::_render_con
 	std::unique_ptr<formatting_context> before;
 	{
 		const int wrap = src_el()->css().get_text_wrap();
+
 		if(!m_balancing && (wrap == text_wrap_balance || wrap == text_wrap_pretty))
 		{
 			before = std::make_unique<formatting_context>(*fmt_ctx);
@@ -203,6 +217,7 @@ yurba::html::rendered_width yurba::html::render_item_inline_context::_render_con
 		{
 			pixel_t old_top = bx().m_margins.top;
 			bxw().m_margins.top = std::max(m_line_boxes.front()->top_margin(), bx().m_margins.top);
+
 			if(bx().m_margins.top != old_top)
 			{
 				fmt_ctx->update_floats(bx().m_margins.top - old_top, shared_from_this());
@@ -254,9 +269,11 @@ void yurba::html::render_item_inline_context::balance_lines(pixel_t x, pixel_t y
 	{
 		containing_block_context probe = self_size;
 		probe.render_width = containing_block_context::typed_pixel(width, self_size.render_width.type);
+
 		m_balancing = true;
 		_render_content(x, y, second_pass, probe, ctx);
 		m_balancing = false;
+
 		return m_line_boxes.size();
 	};
 
@@ -291,6 +308,7 @@ void yurba::html::render_item_inline_context::balance_lines(pixel_t x, pixel_t y
 	}
 
 	if(low >= high) low = 0_px;
+
 	for(int i = 0; i < 12 && high - low > 4_px; i++)
 	{
 		pixel_t mid = pixel_t((low.value() + high.value()) / 2);
@@ -321,13 +339,13 @@ void yurba::html::render_item_inline_context::fix_line_width(element_float flt, 
                                                              formatting_context* fmt_ctx)
 {
 	split_for_layout();
+
 	if(!m_line_boxes.empty())
 	{
 		auto el_front = m_line_boxes.back()->get_first_text_part();
 
-		std::vector<std::shared_ptr<render_item>> els;
 		bool was_cleared = false;
-		if(el_front && el_front->src_el()->css().get_clear() != clear_none)
+		if(el_front && clears_floats(*el_front) && el_front->src_el()->css().get_clear() != clear_none)
 		{
 			if(el_front->src_el()->css().get_clear() == clear_both)
 			{
@@ -381,6 +399,7 @@ void yurba::html::render_item_inline_context::fix_line_width(element_float flt, 
 			}
 
 			auto items = m_line_boxes.back()->new_width(line_left, line_right);
+
 			bool saved = m_refitting;
 			m_refitting = true;
 			for(auto& item : items)
@@ -420,13 +439,14 @@ yurba::html::pixel_t yurba::html::render_item_inline_context::new_box(const std:
                                                                       formatting_context* fmt_ctx)
 {
 	auto items = finish_last_box(false, self_size);
+
 	pixel_t line_top = 0_px;
 	if(!m_line_boxes.empty())
 	{
 		line_top = m_line_boxes.back()->bottom();
 	}
 
-	line_top = fmt_ctx->get_cleared_top(el->get_el(), line_top);
+	if(clears_floats(*el->get_el())) line_top = fmt_ctx->get_cleared_top(el->get_el(), line_top);
 
 	pixel_t first_line_margin = 0_px;
 	pixel_t text_indent = 0_px;
@@ -473,15 +493,18 @@ void yurba::html::render_item_inline_context::measure_atomic(line_box_item& item
 {
 	pixel_t min_rendered_width;
 	const auto& el_width = item.get_el()->src_el()->css().get_width();
+
 	if(el_width.is_predefined() && el_width.predef() == width_auto && intrinsic_used("inline") && item.get_el()->fits_by_intrinsic())
 	{
 		auto s = item.get_el()->intrinsic(self_size, fmt_ctx);
 		pixel_t fit = std::min(s.max_content, std::max(s.min_content, static_cast<pixel_t>(self_size.render_width)));
+
 		min_rendered_width = item.get_el()->render_fit(0_px, 0_px, self_size, fit, fmt_ctx).natural_width;
 	}
 	else
 	{
 		min_rendered_width = item.get_el()->render(0_px, 0_px, self_size.new_width(self_size.render_width), fmt_ctx).natural_width;
+
 		if(min_rendered_width < item.get_el()->width() && el_width.is_predefined())
 		{
 			item.get_el()->render(0_px, 0_px, self_size.new_width(min_rendered_width), fmt_ctx);
@@ -514,6 +537,7 @@ static void set_nowrap_run(yurba::html::line_box_item& item, const yurba::html::
 		}
 
 		first = false;
+
 		size csz;
 		child->get_content_size(csz, avail);
 		run += csz.width;
@@ -525,12 +549,14 @@ static void set_nowrap_run(yurba::html::line_box_item& item, const yurba::html::
 void yurba::html::render_item_inline_context::measure_text(line_box_item& item, const containing_block_context& self_size)
 {
 	yurba::html::size sz;
+
 	if(auto* frag = item.get_el()->text_fragment())
 	{
 		auto* text = static_cast<el_text*>(item.get_el()->src_el().get());
 		text->measure_fragment(*frag);
 		frag->m_frag_flags &= ~(render_text::frag_show_hyphen | render_text::frag_hyphen_outside);
 		sz = frag->m_frag_size;
+
 		frag->m_glued_width = 0_px;
 		if(!frag->glue_next().empty())
 		{
@@ -564,6 +590,7 @@ void yurba::html::render_item_inline_context::measure_text(line_box_item& item, 
 
 		auto par = text ? text->parent() : nullptr;
 		auto ws = src_el()->css().get_white_space();
+
 		if(par && !item.get_el()->is_white_space() && ws != white_space_nowrap && ws != white_space_pre &&
 		   (par->css().get_white_space() == white_space_nowrap || par->css().get_white_space() == white_space_pre))
 			set_nowrap_run(item, text, *par, self_size.render_width);
@@ -583,6 +610,7 @@ void yurba::html::render_item_inline_context::move_below_floats(const line_box_i
 	if(need > avail && avail < self_size.render_width)
 	{
 		pixel_t indent = m_line_boxes.size() == 1 ? line->left() : 0_px; // text-indent or an inside marker
+
 		formatting_context::el_position el_pos;
 		el_pos.container_width = self_size.render_width;
 		el_pos.el_pos = item.get_el()->pos();
@@ -646,6 +674,7 @@ void yurba::html::render_item_inline_context::place_inline(std::unique_ptr<line_
 		if(!tail.empty())
 		{
 			new_box(item, self_size, fmt_ctx);
+
 			for(auto& t : tail)
 				m_line_boxes.back()->add_item(std::move(t));
 		}
@@ -683,12 +712,14 @@ void yurba::html::render_item_inline_context::place_inline(std::unique_ptr<line_
 	{
 		std::list<std::unique_ptr<line_box_item>> tail;
 		auto ws = src_el()->css().get_white_space();
+
 		if(!m_line_boxes.empty() && ws != white_space_nowrap && ws != white_space_pre)
 		{
 			tail = m_line_boxes.back()->take_glued_tail(item);
 		}
 
 		new_box(item, self_size, fmt_ctx);
+
 		for(auto& t : tail)
 			m_line_boxes.back()->add_item(std::move(t));
 	}
@@ -700,6 +731,7 @@ void yurba::html::render_item_inline_context::place_inline(std::unique_ptr<line_
 			if(collapse_top_margin())
 			{
 				pixel_t shift = item->get_el()->margin_top();
+
 				if(shift >= 0_px)
 				{
 					m_line_boxes.back()->y_shift(-shift);
@@ -710,6 +742,7 @@ void yurba::html::render_item_inline_context::place_inline(std::unique_ptr<line_
 		{
 			const pixel_t prev_margin = m_line_boxes[m_line_boxes.size() - 2]->bottom_margin();
 			const pixel_t shift = std::min(prev_margin, item->get_el()->margin_top());
+
 			if(shift >= 0_px)
 			{
 				m_line_boxes.back()->y_shift(-shift);
@@ -773,6 +806,7 @@ yurba::html::pixel_t yurba::html::render_item_inline_context::get_first_baseline
 yurba::html::pixel_t yurba::html::render_item_inline_context::get_last_baseline()
 {
 	pixel_t bl;
+
 	if(baseline_is_bottom_edge()) return height() - margin_bottom();
 
 	if(!m_line_boxes.empty())
@@ -799,6 +833,7 @@ bool yurba::html::render_item_inline_context::predict_empty(pixel_t cb_width)
 	std::function<bool(const std::shared_ptr<render_item>&)> empty = [&](const std::shared_ptr<render_item>& el)
 	{
 		const auto& c = el->src_el()->css();
+
 		if(c.get_display() == display_none || c.get_position() == element_position_absolute || c.get_position() == element_position_fixed)
 		{
 			return true;
@@ -814,6 +849,7 @@ bool yurba::html::render_item_inline_context::predict_empty(pixel_t cb_width)
 		if(c.get_display() != display_inline || el->src_el()->is_replaced() || el->src_el()->tag() == _br_) return false;
 
 		el->calc_outlines(cb_width);
+
 		if(el->get_paddings().left != 0_px || el->get_paddings().right != 0_px || el->get_borders().left != 0_px ||
 		   el->get_borders().right != 0_px || el->get_margins().left != 0_px || el->get_margins().right != 0_px)
 		{

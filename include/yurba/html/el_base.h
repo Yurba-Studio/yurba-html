@@ -7,6 +7,8 @@ namespace yurba::html
 {
 	class el_base : public html_tag
 	{
+			bool m_had_href = false;
+
 		public:
 			explicit el_base(const std::shared_ptr<html::document>& doc);
 			~el_base() override;

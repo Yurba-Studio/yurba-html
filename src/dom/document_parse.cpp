@@ -1,5 +1,6 @@
 #include <set>
 #include "html.h"
+#include "attr_key.h"
 #include "document.h"
 #include "document_container.h"
 #include "element_animations.h"
@@ -204,6 +205,25 @@ namespace yurba::html
 			return name ? std::string(reinterpret_cast<const char*>(name), len) : std::string();
 		}
 
+		// what html_tag stores it under
+		static std::string key_of(lxb_dom_attr_t* attr)
+		{
+			switch(attr->node.ns)
+			{
+			case LXB_NS_XLINK:
+				return attr_key::make(attr_key::k_xlink_uri, attr_name(attr));
+
+			case LXB_NS_XML:
+				return attr_key::make(attr_key::k_xml_uri, attr_name(attr));
+
+			case LXB_NS_XMLNS:
+				return attr_key::make(attr_key::k_xmlns_uri, attr_name(attr));
+
+			default:
+				return attr_name(attr);
+			}
+		}
+
 		static std::string attr_value(lxb_dom_attr_t* attr)
 		{
 			size_t len = 0;
@@ -290,6 +310,7 @@ namespace yurba::html
 	{
 		encoding_sniffing_algorithm(str);
 		m_encoding = str.encoding;
+
 		if(str.encoding == encoding::utf_8)
 		{
 			m_text = str;
@@ -452,6 +473,7 @@ namespace yurba::html
 			out += '<';
 			out += name;
 			serialize_svg_attributes(node, out, false);
+
 			if(!lxb::first_child(node))
 			{
 				out += "/>";
@@ -496,7 +518,7 @@ namespace yurba::html
 		for(lxb_dom_attr_t* attr = lxb_dom_element_first_attribute(lxb_dom_interface_element(node)); attr;
 		    attr = lxb_dom_element_next_attribute(attr))
 		{
-			attrs.emplace(lxb::attr_name(attr), lxb::attr_value(attr));
+			attrs.emplace(lxb::key_of(attr), lxb::attr_value(attr));
 		}
 
 		auto it = attrs.find("data-cfemail");
@@ -533,6 +555,7 @@ namespace yurba::html
 
 			// create_node adds text-only children itself
 			create_node(child, elements, parseTextNode, true);
+
 			if(lxb::is_element(child) && lxb::has_element_children(child))
 			{
 				stack.push_back(lxb::first_child(child));
@@ -549,6 +572,7 @@ namespace yurba::html
 		std::string content;
 		std::set<std::string> ids;
 		serialize_svg_attributes(node, root_attrs, true);
+
 		for(lxb_dom_node_t* child = lxb::first_child(node); child; child = child->next)
 		{
 			serialize_svg(child, content, ids, this);
@@ -579,6 +603,7 @@ namespace yurba::html
 		element::ptr ret;
 		const std::string tag_name = lxb::tag_name(node);
 		const char* tag = tag_name.c_str();
+
 		if(tag[0])
 		{
 			ret = create_element(tag, attrs);
@@ -690,6 +715,7 @@ namespace yurba::html
 			auto* pi = lxb_dom_interface_processing_instruction(node);
 			element::ptr ret = make_element<el_comment>(shared_from_this());
 			std::string data = "?" + std::string(reinterpret_cast<const char*>(pi->target.data), pi->target.length);
+
 			std::string text = lxb::text(node);
 			if(!text.empty()) data += " " + text;
 
@@ -786,8 +812,9 @@ namespace yurba::html
 			case _th_:
 			case _col_:
 			case _colgroup_:
-				newTag = make_element<el_td>(this_doc);
-				break; // el_td also maps a column's width attribute
+				newTag = make_element<el_td>(this_doc); // also maps a column's width attribute
+				break;
+
 			case _link_:
 				newTag = make_element<el_link>(this_doc);
 				break;

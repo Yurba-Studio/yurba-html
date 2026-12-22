@@ -20,6 +20,7 @@ namespace yurba::html::unicode
 			{
 				const char* comma = strchr(p, ',');
 				size_t n = comma ? size_t(comma - p) : strlen(p);
+
 				if(n == len && !memcmp(p, name, n)) return true;
 				if(!comma) return false;
 				p = comma + 1;
@@ -112,6 +113,7 @@ namespace yurba::html::unicode
 
 				for(uint32_t i = 0; i < p.count; i++)
 					out.put(prop_ranges[p.offset + i].first, prop_ranges[p.offset + i].last);
+
 				return true;
 			}
 
@@ -184,6 +186,7 @@ namespace yurba::html::unicode
 			                           [](const composition& c, const std::pair<uint32_t, uint32_t>& k)
 			                           { return c.first < k.first || (c.first == k.first && c.second < k.second); });
 			if(it != std::end(compositions) && it->first == a && it->second == b) return it->composite;
+
 			return 0;
 		}
 	} // namespace
@@ -221,6 +224,7 @@ namespace yurba::html::unicode
 	std::u32string normalize(std::u32string_view text, normal_form form)
 	{
 		bool compat = form == normal_form::nfkc || form == normal_form::nfkd;
+
 		std::u32string d;
 		d.reserve(text.size());
 		for(char32_t c : text)
@@ -300,6 +304,7 @@ namespace yurba::html::unicode
 				char* next;
 				unsigned long cp = strtoul(s, &next, 16);
 				if(next == s) break;
+
 				out += char32_t(cp);
 				s = next;
 			}
@@ -322,6 +327,7 @@ namespace yurba::html::unicode
 		int checked = 0;
 		bool part1 = false;
 		std::vector<char> in_part1(0x110000);
+
 		char line[1024];
 		const normal_form forms[] = {normal_form::nfc, normal_form::nfd, normal_form::nfkc, normal_form::nfkd};
 		const char* names[] = {"NFC", "NFD", "NFKC", "NFKD"};
@@ -354,11 +360,13 @@ namespace yurba::html::unicode
 			{
 				const char* semi = strchr(p, ';');
 				if(!semi) break;
+
 				c[i] = parse(p, semi);
 				p = semi + 1;
 			}
 
 			if(i < 5) continue;
+
 			if(part1 && c[0].size() == 1) in_part1[c[0][0]] = 1;
 
 			// UAX #15's invariants: c2 = NFC(c1..c3), c4 = NFC(c4, c5); c3 = NFD(c1..c3), c5 = NFD(c4, c5);

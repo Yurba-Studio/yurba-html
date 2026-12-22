@@ -7,7 +7,6 @@
 
 namespace yurba::html
 {
-
 	class el_image : public html_tag
 	{
 			std::string m_src;

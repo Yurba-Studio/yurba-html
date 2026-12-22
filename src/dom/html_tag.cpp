@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "html.h"
+#include "attr_key.h"
 #include "document.h"
 #include "painted_renders.h"
 #include "el_text.h"
@@ -49,6 +50,7 @@ namespace yurba::html
 	html::html_tag::html_tag(const element::ptr& parent, const std::string& style) : element(parent->get_document())
 	{
 		m_anonymous = true;
+
 		html::style st;
 		st.add(style);
 		add_style(st);
@@ -98,7 +100,7 @@ namespace yurba::html
 	{
 		if(!name) return;
 
-		std::string lname = lowcase(name);
+		std::string lname = attr_key::encoded(name) ? name : lowcase(name);
 		if(m_attrs.erase(lname) == 0) return;
 
 		attr_generations[1].fetch_add(1, std::memory_order_relaxed);
@@ -139,6 +141,7 @@ namespace yurba::html
 
 		if(m_rare_part) m_rare_part->m_first_letter_rules.clear();
 		release_first_letter();
+
 		if(m_rare_part) m_rare_part->m_first_line_rules.clear();
 		release_first_line();
 
@@ -162,7 +165,9 @@ namespace yurba::html
 		}
 
 		if(!m_pseudo_children) return;
+
 		m_pseudo_children = false;
+
 		for(auto it = m_children.begin(); it != m_children.end();)
 		{
 			if((*it)->tag() == __tag_before_ || (*it)->tag() == __tag_after_)
@@ -182,9 +187,13 @@ namespace yurba::html
 				for(const auto& ri : (*it)->render_items())
 					drawn = drawn || !ri.expired();
 
-				if(drawn)
+				if(drawn || (*it)->counter_sig())
 				{
-					if(auto doc = get_document()) doc->pseudo_removed(shared_from_this());
+					if(auto doc = get_document())
+					{
+						if(drawn) doc->pseudo_removed(shared_from_this());
+						if((*it)->counter_sig()) doc->counters_changed();
+					}
 				}
 
 				(*it)->parent(nullptr);
@@ -235,7 +244,7 @@ namespace yurba::html
 			// a name already in lower case (nearly all) is used as it is, not copied
 			std::string_view name(_name);
 			std::string lowered;
-			if(std::any_of(name.begin(), name.end(), [](char c) { return c >= 'A' && c <= 'Z'; }))
+			if(std::any_of(name.begin(), name.end(), [](char c) { return c >= 'A' && c <= 'Z'; }) && !attr_key::encoded(name))
 			{
 				lowered = lowcase(_name);
 				name = lowered;
@@ -288,6 +297,12 @@ namespace yurba::html
 		if(attr != m_attrs.end())
 		{
 			return attr->second.c_str();
+		}
+
+		// xlink:href, xml:lang, xmlns: the ones the engine asks for that may have a namespace
+		if(name[0] == 'x')
+		{
+			if(const auto* known = attr_key::find_known(m_attrs, name)) return known->second.c_str();
 		}
 
 		return def;
@@ -413,6 +428,7 @@ namespace yurba::html
 				}
 
 				result = toks;
+
 				bool valid = true;
 				if(reg && reg->kind != registered_property::k_any &&
 				   std::none_of(result.begin(), result.end(), [](const css_token& t) { return t.type == CV_FUNCTION; }))
@@ -463,11 +479,13 @@ namespace yurba::html
 	const property_value& html_tag::declared_logical(string_id name) const
 	{
 		const property_value& physical = m_style.get_property(name);
+
 		auto own = [&](string_id id, int def, int (css_properties::*get)() const)
 		{
 			const property_value& v = m_style.get_property(id);
 			if(v.is<int>()) return v.get<int>();
 			if(v.is<initial>()) return def;
+
 			auto p = parent();
 			return p ? (p->css().*get)() : def;
 		};
@@ -521,7 +539,7 @@ namespace yurba::html
 
 	bool html_tag::can_share_styles() const
 	{
-		if(m_animations || !m_counter_values.empty() || !m_styles_computed) return false;
+		if(m_animations || !m_styles_computed) return false;
 		if(!css().get_animations().empty()) return false;
 		if(css().get_field_sizing() == field_sizing_content) return false;
 		return true;
@@ -569,6 +587,7 @@ namespace yurba::html
 		m_styles_computed = true;
 
 		if(auto doc = get_document(); doc && css().get_container_type() != container_type_normal) doc->note_container_element(this);
+
 		m_layout_sig = src.m_layout_sig;
 		m_layout_sig_valid = src.m_layout_sig_valid;
 
@@ -593,6 +612,7 @@ namespace yurba::html
 		{
 			const property_value& under = m_style.get_property(name);
 			if(under.m_cascade != cascade_animation) rare_w().m_props_underlying[name] = under;
+
 			m_style.add_property(name, value, "", false, doc ? doc->container() : nullptr);
 		}
 
@@ -635,6 +655,7 @@ namespace yurba::html
 			{
 				if(name == n) return true;
 			}
+
 			return false;
 		};
 
@@ -671,6 +692,7 @@ namespace yurba::html
 		// aside for the call
 		style kept(m_style);
 		m_style.clear();
+
 		t_own_hints_only = true;
 		parse_attributes();
 		t_own_hints_only = false;
@@ -817,6 +839,7 @@ namespace yurba::html
 		for(const auto& child : m_children)
 		{
 			if(child->tag() == __tag_placeholder_) return child;
+
 			if(child->tag() == __tag_field_text_)
 			{
 				for(const auto& sub : child->children())
@@ -825,6 +848,7 @@ namespace yurba::html
 				}
 			}
 		}
+
 		return nullptr;
 	}
 } // namespace yurba::html

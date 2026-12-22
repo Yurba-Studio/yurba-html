@@ -19,6 +19,7 @@ namespace yurba::html
 		std::string l = lang ? lang : "";
 		for(auto& c : l)
 			c = static_cast<char>(c == '_' ? '-' : tolower(static_cast<unsigned char>(c)));
+
 		std::string primary = l.substr(0, l.find('-'));
 		auto has = [&](const char* s)
 		{
@@ -75,6 +76,9 @@ namespace yurba::html
 			case font_size_small:
 				return doc_font_size * 8_px / 9_px;
 
+			case font_size_medium:
+				return doc_font_size;
+
 			case font_size_large:
 				return doc_font_size * 6_px / 5_px;
 
@@ -114,6 +118,7 @@ namespace yurba::html
 		}
 
 		pixel_t font_size = parent_sz;
+
 		// rem in the root's own font-size uses the initial font size
 		if(!el_parent)
 		{
@@ -130,8 +135,9 @@ namespace yurba::html
 		}
 		else
 		{
-			font_metrics fm;
-			fm.x_height = fm.font_size = parent_sz;
+			// em, ex and ch are the parent's here
+			font_metrics fm = el_parent ? el_parent->css().get_font_metrics() : metrics_for_size(parent_sz);
+			fm.font_size = parent_sz;
 			font_size = doc->to_pixels(sz, fm, parent_sz);
 		}
 
@@ -149,6 +155,9 @@ namespace yurba::html
 				font_size = font_size * pixel_t(m_zoom_own);
 			}
 		}
+
+		// Chrome's largest font
+		font_size = std::min(font_size.value(), 10000.0f);
 
 		g_text().m_font_size = static_cast<float>(font_size);
 		return font_size;
@@ -203,22 +212,6 @@ namespace yurba::html
 			el->get_property<int>(_text_emphasis_position_, true, text_emphasis_position_over, goffset(text, m_text_emphasis_position));
 		g_text().m_text_emphasis_color =
 			get_color_property(el, _text_emphasis_color_, true, web_color::current_color, goffset(text, m_text_emphasis_color));
-
-		if(el->parent())
-		{
-			if(g_text().m_text_emphasis_style.empty() || g_text().m_text_emphasis_style == "initial" ||
-			   g_text().m_text_emphasis_style == "unset")
-			{
-				g_text().m_text_emphasis_style = el->parent()->css().get_text_emphasis_style();
-			}
-
-			if(g_text().m_text_emphasis_color == web_color::current_color)
-			{
-				g_text().m_text_emphasis_color = el->parent()->css().get_text_emphasis_color();
-			}
-
-			g_text().m_text_emphasis_position |= el->parent()->css().get_text_emphasis_position();
-		}
 	}
 
 	void css_properties::compute_font_weight(const html_tag* el)
@@ -295,6 +288,7 @@ namespace yurba::html
 
 		g_rare().m_column_width =
 			el->get_property<css_length>(_column_width_, false, css_length::predef_value(0), goffset(rare, m_column_width));
+
 		font_metrics fm = metrics_for_size(font_size);
 		doc->cvt_units(g_rare().m_column_width, fm, 0_px);
 
@@ -355,6 +349,7 @@ namespace yurba::html
 
 		const char* lang = el->get_attr("lang");
 		if(!lang) lang = el->get_attr("xml:lang");
+
 		if(lang)
 			g_text().m_lang_script = font_script_of_lang(lang);
 		else if(auto p = el->parent())
@@ -421,6 +416,7 @@ namespace yurba::html
 	static void set_font_features(css_extra& x, bool letter_spacing)
 	{
 		std::map<std::string, int> f;
+
 		// letter spacing turns off optional ligatures
 		if(letter_spacing)
 		{
@@ -433,6 +429,7 @@ namespace yurba::html
 			f["kern"] = 0;
 			f["liga"] = f["clig"] = 0;
 		}
+
 		if(x.font_kerning == 2) f["kern"] = 0;
 		if(x.font_kerning == 1) f["kern"] = 1;
 
@@ -505,6 +502,7 @@ namespace yurba::html
 			size_t end = x.font_feature_settings.find(',', pos);
 			if(end == std::string::npos) end = x.font_feature_settings.size();
 			std::string item = x.font_feature_settings.substr(pos, end - pos);
+
 			size_t eq = item.find('=');
 			if(eq == 4) f[item.substr(0, 4)] = atoi(item.c_str() + 5);
 			pos = end + 1;
@@ -556,5 +554,4 @@ namespace yurba::html
 		// css-fonts-4 feature precedence: properties first, then font-feature-settings
 		set_font_features(x, g_text().m_letter_spacing.val() != 0);
 	}
-
 } // namespace yurba::html

@@ -11,6 +11,9 @@
 
 namespace yurba::html
 {
+	// the longest length Chrome lays out
+	static constexpr float max_svg_length = 33554431.0f;
+
 	static bool parse_absolute_length(const char* str, float& value)
 	{
 		value = 0;
@@ -18,16 +21,17 @@ namespace yurba::html
 
 		char* end = nullptr;
 		float v = std::strtof(str, &end);
-		if(end == str || v <= 0) return false;
+		if(end == str || !std::isfinite(v) || v <= 0) return false;
 
 		while(*end == ' ')
 			end++;
 		if(end[0] == 'p' && end[1] == 'x') end += 2;
 		while(*end == ' ')
 			end++;
+
 		if(*end != 0) return false;
 
-		value = v;
+		value = std::min(v, max_svg_length);
 		return true;
 	}
 
@@ -107,12 +111,15 @@ namespace yurba::html
 		std::string root_attrs;
 		std::string content;
 		std::set<std::string> ids;
+
 		serialize_svg_element(shared_from_this(), root_attrs, ids, nullptr, true);
 
 		std::vector<part> parts;
 		parts.reserve(m_children.size());
+
 		std::vector<std::pair<size_t, std::weak_ptr<element>>> foreign;
 		size_t next = 0;
+
 		for(const auto& child : m_children)
 		{
 			part p;
@@ -121,9 +128,11 @@ namespace yurba::html
 			p.definitions = svg_definitions(child);
 			serialize_svg_element(child, content, p.ids, get_document().get(), false);
 			p.end = content.size();
+
 			p.first = next;
 			number_svg(child, next, &foreign, nullptr);
 			p.last = next;
+
 			ids.insert(p.ids.begin(), p.ids.end());
 
 			// A child that changed in most of the recent serializations is one a script animates. One that changed
@@ -194,6 +203,7 @@ namespace yurba::html
 			{"stroke-dasharray", _stroke_dasharray_},
 			{"stroke-dashoffset", _stroke_dashoffset_},
 		};
+
 		for(const auto& attr : paint_attrs)
 		{
 			if(const char* str = get_attr(attr.first))
@@ -210,6 +220,8 @@ namespace yurba::html
 				m_style.add_property(_color_, str, "", false, get_document()->container());
 		}
 
+		m_viewbox_width = 0;
+		m_viewbox_height = 0;
 		if(const char* str = get_attr("viewbox"))
 		{
 			float values[4] = {};
@@ -228,7 +240,7 @@ namespace yurba::html
 				p = end;
 			}
 
-			if(count == 4 && values[2] > 0 && values[3] > 0)
+			if(count == 4 && values[2] > 0 && values[3] > 0 && std::isfinite(values[2]) && std::isfinite(values[3]))
 			{
 				m_viewbox_width = values[2];
 				m_viewbox_height = values[3];
@@ -264,11 +276,12 @@ namespace yurba::html
 
 		if(!has_width && ratio > 0 && has_height) width = height * ratio;
 		if(!has_height && ratio > 0 && width > 0) height = width / ratio;
+
 		if(width <= 0) width = 300;
 		if(height <= 0) height = 150;
 
-		sz.width = width;
-		sz.height = height;
+		sz.width = std::min(width, max_svg_length);
+		sz.height = std::min(height, max_svg_length);
 	}
 
 	bool el_svg::has_natural_ratio()
@@ -364,6 +377,7 @@ namespace yurba::html
 		{
 			// an empty group draws nothing: no image for it
 			if(g.changing && g.xml.starts_with("<g") && g.xml.rfind('<') == 0) continue;
+
 			bodies.push_back(shared + g.xml);
 		}
 
@@ -391,8 +405,10 @@ namespace yurba::html
 
 		std::vector<std::string> bodies;
 		std::vector<std::string> urls;
+
 		layer_bodies(width, height, bodies);
 		urls.reserve(bodies.size());
+
 		for(const auto& body : bodies)
 			urls.push_back(build_url(body, width, height, color, paint));
 
@@ -421,6 +437,7 @@ namespace yurba::html
 		std::string color_str = "rgba(" + std::to_string(color.red) + "," + std::to_string(color.green) + "," + std::to_string(color.blue) +
 		                        "," + format_number(color.alpha / 255.0f) + ")";
 		xml += " color=\"" + color_str + "\"";
+
 		if(!paint.empty())
 		{
 			// YurbaSVG may resolve the root's currentColor before its color attribute
@@ -500,6 +517,7 @@ namespace yurba::html
 		html_tag::draw(hdc, x, y, clip, ri);
 
 		position pos = ri->pos();
+
 		// The image is made for the box's own size. The size between the rounded edges depends on where this draw
 		// puts the box: with a fractional offset a 1016.5 px box is 1016 px wide in one tile and 1017 px in the next,
 		// and each was a new image, parsed and rasterized again (100 ms a frame for a grid behind a playing video).
@@ -551,6 +569,7 @@ namespace yurba::html
 		{
 			for(; next < foreign && svg_ri->foreigns()[next].index < s.lo; next++)
 				svg_ri->draw_foreign(hdc, next, ox, oy);
+
 			if(s.draws) container->draw_svg(hdc, s.picture, layer);
 		}
 
@@ -593,11 +612,11 @@ namespace yurba::html
 				start++;
 
 			if(xml.compare(start, 6, "&quot;") == 0) start += 6;
+
 			if(start < xml.size() && xml[start] == '#')
 			{
 				add(start + 1, "'\")& ");
 			}
 		}
 	}
-
 } // namespace yurba::html

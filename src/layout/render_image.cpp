@@ -17,6 +17,7 @@ namespace
 static void fit_limits(yurba::html::pixel_t& w, yurba::html::pixel_t& h, const size_limits& limits)
 {
 	using namespace yurba::html;
+
 	const auto& [min_w, max_w, min_h, max_h] = limits;
 
 	// CSS 2.2 §10.4 constraint table
@@ -125,6 +126,7 @@ yurba::html::rendered_width yurba::html::render_item_image::_render(pixel_t x, p
 	// a replaced box's auto width is its natural one, not the width it would fill
 	const bool has_h = definite(self_size.height) && (has_w || !css().get_height().is_predefined() ||
 	                                                  (containing_block_size.size_mode & cbc::size_mode_exact_height) != 0);
+
 	const bool natural = sz.width > 0_px && sz.height > 0_px && src_el()->has_natural_ratio();
 	const bool use_css = css_ratio > 0 && !(css().aspect_ratio_auto() && natural);
 	float ratio = use_css ? css_ratio : natural ? (float) sz.width / (float) sz.height : 0;
@@ -159,6 +161,7 @@ yurba::html::rendered_width yurba::html::render_item_image::_render(pixel_t x, p
 
 	pixel_t w = has_w ? std::max(self_size.render_width.value, 0_px) : sz.width;
 	pixel_t h = has_h ? std::max(self_size.height.value - box_sizing_height(), 0_px) : sz.height;
+
 	if(has_w && has_h)
 	{
 		w = limit(w, min_w, max_w);
@@ -219,6 +222,7 @@ yurba::html::rendered_width yurba::html::render_item_image::_render(pixel_t x, p
 		}
 
 		m_pos.width = intrinsic_w;
+
 		if(!has_h) m_pos.height = limit(ratio > 0 && intrinsic_w > 0_px ? height_of(intrinsic_w) : sz.height, min_h, max_h);
 	}
 

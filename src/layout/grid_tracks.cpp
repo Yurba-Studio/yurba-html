@@ -43,6 +43,7 @@ namespace yurba::html::grid
 					{
 						if(tracks[i].is_flex()) return true;
 					}
+
 					return false;
 				}
 
@@ -147,6 +148,7 @@ namespace yurba::html::grid
 			{
 				float c = t.size.min.kind == track_breadth::k_max_content ? max_c : min_c;
 				if(t.size.min.kind == track_breadth::k_auto && !max_is_intrinsic(t) && t.limit < infinite) c = std::min(c, t.limit);
+
 				t.base = std::max(t.base, c);
 			}
 
@@ -167,6 +169,7 @@ namespace yurba::html::grid
 			float spanned_limit = spanned_base;
 			std::vector<int> intrinsic_min;
 			std::vector<int> intrinsic_max;
+
 			for(int i = s; i < s + span; i++)
 			{
 				spanned_base += tracks[i].base;
@@ -202,6 +205,7 @@ namespace yurba::html::grid
 				int span = span_of(it);
 				float sum = gap * static_cast<float>(span - 1);
 				std::vector<int> flex_tracks;
+
 				for(int i = s; i < s + span; i++)
 				{
 					sum += tracks[i].base;
@@ -238,6 +242,7 @@ namespace yurba::html::grid
 			if(avail_definite)
 			{
 				float free = avail - sum_base();
+
 				for(int iter = 0; free > 0.01f && iter < 10; iter++)
 				{
 					std::vector<track*> growable;
@@ -270,6 +275,7 @@ namespace yurba::html::grid
 			{
 				float leftover = avail - total_gaps;
 				float flex_sum = 0;
+
 				for(size_t i = 0; i < n; i++)
 				{
 					if(tracks[i].collapsed) continue;
@@ -281,6 +287,7 @@ namespace yurba::html::grid
 				}
 
 				fr = flex_sum > 0 ? std::max(0.0f, leftover) / std::max(flex_sum, 1.0f) : 0;
+
 				bool restart = false;
 				for(size_t i = 0; i < n; i++)
 				{
@@ -316,6 +323,7 @@ namespace yurba::html::grid
 				float max_c = contributions(*it).second;
 				float flex_sum = 0;
 				float fixed = gap * static_cast<float>(span_of(it) - 1);
+
 				for(int i = s; i < s + span_of(it); i++)
 				{
 					if(tracks[i].is_flex())
@@ -365,6 +373,7 @@ namespace yurba::html::grid
 		void track_sizer::stretch_auto_tracks()
 		{
 			float free = avail - sum_base();
+
 			if(free > 0)
 			{
 				std::vector<track*> auto_tracks;
@@ -403,6 +412,7 @@ namespace yurba::html::grid
 	{
 		float total = 0;
 		int visible = 0;
+
 		for(auto& t : tracks)
 		{
 			if(t.collapsed) continue;

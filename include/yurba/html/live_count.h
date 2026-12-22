@@ -1,4 +1,5 @@
 #pragma once
+
 #include <atomic>
 
 namespace yurba::html
@@ -12,6 +13,7 @@ namespace yurba::html
 		css_properties,
 		count_
 	};
+
 	// live objects of a kind: the sum of every thread's count
 	long live_total(live_kind kind);
 
@@ -34,6 +36,7 @@ namespace yurba::html
 			{
 				live_counts* c = t_live_counts;
 				if(!c) c = register_live_counts();
+
 				std::atomic<long>& n = c->n[(int) K];
 				n.store(n.load(std::memory_order_relaxed) + d, std::memory_order_relaxed);
 			}

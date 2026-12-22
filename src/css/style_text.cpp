@@ -41,6 +41,7 @@ namespace yurba::html
 				none_count++;
 				continue;
 			}
+
 			if(!type_found && parse_keyword(token, type, list_style_type_strings))
 			{
 				type_found = true;
@@ -129,6 +130,7 @@ namespace yurba::html
 		{
 			if(token.type == WHITESPACE) continue;
 			if(token.type != IDENT) return -1;
+
 			if(token.ident() == "blink")
 			{
 				if(blink) return -1;
@@ -138,6 +140,7 @@ namespace yurba::html
 
 			auto idx = css_values(style_text_decoration_line_strings).value_index(token.ident());
 			if(!idx.has_value()) return -1;
+
 			if(idx.value() == 0)
 			{
 				if(none) return -1;
@@ -171,6 +174,7 @@ namespace yurba::html
 
 				web_color c;
 				css_length l;
+
 				if(parse_color(token, c, container) ||
 				   (token.type == IDENT && (token.ident() == "currentcolor" || token.ident() == "auto")))
 					colors++;
@@ -191,10 +195,12 @@ namespace yurba::html
 		int line = text_decoration_line_none;
 		int style = text_decoration_style_solid;
 		css_token_vector line_tokens;
+
 		for(const auto& token : tokens)
 		{
 			web_color c;
 			css_length l;
+
 			if(parse_color(token, c, container))
 				color = c;
 			else if(token.ident() == "currentcolor")
@@ -301,6 +307,7 @@ namespace yurba::html
 	{
 		int collapse = -1;
 		int mode = -1;
+
 		if(value.size() == 1)
 		{
 			static const struct
@@ -328,6 +335,7 @@ namespace yurba::html
 			{
 				auto c = css_values(white_space_collapse_strings).value_index(tok.ident());
 				auto m = css_values(text_wrap_mode_strings).value_index(tok.ident());
+
 				if(c && collapse < 0)
 					collapse = *c;
 				else if(m && mode < 0)
@@ -353,6 +361,7 @@ namespace yurba::html
 	{
 		int mode = -1;
 		int wrap_style = -1;
+
 		if(value.empty() || value.size() > (name == _text_wrap_ ? 2u : 1u)) return;
 
 		for(const auto& tok : value)
@@ -370,6 +379,7 @@ namespace yurba::html
 			         : id == "pretty"  ? text_wrap_pretty
 			         : id == "stable"  ? text_wrap_stable
 			                           : -1;
+
 			if(st < 0 || wrap_style >= 0)
 			{
 				mode = wrap_style = -2;
@@ -380,6 +390,7 @@ namespace yurba::html
 		}
 
 		if(mode == -2) return;
+
 		if(name == _text_wrap_) add_parsed_property(_text_wrap_mode_, property_value(mode < 0 ? 0 : mode, important));
 		if(name == _text_wrap_style_ || wrap_style >= 0 || mode >= 0)
 		{
@@ -466,6 +477,7 @@ namespace yurba::html
 			bool has_width = false;
 			bool has_color = false;
 			bool ok = !d.value.empty() && d.value.size() <= 2;
+
 			for(const auto& t : d.value)
 			{
 				if(!has_width && parse_border_width(t, width))
@@ -535,6 +547,7 @@ namespace yurba::html
 				std::string list;
 				for(const auto& tok : d.value)
 					list += tok.str() + '\x1f';
+
 				add_parsed_property(d.name, property_value(list, d.important));
 			}
 
@@ -599,6 +612,7 @@ namespace yurba::html
 		{
 			int bits = 0;
 			bool ok = !d.value.empty() && d.value.size() <= 2;
+
 			if(ok && d.value.size() == 1 && (d.ident == "auto" || d.ident == "from-font"))
 			{
 				bits = d.ident == "auto" ? 0 : 8;
@@ -608,6 +622,7 @@ namespace yurba::html
 				for(const auto& tok : d.value)
 				{
 					std::string t = tok.ident();
+
 					if(t == "under" && !(bits & 1))
 						bits |= 1;
 					else if((t == "left" || t == "right") && !(bits & 6))

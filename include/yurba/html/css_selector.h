@@ -392,6 +392,7 @@ namespace yurba::html
 			{
 				for(uint64_t x : w)
 					if(x) return false;
+
 				return true;
 			}
 
@@ -399,6 +400,7 @@ namespace yurba::html
 			{
 				for(int i = 0; i < 8; i++)
 					if((w[i] & need.w[i]) != need.w[i]) return false;
+
 				return true;
 			}
 	};
@@ -435,6 +437,7 @@ namespace yurba::html
 			{
 				for(string_id id : ids)
 					if(!may_have(id)) return false;
+
 				return true;
 			}
 	};
@@ -637,6 +640,7 @@ namespace yurba::html
 		{
 			return true;
 		}
+
 		return media_query()->is_used();
 	}
 
@@ -646,6 +650,7 @@ namespace yurba::html
 		{
 			return (v1.m_order > v2.m_order);
 		}
+
 		return (v1.m_specificity > v2.m_specificity);
 	}
 
@@ -655,6 +660,7 @@ namespace yurba::html
 		{
 			return (v1.m_order < v2.m_order);
 		}
+
 		return (v1.m_specificity < v2.m_specificity);
 	}
 

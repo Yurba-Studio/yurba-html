@@ -163,6 +163,7 @@ namespace yurba::html
 	{
 		for(auto& track : anim.tracks)
 			track.clear();
+
 		anim.custom_tracks.clear();
 		anim.written_tracks.clear();
 
@@ -199,6 +200,7 @@ namespace yurba::html
 				base.offset = 0;
 				track.insert(track.begin(), base);
 			}
+
 			if(track.back().offset < 1)
 			{
 				base.offset = 1;
@@ -252,6 +254,7 @@ namespace yurba::html
 			if(running != m_transitions.end())
 			{
 				if(values_equal(p, running->to, new_base[p])) continue;
+
 				if(!def)
 				{
 					m_transitions.erase(running);
@@ -315,6 +318,7 @@ namespace yurba::html
 				if(def.name.empty()) continue;
 
 				if(names_tree < 0) names_tree = keyframes_tree(el);
+
 				auto rule = el->get_document()->get_keyframes(def.name, names_tree);
 				if(!rule) continue;
 
@@ -326,7 +330,7 @@ namespace yurba::html
 					anim = std::move(*it);
 					m_animations.erase(it);
 
-					if(anim.start >= 0)
+					if(!std::isnan(anim.start))
 					{
 						if(def.paused && !anim.def.paused)
 						{
@@ -342,6 +346,7 @@ namespace yurba::html
 
 				anim.def = def;
 				anim.rule = rule;
+
 				compute_tracks(el, anim);
 				animations.push_back(std::move(anim));
 			}
@@ -411,6 +416,7 @@ namespace yurba::html
 			std::string ret;
 			for(const auto& t : tokens)
 				ret += t.get_repr(true);
+
 			return ret;
 		}
 	} // namespace
@@ -512,6 +518,7 @@ namespace yurba::html
 		{
 			if(tr.start < 0) tr.start = now;
 		}
+
 		for(auto& tr : m_custom_transitions)
 		{
 			if(tr.start < 0) tr.start = now;
@@ -519,7 +526,7 @@ namespace yurba::html
 
 		for(auto& anim : m_animations)
 		{
-			if(anim.start < 0)
+			if(std::isnan(anim.start))
 			{
 				anim.start = now;
 				if(anim.def.paused) anim.pause_time = now;
@@ -531,6 +538,7 @@ namespace yurba::html
 	                                         anim_value& out) const
 	{
 		const auto& track = anim.tracks[prop];
+
 		double progress;
 		if(!animation_progress(anim, now, progress)) return false;
 
@@ -573,7 +581,7 @@ namespace yurba::html
 
 		const auto& def = anim.def;
 		double duration = def.duration;
-		double time = anim.start < 0 ? 0 : (anim.pause_time >= 0 ? anim.pause_time : now) - anim.start;
+		double time = std::isnan(anim.start) ? 0 : (anim.pause_time >= 0 ? anim.pause_time : now) - anim.start;
 		double elapsed = time - def.delay;
 		double active = def.duration > 0 && def.iterations > 0 ? def.duration * def.iterations : 0;
 		double iterations = def.iterations;
@@ -710,6 +718,7 @@ namespace yurba::html
 		{
 			animation_event ev;
 			string_id tag = el->tag();
+
 			if(tag == __tag_before_)
 			{
 				ev.pseudo = "::before";
@@ -730,7 +739,6 @@ namespace yurba::html
 				doc->add_animation_event(std::move(ev));
 			}
 		}
-
 	} // namespace animation_detail
 
 	void element_animations::apply_custom(html_tag* el, double now)
@@ -779,11 +787,13 @@ namespace yurba::html
 				tr.run_sent = true;
 				add_animation_event(el, "transitionrun", _s(tr.name), 0);
 			}
+
 			if(!tr.start_sent && tr.start >= 0 && t >= 0)
 			{
 				tr.start_sent = true;
 				add_animation_event(el, "transitionstart", _s(tr.name), 0);
 			}
+
 			if(t >= tr.duration && tr.start >= 0)
 			{
 				tr.finished = true;
@@ -830,7 +840,7 @@ namespace yurba::html
 		for(auto& anim : m_animations)
 		{
 			// Scroll-driven animations have no time-based events.
-			if(anim.start < 0 || anim.def.name.empty() || anim.def.scroll_driven()) continue;
+			if(std::isnan(anim.start) || anim.def.name.empty() || anim.def.scroll_driven()) continue;
 
 			double time = (anim.pause_time >= 0 ? anim.pause_time : now) - anim.start;
 			double elapsed = time - anim.def.delay;
@@ -889,11 +899,13 @@ namespace yurba::html
 				tr.run_sent = true;
 				add_animation_event(el, "transitionrun", transition_property_name(tr.property), 0);
 			}
+
 			if(!tr.start_sent && tr.start >= 0 && t >= 0)
 			{
 				tr.start_sent = true;
 				add_animation_event(el, "transitionstart", transition_property_name(tr.property), 0);
 			}
+
 			if(t >= tr.duration && tr.start >= 0)
 			{
 				tr.finished = true;
@@ -979,6 +991,7 @@ namespace yurba::html
 		for(auto& anim : m_animations)
 		{
 			if(anim.script_id || anim.def.name != name) continue;
+
 			if(!finish)
 			{
 				anim.cancelled = true;
@@ -1004,9 +1017,11 @@ namespace yurba::html
 		for(const auto& anim : m_animations)
 		{
 			if(anim.script_id) continue;
+
 			// Scroll-driven animations change on scroll, not with time.
 			if(anim.def.scroll_driven()) continue;
-			if(anim.start < 0) return true;
+
+			if(std::isnan(anim.start)) return true;
 			if(anim.pause_time >= 0) continue;
 
 			const auto& def = anim.def;
@@ -1034,7 +1049,7 @@ namespace yurba::html
 			i.paused = anim.pause_time >= 0 || anim.def.paused;
 
 			double active = anim.def.duration > 0 && anim.def.iterations > 0 ? anim.def.duration * anim.def.iterations : 0;
-			i.finished = !anim.def.scroll_driven() && anim.start >= 0 && !i.paused && now - anim.start >= anim.def.delay + active;
+			i.finished = !anim.def.scroll_driven() && !std::isnan(anim.start) && !i.paused && now - anim.start >= anim.def.delay + active;
 
 			out.push_back(i);
 		}
@@ -1044,7 +1059,7 @@ namespace yurba::html
 			info i;
 			i.transition = true;
 			i.name = transition_property_name(tr.property);
-			i.start = tr.start;
+			i.start = tr.start < 0 ? NAN : tr.start;
 			i.duration = tr.duration;
 			i.delay = tr.delay;
 			i.finished = tr.finished;
@@ -1057,7 +1072,7 @@ namespace yurba::html
 			info i;
 			i.transition = true;
 			i.name = _s(tr.name);
-			i.start = tr.start;
+			i.start = tr.start < 0 ? NAN : tr.start;
 			i.duration = tr.duration;
 			i.delay = tr.delay;
 			i.finished = tr.finished;

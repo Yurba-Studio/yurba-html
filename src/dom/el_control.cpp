@@ -38,8 +38,14 @@ namespace yurba::html
 	bool el_control::is_checkable() const
 	{
 		if(m_tag != _input_) return false;
+
 		std::string t = type();
 		return t == "checkbox" || t == "radio";
+	}
+
+	bool el_control::is_mixed() const
+	{
+		return type() == "checkbox" && has_pseudo_class(_indeterminate_);
 	}
 
 	bool el_control::is_select() const
@@ -50,6 +56,7 @@ namespace yurba::html
 	bool el_control::is_submit() const
 	{
 		if(m_tag != _input_) return false;
+
 		std::string t = type();
 		return t == "submit" || t == "image";
 	}
@@ -125,6 +132,7 @@ namespace yurba::html
 	void el_control::parse_attributes()
 	{
 		html_tag::parse_attributes();
+
 		if(!m_value_dirty && m_tag == _input_)
 		{
 			m_value = get_attr("value", "");
@@ -209,7 +217,9 @@ namespace yurba::html
 		char* end = nullptr;
 		double v = std::strtod(m_value.c_str(), &end);
 		if(m_value.empty() || end == m_value.c_str() || !std::isfinite(v)) v = min + (max - min) / 2;
+
 		v = std::max(min, std::min(max, v));
+
 		if(step > 0)
 		{
 			v = min + std::round((v - min) / step) * step;
@@ -262,6 +272,7 @@ namespace yurba::html
 		std::snprintf(text, sizeof(text), "%.15g", value);
 		m_value = text;
 		m_value_dirty = true;
+
 		sanitize_range();
 		if(m_value == old) return false;
 
@@ -312,6 +323,7 @@ namespace yurba::html
 
 		double value = std::strtod(m_value.c_str(), nullptr);
 		double delta = step > 0 ? step : (max - min) / 100;
+
 		switch(key)
 		{
 		case key_left:
@@ -393,6 +405,7 @@ namespace yurba::html
 	void el_control::notify(const char* type)
 	{
 		if(!strcmp(type, "change")) mark_user_changed();
+
 		auto doc = get_document();
 		if(doc && doc->container()) doc->container()->on_control_event(shared_from_this(), type);
 	}
@@ -472,6 +485,7 @@ namespace yurba::html
 						  auto el = kept.lock();
 						  return !el || el == option;
 					  });
+
 		if(on) m_default_selected.push_back(option);
 		return true;
 	}
@@ -480,6 +494,7 @@ namespace yurba::html
 	{
 		auto doc = get_document();
 		keep_default();
+
 		if(checked)
 		{
 			for(const auto& el : checked_group_radios(this))
@@ -512,6 +527,7 @@ namespace yurba::html
 	{
 		activation state;
 		state.was_checked = checked();
+
 		auto others = checked_group_radios(this);
 		if(!others.empty()) state.was_radio = others.back();
 
@@ -579,7 +595,16 @@ namespace yurba::html
 		}
 
 		if(found >= 0 || multiple) return found;
-		return enabled;
+		return none_chosen() ? -1 : enabled;
+	}
+
+	void el_control::choose_none(bool none)
+	{
+		const size_t of = none ? options().size() : 0;
+		if(of == m_none_of) return;
+
+		m_none_of = of;
+		if(none && initialized()) rebuild_text();
 	}
 
 	std::string el_control::option_label(const std::shared_ptr<element>& option)
@@ -624,6 +649,7 @@ namespace yurba::html
 			bool selected = i == index;
 			bool was = option->get_attr("selected") != nullptr;
 			if(selected && was) same = true;
+
 			if(selected != was)
 			{
 				if(selected)
@@ -637,7 +663,9 @@ namespace yurba::html
 			i++;
 		}
 
+		m_none_of = 0;
 		rebuild_text();
+
 		if(notify_scripts && !same)
 		{
 			notify("input");
@@ -691,6 +719,7 @@ namespace yurba::html
 
 		// ::placeholder rules match through the field's own styles
 		if(find_placeholder()) doc->restyle(shared_from_this());
+
 		if(m_scroll != 0_px)
 		{
 			if(auto tag = std::dynamic_pointer_cast<html_tag>(text_box()))
@@ -781,6 +810,7 @@ namespace yurba::html
 
 			m_default_kept = false;
 			m_default_selected.clear();
+			m_none_of = 0;
 			if(initialized()) rebuild_text();
 			return;
 		}
@@ -806,6 +836,7 @@ namespace yurba::html
 	void el_control::draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const std::shared_ptr<render_item>& ri)
 	{
 		html_tag::draw(hdc, x, y, clip, ri);
+
 		if(is_range() && css().get_appearance() != appearance_none && !get_document()->text_mask_mode())
 		{
 			auto* container = get_document()->container();
@@ -824,6 +855,7 @@ namespace yurba::html
 				layer.border_radius.top_left_x = layer.border_radius.top_left_y = layer.border_radius.top_right_x =
 					layer.border_radius.top_right_y = layer.border_radius.bottom_left_x = layer.border_radius.bottom_left_y =
 						layer.border_radius.bottom_right_x = layer.border_radius.bottom_right_y = radius;
+
 				container->draw_solid_fill(hdc, layer, color);
 			};
 
@@ -838,7 +870,7 @@ namespace yurba::html
 			return;
 		}
 
-		if(!is_checkable() || !checked() || css().get_appearance() == appearance_none) return;
+		if(!is_checkable() || (!checked() && !is_mixed()) || css().get_appearance() == appearance_none) return;
 		if(get_document()->text_mask_mode()) return;
 
 		auto* container = get_document()->container();
@@ -862,8 +894,18 @@ namespace yurba::html
 			return;
 		}
 
-		// checkmark: right and bottom borders of a 3x7 box rotated 45 degrees
 		float k = (float) std::min(box.width, box.height) / 11.0f;
+		if(is_mixed())
+		{
+			background_layer dash;
+			dash.border_box = dash.clip_box = dash.origin_box =
+				position(box.x + pixel_t(2 * k), box.y + (box.height - pixel_t(2 * k)) / 2_px, box.width - pixel_t(4 * k), pixel_t(2 * k));
+
+			container->draw_solid_fill(hdc, dash, white);
+			return;
+		}
+
+		// checkmark: right and bottom borders of a 3x7 box rotated 45 degrees
 		position mark(box.x + (box.width - pixel_t(5 * k)) / 2_px, box.y, pixel_t(5 * k), pixel_t(9 * k));
 
 		borders b;
@@ -886,12 +928,13 @@ namespace yurba::html
 		html_tag::compute_styles(recursive);
 		fit_field_width();
 		fit_rows_height();
+
 		if(is_text_field() && css().get_overflow() == overflow_visible) css_w().clip_text_field(m_tag == _textarea_);
 
 		// appearance: auto ignores author background, border and padding
 		if(is_checkable() && css().get_appearance() != appearance_none)
 		{
-			bool on = checked();
+			bool on = checked() || is_mixed();
 			bool off = disabled();
 			web_color accent = css().get_accent_color();
 			if(accent.alpha == 0) accent = web_color(0x00, 0x75, 0xff);

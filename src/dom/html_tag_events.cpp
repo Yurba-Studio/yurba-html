@@ -41,6 +41,7 @@ namespace yurba::html
 			{
 				ret = true;
 			}
+
 			if(el->set_pseudo_class(_active_, false))
 			{
 				ret = true;
@@ -100,23 +101,29 @@ namespace yurba::html
 
 		std::string type = lowcase(button.get_attr("type", "submit"));
 
+		// as el_control::form: the form attribute wins, an unknown id means no form
 		element::ptr form;
-		for(auto el = button.parent(); el; el = el->parent())
+		if(const char* id = button.get_attr("form"))
 		{
-			if(el->tag() == _form_)
+			if(doc->root())
 			{
-				form = el;
-				break;
+				for(const auto& f : doc->root()->select_all("form"))
+				{
+					if(f->get_attr("id") && !strcmp(f->get_attr("id"), id))
+					{
+						form = f;
+						break;
+					}
+				}
 			}
 		}
-
-		if(!form && button.get_attr("form") && doc->root())
+		else
 		{
-			for(const auto& f : doc->root()->select_all("form"))
+			for(auto el = button.parent(); el; el = el->parent())
 			{
-				if(f->get_attr("id") && !strcmp(f->get_attr("id"), button.get_attr("form")))
+				if(el->tag() == _form_)
 				{
-					form = f;
+					form = el;
 					break;
 				}
 			}
@@ -128,9 +135,22 @@ namespace yurba::html
 			doc->request_submit(form, button.shared_from_this());
 	}
 
+	// The labels passing a click to their controls. A control inside its label with no action of its own (<output>,
+	// <progress>, <meter>) sends the click up to the label again.
+	static thread_local std::vector<const html_tag*> t_clicked_labels;
+
+	struct label_click_scope
+	{
+			explicit label_click_scope(const html_tag* label) { t_clicked_labels.push_back(label); }
+
+			~label_click_scope() { t_clicked_labels.pop_back(); }
+	};
+
 	// false: no control to pass the click to
 	static bool click_label(html_tag& label, const document::ptr& doc)
 	{
+		if(std::find(t_clicked_labels.begin(), t_clicked_labels.end(), &label) != t_clicked_labels.end()) return false;
+
 		auto labelable = [](const element::ptr& el)
 		{
 			string_id tag = el->tag();
@@ -165,6 +185,8 @@ namespace yurba::html
 
 		if(control)
 		{
+			const label_click_scope scope(&label);
+
 			if(auto ctl = dynamic_cast<el_control*>(control.get()))
 			{
 				if(ctl->focusable())
@@ -212,6 +234,7 @@ namespace yurba::html
 				}
 
 				doc->attribute_changed(details, "open", "", "");
+
 				if(doc->container()) doc->container()->on_control_event(details, "toggle");
 				return true;
 			}
@@ -223,6 +246,7 @@ namespace yurba::html
 	void html::html_tag::on_click()
 	{
 		auto doc = get_document();
+
 		if(m_tag == _button_)
 		{
 			click_button(*this, doc);
@@ -319,5 +343,4 @@ namespace yurba::html
 
 		return false;
 	}
-
 } // namespace yurba::html

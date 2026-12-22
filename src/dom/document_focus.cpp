@@ -171,6 +171,7 @@ namespace yurba::html
 			{
 				// an <iframe>: its frame gets it now, between this document's blur and focus
 				if(target && is_frame_owner(target) && m_container) m_container->on_focus_frame(target);
+
 				if(target)
 				{
 					// a handler may also have taken the target away
@@ -189,6 +190,7 @@ namespace yurba::html
 				if(target)
 				{
 					if(auto ctl = as_control(target)) ctl->remember_change_base();
+
 					if(!is_frame_owner(target))
 					{
 						target->set_pseudo_class(_focus_, true);
@@ -219,6 +221,7 @@ namespace yurba::html
 	{
 		std::erase_if(m_popover_invokers,
 		              [&](const auto& e) { return e.first.expired() || e.second.expired() || e.first.lock() == popover; });
+
 		if(invoker) m_popover_invokers.emplace_back(popover, invoker);
 	}
 
@@ -244,11 +247,13 @@ namespace yurba::html
 		element::ptr after_start;
 		bool started = false;
 		std::unordered_map<const element*, int> tree_order;
+
 		std::function<void(const element::ptr&)> walk = [&](const element::ptr& el)
 		{
 			if(el->is_text() || el->is_comment()) return;
 
 			if(!m_popover_invokers.empty()) tree_order.emplace(el.get(), (int) tree_order.size());
+
 			if(el == start)
 			{
 				started = true;
@@ -332,6 +337,7 @@ namespace yurba::html
 		}
 
 		bool ret = set_focus(target, true, redraw_box);
+
 		if(auto ctl = as_control(target))
 		{
 			if(ctl->is_text_field())
@@ -354,10 +360,12 @@ namespace yurba::html
 			return true;
 		}
 
-		auto ctl = as_control(m_focused);
+		// kept: the edits below run event handlers, which can move the focus and remove the field
+		const element::ptr focused = m_focused;
+		auto ctl = as_control(focused);
 		if(ctl && ctl->is_range() && ctl->on_key(key, ctrl, shift))
 		{
-			redraw_slider(m_focused, redraw_box);
+			redraw_slider(focused, redraw_box);
 			return true;
 		}
 
@@ -383,6 +391,7 @@ namespace yurba::html
 			{
 				m_caret_visible = true;
 				if(!before.empty()) redraw_box(before);
+
 				ctl->scroll_to_caret();
 				position after = caret_box();
 				if(!after.empty()) redraw_box(after);
@@ -414,8 +423,10 @@ namespace yurba::html
 		return false;
 	}
 
-	void document::click_element(const element::ptr& el)
+	void document::click_element(const element::ptr& clicked)
 	{
+		// kept: clicked may be m_focused, which the click handlers can change
+		const element::ptr el = clicked;
 		if(!el) return;
 
 		// clicks on a control's internal parts go to the control
@@ -444,7 +455,8 @@ namespace yurba::html
 	{
 		if(!m_root || !m_root_render || !m_focused) return false;
 
-		auto ctl = as_control(m_focused);
+		const element::ptr focused = m_focused; // kept, as in on_key_down
+		auto ctl = as_control(focused);
 		if(ctl)
 		{
 			position before = caret_box();
@@ -452,6 +464,7 @@ namespace yurba::html
 			{
 				m_caret_visible = true;
 				if(!before.empty()) redraw_box(before);
+
 				ctl->scroll_to_caret();
 				position after = caret_box();
 				if(!after.empty()) redraw_box(after);
@@ -474,7 +487,8 @@ namespace yurba::html
 	{
 		if(!m_root || !m_root_render || !m_focused) return false;
 
-		auto ctl = as_control(m_focused);
+		const element::ptr focused = m_focused; // kept, as in on_key_down
+		auto ctl = as_control(focused);
 		if(!ctl) return false;
 
 		position before = caret_box();
@@ -482,6 +496,7 @@ namespace yurba::html
 
 		m_caret_visible = true;
 		if(!before.empty()) redraw_box(before);
+
 		ctl->scroll_to_caret();
 		position after = caret_box();
 		if(!after.empty()) redraw_box(after);
@@ -491,6 +506,7 @@ namespace yurba::html
 	bool document::has_caret() const
 	{
 		if(editing()) return m_selection.start_el && m_selection.start_el == m_selection.end_el && m_selection.start == m_selection.end;
+
 		auto ctl = as_control(m_focused);
 		return ctl && ctl->is_text_field();
 	}
@@ -651,6 +667,7 @@ namespace yurba::html
 			bool multiple = el->get_attr("multiple") != nullptr;
 			int index = 0;
 			int selected = ctl->selected_index();
+
 			for(const auto& option : ctl->options())
 			{
 				bool on = multiple ? option->get_attr("selected") != nullptr : index == selected;
@@ -705,22 +722,47 @@ namespace yurba::html
 		}
 	}
 
-	static void collect_fields(const element::ptr& el, const element::ptr& submitter,
-	                           std::vector<std::pair<std::string, std::string>>& data)
+	// Calls func for the controls form owns, in tree order: those inside it, and those anywhere that name it in their
+	// form attribute, which wins over the form around them (el_control::form)
+	static void for_each_control(const element::ptr& form, const std::function<void(const element::ptr&)>& func)
 	{
-		if(el->is_text() || el->is_comment()) return;
+		element::ptr top = form;
+		while(auto p = top->parent())
+			top = p;
 
-		string_id tag = el->tag();
-		if(tag == _input_ || tag == _textarea_ || tag == _select_ || tag == _button_)
+		// an id names the first form that has it
+		const char* id = form->get_attr("id");
+		bool named = false;
+		if(id && *id)
 		{
-			const char* name = el->get_attr("name");
-			auto ctl = as_control(el);
-			bool disabled = ctl ? ctl->disabled() : el->get_attr("disabled") != nullptr;
-			if(name && *name && !disabled) add_field(el, name, ctl, submitter, data);
+			for(const auto& f : top->select_all("form"))
+			{
+				const char* other = f->get_attr("id");
+				if(!other || strcmp(other, id) != 0) continue;
+
+				named = f == form;
+				break;
+			}
 		}
 
-		for(const auto& child : el->children())
-			collect_fields(child, submitter, data);
+		std::function<void(const element::ptr&, bool)> walk = [&](const element::ptr& el, bool inside)
+		{
+			if(el->is_text() || el->is_comment()) return;
+
+			const string_id tag = el->tag();
+			if(tag == _form_) inside = el == form;
+
+			if(tag == _input_ || tag == _textarea_ || tag == _select_ || tag == _button_)
+			{
+				const char* owner = el->get_attr("form");
+				if(owner ? named && !strcmp(owner, id) : inside) func(el);
+			}
+
+			for(const auto& child : el->children())
+				walk(child, inside);
+		};
+
+		walk(named ? top : form, false);
 	}
 
 	static std::string multipart_body(const std::vector<std::pair<std::string, std::string>>& data, const std::string& boundary)
@@ -759,14 +801,14 @@ namespace yurba::html
 		if(!form || form->tag() != _form_) return;
 
 		std::vector<std::pair<std::string, std::string>> data;
-		collect_fields(form, submitter, data);
-		if(submitter && submitter->get_attr("name") && !submitter->is_ancestor(form))
-		{
-			if(!as_control(submitter) || !as_control(submitter)->disabled())
-			{
-				data.emplace_back(submitter->get_attr("name"), submitter->get_attr("value", ""));
-			}
-		}
+		for_each_control(form,
+		                 [&](const element::ptr& el)
+		                 {
+							 const char* name = el->get_attr("name");
+							 auto ctl = as_control(el);
+							 const bool disabled = ctl ? ctl->disabled() : el->get_attr("disabled") != nullptr;
+							 if(name && *name && !disabled) add_field(el, name, ctl, submitter, data);
+						 });
 
 		auto attr = [&](const char* button_attr, const char* form_attr, const char* def) -> std::string
 		{
@@ -778,6 +820,7 @@ namespace yurba::html
 		std::string method = lowcase(attr("formmethod", "method", "get"));
 		std::string action = attr("formaction", "action", "");
 		std::string enctype = lowcase(attr("formenctype", "enctype", "application/x-www-form-urlencoded"));
+
 		if(method != "post") method = "get";
 		trim(action);
 
@@ -817,14 +860,14 @@ namespace yurba::html
 	{
 		if(!form) return;
 
-		std::function<void(const element::ptr&)> walk = [&](const element::ptr& el)
+		// all first: a reset rebuilds the texts inside the controls
+		elements_list controls;
+		for_each_control(form, [&](const element::ptr& el) { controls.push_back(el); });
+
+		for(const auto& el : controls)
 		{
 			if(auto ctl = as_control(el)) ctl->reset();
-			for(const auto& child : el->children())
-				walk(child);
-		};
-
-		walk(form);
+		}
 	}
 
 	void document::select_option(const element::ptr& select, int index)

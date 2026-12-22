@@ -76,6 +76,7 @@ namespace yurba::html
 		}
 
 		if(m_sheet_records.erase(sheet)) note_sheet("removed", sheet, 0, 0, 0, false);
+
 		const size_t sheets_before = m_css.size();
 		std::erase_if(m_css, [sheet](const css_text& c) { return c.sheet == sheet; });
 
@@ -93,6 +94,7 @@ namespace yurba::html
 
 		css_selector::vector removed;
 		m_styles.remove_sheet(sheet, removed);
+
 		if(m_styles.take_layers_changed())
 		{
 			m_restyle_all = true;
@@ -154,7 +156,8 @@ namespace yurba::html
 		// 1: a comes before b in tree order, 0: after, -1: not in one tree
 		int tree_precedes(const element* a, const element* b)
 		{
-			std::vector<const element*> pa, pb;
+			std::vector<const element*> pa;
+			std::vector<const element*> pb;
 			for(const element* e = a; e; e = e->parent().get())
 				pa.push_back(e);
 			for(const element* e = b; e; e = e->parent().get())
@@ -253,6 +256,7 @@ namespace yurba::html
 				auto it = follows.find(sel->m_sheet);
 				if(it == follows.end())
 					it = follows.emplace(sel->m_sheet, sel->m_sheet != sheet && sheet_follows(owner.get(), sel->m_sheet)).first;
+
 				if(it->second)
 				{
 					any_later = true;
@@ -297,6 +301,7 @@ namespace yurba::html
 	const std::vector<std::shared_ptr<css_selector>>& document::scrollbar_selectors() const
 	{
 		const auto& all = m_styles.selectors();
+
 		if(m_styles.version() != m_sb_selectors_count)
 		{
 			m_sb_selectors.clear();
@@ -321,6 +326,7 @@ namespace yurba::html
 	const std::vector<std::shared_ptr<css_selector>>& document::selection_selectors() const
 	{
 		const auto& all = m_styles.selectors();
+
 		if(m_styles.version() != m_selection_selectors_count)
 		{
 			static const string_id selection = _id("selection");
@@ -499,6 +505,7 @@ namespace yurba::html
 				{
 					if(m_css[i].sheet == sheet || !m_css[i].sheet || m_css[i].scope != scope || !sheet_follows(owner.get(), m_css[i].sheet))
 						continue;
+
 					at = static_cast<int>(i);
 					break;
 				}
@@ -513,12 +520,14 @@ namespace yurba::html
 	{
 		// parsing doesn't touch the document, so large sheets go to the pool
 		auto& css = m_css.back();
+
 		static const bool no_sharing = getenv("YURBA_HTML_NO_SHEET_SHARING") != nullptr;
 
 		// copies the preload scanner started: the text went to the cache, so it was checked and hashed then
 		// (YouTube's 3.2 MB sheet: the checks, the hash and a copy took 10 ms of the first layout)
 		std::shared_ptr<sheet_clone> pre;
 		if(!no_sharing && css.text.size() > 4096) pre = claim_preclone(css.text, css.baseurl, css.media, m_mode);
+
 		if(!no_sharing && css.text.size() > 256 && (pre || only_rule_sheet(css.text)))
 		{
 			const uint64_t h = pre ? pre->cached->hash : std::hash<std::string>()(css.text);
@@ -661,6 +670,7 @@ namespace yurba::html
 
 		text_hash = std::hash<std::string>()(css.text);
 		auto range = doc.m_shared_sheets.equal_range(text_hash);
+
 		for(auto it = range.first; it != range.second; ++it)
 		{
 			const shared_sheet& shared = it->second;
@@ -864,6 +874,7 @@ namespace yurba::html
 			}
 
 			log_rebuild("media", m_root);
+
 			m_root->refresh_styles();
 			m_root->compute_styles();
 			rebuild_render_tree();
@@ -934,6 +945,7 @@ namespace yurba::html
 		{
 			// pages that add and remove sheets over and over
 			if(m_media_lists.size() >= 2 * std::max<size_t>(256, m_media_lists_kept)) prune_media_lists();
+
 			m_media_lists.push_back(list);
 
 			// A sheet added after the first styling: its lists start unmatched (copies carry another document's

@@ -44,7 +44,7 @@ void yurba::html::flex_line::distribute_free_space_grow(pixel_t container_main_s
 	while(true)
 	{
 		// 4.b; factors are scaled by 1000
-		int sum_flex_grow_factor = 0;
+		int64_t sum_flex_grow_factor = 0;
 		pixel_t remaining_free_space = container_main_size;
 
 		for(auto& item : items)
@@ -62,7 +62,7 @@ void yurba::html::flex_line::distribute_free_space_grow(pixel_t container_main_s
 
 		if(sum_flex_grow_factor < 1000)
 		{
-			pixel_t adjusted_free_space = initial_free_space * pixel_t(sum_flex_grow_factor) / 1000_px;
+			pixel_t adjusted_free_space = initial_free_space * pixel_t(static_cast<int>(sum_flex_grow_factor)) / 1000_px;
 			if(adjusted_free_space < remaining_free_space)
 			{
 				remaining_free_space = adjusted_free_space;
@@ -81,15 +81,18 @@ void yurba::html::flex_line::distribute_free_space_grow(pixel_t container_main_s
 			// Blink: each item's share in LayoutUnits (1/64 px, rounded) out of what the ones before it left, so
 			// 1000px over three items is 333.328125, 333.34375, 333.328125
 			double left = remaining_free_space.value();
-			int left_grow = sum_flex_grow_factor;
+			int64_t left_grow = sum_flex_grow_factor;
+
 			for(auto& item : items)
 			{
 				if(item->frozen) continue;
 
-				double share = left_grow > 0 ? left * item->grow / left_grow : 0;
+				double share = left_grow > 0 ? left * static_cast<double>(item->grow) / static_cast<double>(left_grow) : 0;
 				share = std::round(share * 64) / 64;
+
 				left -= share;
 				left_grow -= item->grow;
+
 				item->main_size = item->base_size + pixel_t(static_cast<float>(share));
 			}
 		}
@@ -129,7 +132,7 @@ void yurba::html::flex_line::distribute_free_space_shrink(pixel_t container_main
 
 	while(true)
 	{
-		int sum_flex_shrink_factor = 0;
+		int64_t sum_flex_shrink_factor = 0;
 		pixel_t sum_scaled_flex_shrink_factor = 0_px;
 		pixel_t remaining_free_space = container_main_size;
 
@@ -149,7 +152,7 @@ void yurba::html::flex_line::distribute_free_space_shrink(pixel_t container_main
 
 		if(sum_flex_shrink_factor < 1000)
 		{
-			pixel_t adjusted_free_space = initial_free_space * pixel_t(sum_flex_shrink_factor) / 1000_px;
+			pixel_t adjusted_free_space = initial_free_space * pixel_t(static_cast<int>(sum_flex_shrink_factor)) / 1000_px;
 			if(adjusted_free_space > remaining_free_space)
 			{
 				remaining_free_space = adjusted_free_space;
@@ -167,6 +170,7 @@ void yurba::html::flex_line::distribute_free_space_shrink(pixel_t container_main
 			// in LayoutUnits, as the growing above
 			double left = remaining_free_space.value();
 			double left_factor = sum_scaled_flex_shrink_factor.value();
+
 			for(auto& item : items)
 			{
 				if(item->frozen) continue;
@@ -174,6 +178,7 @@ void yurba::html::flex_line::distribute_free_space_shrink(pixel_t container_main
 				double factor = item->scaled_flex_shrink_factor.value();
 				double share = left_factor != 0 ? left * factor / left_factor : 0;
 				share = std::round(share * 64) / 64;
+
 				left -= share;
 				left_factor -= factor;
 				item->main_size = item->base_size + pixel_t(static_cast<float>(share));
@@ -269,6 +274,7 @@ bool yurba::html::flex_line::distribute_main_auto_margins(pixel_t free_main_size
 			pixel_t add = free_main_size / count;
 			pixel_t given = 0_px;
 			def_value<pixel_t>* last = nullptr;
+
 			for(auto& item : items)
 			{
 				if(!item->auto_margin_main_start.is_default())
@@ -341,7 +347,7 @@ void yurba::html::flex_line::init_row(const containing_block_context& self_size,
 		}
 		else
 		{
-			max_cross_size = std::max(pixel_t(max_cross_size), pixel_t(self_size.max_height));
+			max_cross_size = std::min(pixel_t(max_cross_size), pixel_t(self_size.max_height));
 		}
 	}
 
@@ -386,6 +392,7 @@ void yurba::html::flex_line::init_row(const containing_block_context& self_size,
 			else
 			{
 				first_baseline.type(reverse_cross ? baseline::baseline_type_bottom : baseline::baseline_type_top);
+
 				pixel_t top = -item->el->get_first_baseline();
 				pixel_t bottom = top + item->el->height();
 
@@ -419,6 +426,7 @@ void yurba::html::flex_line::init_row(const containing_block_context& self_size,
 	cross_size =
 		std::max(first_baseline_bottom.value() - first_baseline_top.value(), last_baseline_bottom.value() - last_baseline_top.value());
 	cross_size = std::max(cross_size, non_baseline_height);
+
 	if(!multi_line && !max_cross_size.is_default() && cross_size > max_cross_size)
 	{
 		cross_size = max_cross_size;
@@ -444,7 +452,7 @@ void yurba::html::flex_line::init_column(const containing_block_context& self_si
 		}
 		else
 		{
-			max_cross_size = std::max(pixel_t(max_cross_size), pixel_t(self_size.max_width));
+			max_cross_size = std::min(pixel_t(max_cross_size), pixel_t(self_size.max_width));
 		}
 	}
 
@@ -457,6 +465,7 @@ void yurba::html::flex_line::init_column(const containing_block_context& self_si
 		// related videos out at 28 px and then again at the column's width on every pass.
 		const bool stretched =
 			stretch_cross && item->stretched_in_column() && item_width.is_predefined() && !render_item::is_content_keyword(item_width);
+
 		rendered_width rw = stretched ? rendered_width() : item->el->measure(0_px, 0_px, self_size, fmt_ctx, false);
 		pixel_t el_ret_width = rw.natural_width;
 
@@ -469,6 +478,7 @@ void yurba::html::flex_line::init_column(const containing_block_context& self_si
 		}
 
 		pixel_t css_width = el_ret_width - item->el->content_offset_width() + item->el->box_sizing_width();
+
 		if(stretched)
 		{
 			css_width = pixel_t(self_size.render_width) - item->el->content_offset_width() + item->el->box_sizing_width();
@@ -481,6 +491,7 @@ void yurba::html::flex_line::init_column(const containing_block_context& self_si
 				// the measure above gave wrapped-line sizes
 				pixel_t offset = item->el->content_offset_width() - item->el->box_sizing_width();
 				pixel_t avail = pixel_t(self_size.render_width) - offset;
+
 				auto mc = item->el->measure(
 					0_px, 0_px, self_size.new_width(self_size.render_width, containing_block_context::size_mode_content), fmt_ctx, false);
 
@@ -501,6 +512,7 @@ void yurba::html::flex_line::init_column(const containing_block_context& self_si
 		}
 
 		css_width = clamp_column_item_width(item->el, css_width, self_size);
+
 		auto item_cb =
 			self_size.item_width_height(css_width, item->main_size - item->el->content_offset_height() + item->el->box_sizing_height(),
 		                                containing_block_context::size_mode_exact_width | item->column_height_mode(self_size));
@@ -614,8 +626,8 @@ yurba::html::pixel_t yurba::html::flex_line::calculate_items_position(pixel_t co
 	}
 
 	pixel_t height = 0_px;
-
 	pixel_t distribute_step = 1_px;
+
 	for(auto& item : items)
 	{
 		main_pos += add_before_item;
@@ -627,7 +639,9 @@ yurba::html::pixel_t yurba::html::flex_line::calculate_items_position(pixel_t co
 		}
 
 		item->place(*this, main_pos, self_size, fmt_ctx);
+
 		main_pos += item->get_el_main_size() + add_after_item + main_gap;
+
 		if(add_after_item > 0_px && item_remainder > 0_px)
 		{
 			pixel_t step = std::min(distribute_step, item_remainder);

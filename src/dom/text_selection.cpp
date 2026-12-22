@@ -183,6 +183,7 @@ namespace yurba::html
 		std::vector<element::ptr> up_end;
 		for(auto e = range.start_el; e; e = e->parent())
 			up_start.push_back(e);
+
 		for(auto e = range.end_el; e; e = e->parent())
 			up_end.push_back(e);
 
@@ -313,6 +314,7 @@ namespace yurba::html
 				{
 					while(!out.empty() && out.back() == ' ')
 						out.pop_back();
+
 					out += '\n';
 				}
 				else if(run.pos.x > prev->pos.right() + 1 && !out.empty() && out.back() != ' ' && run.text[a] != ' ')
@@ -355,6 +357,7 @@ namespace yurba::html
 			for(const auto& weak : el->render_items())
 			{
 				auto ri = weak.lock();
+
 				pixel_t t;
 				pixel_t b;
 				if(ri && el_text::line_extent(ri.get(), t, b))
@@ -405,6 +408,7 @@ namespace yurba::html
 	{
 		std::vector<text_run> runs;
 		collect_runs(m_root, runs);
+
 		if(runs.empty()) return false;
 
 		text_range range;
@@ -436,6 +440,7 @@ namespace yurba::html
 
 				while(a > 0 && word(v[a - 1]))
 					a--;
+
 				while(b < v.size() && word(v[b]))
 					b++;
 
@@ -467,6 +472,7 @@ namespace yurba::html
 
 		size_t a;
 		size_t b;
+
 		word_at(text, offset, a, b);
 
 		text_range range;
@@ -502,6 +508,7 @@ namespace yurba::html
 		element::ptr block = el->parent();
 		while(block && block->parent() && is_one_of(block->css().get_display(), display_inline, display_inline_text, display_contents))
 			block = block->parent();
+
 		if(!block) return false;
 
 		std::vector<text_run> runs;
@@ -513,6 +520,7 @@ namespace yurba::html
 			{
 				if(e == block) return true;
 			}
+
 			return false;
 		};
 
@@ -591,6 +599,7 @@ namespace yurba::html
 
 				// read_utf8_char stops at a NUL byte
 				if(index == (int) at) index++;
+
 				if(ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
 				if(ch == ' ' && !text.empty() && text.back() == U' ') continue;
 
@@ -614,6 +623,7 @@ namespace yurba::html
 		{
 			if(ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
 			if(ch == ' ' && !qq.empty() && qq.back() == U' ') continue;
+
 			qq += ch;
 		}
 

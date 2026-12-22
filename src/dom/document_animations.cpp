@@ -95,6 +95,7 @@ namespace yurba::html
 			{
 				if(!roots_known) layer_roots_of(el.get(), roots);
 				roots_known = true;
+
 				redraw_box(box, roots);
 			};
 

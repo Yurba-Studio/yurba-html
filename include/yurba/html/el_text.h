@@ -69,6 +69,7 @@ namespace yurba::html
 			{
 				size_t at = offset;
 				if(joined_shown()) at = at >= 3 ? at - 3 : 0;
+
 				return std::min(at + (rare().m_first_letter.empty() ? 0 : rare().m_first_letter.size()), text().size());
 			}
 

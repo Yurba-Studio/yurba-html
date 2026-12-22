@@ -22,6 +22,7 @@ namespace yurba::html
 	void document::child_list_changed(const element::ptr& parent, const element::ptr& first, const element::ptr& last)
 	{
 		if(!m_finalized || !m_root || !parent) return;
+		if(m_counter_text) counters_changed();
 
 		static const bool off = getenv("YURBA_HTML_NO_STRUCTURE") != nullptr;
 		if(off) return;
@@ -179,6 +180,7 @@ namespace yurba::html
 
 		uint16_t f = flags_of(parent);
 		const auto& ch = parent->children();
+
 		if(next && (f & (html_tag::sf_children_adjacent | html_tag::sf_children_forward)))
 		{
 			bool all = (f & html_tag::sf_children_forward) != 0;
@@ -211,6 +213,7 @@ namespace yurba::html
 	{
 		uint16_t f = flags_of(parent);
 		const auto& ch = parent->children();
+
 		if(p.following && parent->parent())
 		{
 			const auto& sibs = parent->parent()->children();
@@ -294,6 +297,7 @@ namespace yurba::html
 
 		std::unordered_set<const element*> seen_subtree;
 		std::unordered_set<const element*> seen_self;
+
 		for(const auto& el : subtree)
 			seen_subtree.insert(el.get());
 
@@ -312,6 +316,7 @@ namespace yurba::html
 			element::ptr top = el;
 			while(top->parent())
 				top = top->parent();
+
 			return top == m_root;
 		};
 
@@ -360,6 +365,7 @@ namespace yurba::html
 	void document::queue_slotted(const element::ptr& el)
 	{
 		if(!m_finalized || !m_root || !el) return;
+
 		m_pending_slotted.push_back(el);
 		m_layout_dirty = true;
 	}
@@ -370,6 +376,7 @@ namespace yurba::html
 
 		auto slotted = std::move(m_pending_slotted);
 		m_pending_slotted.clear();
+
 		auto list = std::move(m_pending_inserts);
 		m_pending_inserts.clear();
 
@@ -570,6 +577,7 @@ namespace yurba::html
 		// the topmost display: none ancestor; none inside an <svg> (its picture is built from its elements' styles)
 		html_tag* top = nullptr;
 		element::ptr last = el;
+
 		if(dynamic_cast<el_svg*>(el.get())) return false;
 
 		for(auto p = el->parent(); p; p = p->parent())
@@ -653,6 +661,7 @@ namespace yurba::html
 		{
 			auto list = std::move(m_unhidden);
 			m_unhidden.clear();
+
 			for(const auto& w : list)
 			{
 				auto el = w.lock();
@@ -821,6 +830,7 @@ namespace yurba::html
 		};
 
 		static report at_exit;
+
 		(hit ? hits : misses)++;
 	}
 

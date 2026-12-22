@@ -53,6 +53,7 @@ namespace yurba::html::json
 			{
 				for(const auto& m : members)
 					if(m.first == key) return &m.second;
+
 				return nullptr;
 			}
 
@@ -172,6 +173,7 @@ namespace yurba::html::json
 								const char* back = p;
 								p += 2;
 								int lo = hex4();
+
 								if(lo >= 0xDC00 && lo <= 0xDFFF)
 									cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
 								else
@@ -318,6 +320,9 @@ namespace yurba::html::json
 
 					// from_chars takes no '+' sign
 					const char* start = p < end && *p == '+' ? p + 1 : p;
+					const char* digit = start < end && *start == '-' ? start + 1 : start;
+					if(digit == end || ((*digit < '0' || *digit > '9') && *digit != '.')) return false; // it takes "nan" and "inf" too
+
 					auto [stop, err] = std::from_chars(start, end, v.n);
 					if(err != std::errc() && err != std::errc::result_out_of_range) return false;
 
@@ -359,6 +364,7 @@ namespace yurba::html::json
 					char* nz = digits;
 					while(nz + 1 < last && *nz == '0')
 						nz++;
+
 					last = std::copy(nz, last, digits);
 				}
 			}
@@ -433,6 +439,7 @@ namespace yurba::html::json
 			bool ok = len > 0 && end - p >= len;
 			for(int i = 1; ok && i < len; i++)
 				ok = (p[i] & 0xC0) == 0x80;
+
 			if(ok && len == 3 && c == 0xE0 && p[1] < 0xA0) ok = false;
 			if(ok && len == 3 && c == 0xED && p[1] >= 0xA0) ok = false; // surrogates
 			if(ok && len == 4 && c == 0xF0 && p[1] < 0x90) ok = false;

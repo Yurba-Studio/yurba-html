@@ -8,7 +8,6 @@
 
 namespace yurba::html
 {
-
 	static std::vector<css_token_vector> split_by_slash(const css_token_vector& tokens)
 	{
 		std::vector<css_token_vector> parts(1);
@@ -31,6 +30,7 @@ namespace yurba::html
 	static bool is_grid_custom_ident(const css_token_vector& tokens)
 	{
 		if(tokens.size() != 1 || tokens[0].type != IDENT) return false;
+
 		std::string id = lowcase(tokens[0].name());
 		return id != "auto" && id != "span";
 	}
@@ -109,12 +109,14 @@ namespace yurba::html
 		scroll_state = 0;
 		bool sized = false;
 		bool normal = false;
+
 		for(const auto& tok : tokens)
 		{
 			if(tok.type == WHITESPACE) continue;
 
 			const std::string word = tok.ident();
 			auto index = css_values(container_type_strings).value_index(word);
+
 			if(word == "scroll-state" && !scroll_state)
 				scroll_state = 1;
 			else if(word == "normal" && !normal && !sized && !scroll_state)
@@ -150,6 +152,7 @@ namespace yurba::html
 		int numbers = 0;
 		int names = 0;
 		bool span = false;
+
 		for(size_t i = 0; i < tokens.size(); i++)
 		{
 			css_token& tok = tokens[i];
@@ -217,6 +220,7 @@ namespace yurba::html
 		}
 
 		break;
+
 		case _grid_area_:
 			if(parts.size() > 4) return;
 
@@ -246,8 +250,12 @@ namespace yurba::html
 		int i = 0;
 		css_length x;
 		css_length y;
-		property_value position(initial(), important), path(initial(), important), distance(initial(), important),
-			rotate(initial(), important), anchor(initial(), important);
+		property_value position(initial(), important);
+		property_value path(initial(), important);
+		property_value distance(initial(), important);
+		property_value rotate(initial(), important);
+		property_value anchor(initial(), important);
+
 		if(is_one_of(list[0].ident(), "auto", "normal"))
 		{
 			position = property_value(css_token_vector{list[0]}, important);
@@ -260,6 +268,7 @@ namespace yurba::html
 
 		css_token_vector path_tokens;
 		css_token_vector rotate_tokens;
+
 		while(i < n)
 		{
 			path_tokens.push_back(list[i]);
@@ -276,6 +285,7 @@ namespace yurba::html
 		{
 			path = property_value(path_tokens, important);
 			bool has_distance = false;
+
 			for(; i < n; i++)
 			{
 				css_length l;
@@ -296,6 +306,7 @@ namespace yurba::html
 		}
 
 		if(i < n) return;
+
 		if(parts.size() == 2)
 		{
 			int at = 0;
@@ -334,6 +345,7 @@ namespace yurba::html
 			css_token_vector rows;
 			css_token_vector areas;
 			const auto& row_part = parts[0];
+
 			for(size_t i = 0; i < row_part.size(); i++)
 			{
 				const auto& tok = row_part[i];
@@ -398,6 +410,7 @@ namespace yurba::html
 			const auto& flow_part = rows_flow ? parts[0] : parts[1];
 			int flow = rows_flow ? grid_auto_flow_row : grid_auto_flow_column;
 			css_token_vector auto_size;
+
 			for(const auto& tok : flow_part)
 			{
 				std::string id = tok.ident();
@@ -412,12 +425,14 @@ namespace yurba::html
 			}
 
 			if(auto_size.empty()) auto_size = grid_auto_tokens();
+
 			const auto& other = rows_flow ? parts[1] : parts[0];
 			bool other_ok = (other.size() == 1 && other[0].ident() == "none") || grid_tracks_valid(other, false);
 			if(!other_ok || !grid_tracks_valid(auto_size, true)) return;
 
 			add_parsed_property(_grid_auto_flow_, property_value(flow, important));
 			add_parsed_property(_grid_template_areas_, property_value(none, important));
+
 			if(rows_flow)
 			{
 				add_parsed_property(_grid_auto_rows_, property_value(auto_size, important));
@@ -483,6 +498,7 @@ namespace yurba::html
 		{
 			int flow = grid_auto_flow_row;
 			bool ok = d.value.size() <= 2;
+
 			for(const auto& tok : d.value)
 			{
 				std::string id = tok.ident();

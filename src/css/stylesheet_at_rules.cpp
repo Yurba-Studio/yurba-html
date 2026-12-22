@@ -148,6 +148,7 @@ namespace yurba::html
 					prefix = name.substr(0, 4);
 					name = name.substr(4);
 				}
+
 				if(name == "inline-size")
 				{
 					token = css_token(IDENT, prefix + "width");
@@ -183,6 +184,7 @@ namespace yurba::html
 	static bool parse_container_query(const css_token_vector& prelude, const std::shared_ptr<document>& doc, container_query& query)
 	{
 		css_token_vector tokens = prelude;
+
 		auto skip_whitespace_front = [&tokens]()
 		{
 			while(!tokens.empty() && tokens.front().type == WHITESPACE)
@@ -212,6 +214,7 @@ namespace yurba::html
 		{
 			return false;
 		}
+
 		if(has_style_query(tokens))
 		{
 			query.condition = parse_media_query_list(std::string("not all"), doc);
@@ -240,6 +243,8 @@ namespace yurba::html
 			}
 			else
 				replaced += selector[i++];
+
+			if(replaced.size() > css_max_expanded_selector) break;
 		}
 
 		return replaced;
@@ -252,9 +257,11 @@ namespace yurba::html
 		std::string end;
 		bool to = false;
 		bool bad = false;
+
 		for(const auto& tok : rule->prelude)
 		{
 			if(tok.type == WHITESPACE) continue;
+
 			if(tok.type == IDENT && lowcase(tok.name()) == "to" && !to)
 				to = true;
 			else if(tok.type == ROUND_BLOCK)
@@ -277,12 +284,19 @@ namespace yurba::html
 			start_sel = replaced == start ? outer_root + " " + start : replaced;
 		}
 
-		m_scope_root = ":where(" + start_sel + ")";
+		const std::string root = ":where(" + start_sel + ")";
+		const std::string end_sel = replace_scope(end, root);
+		if(start_sel.size() > css_max_expanded_selector || end_sel.size() > css_max_expanded_selector)
+		{
+			css_parse_error("@scope selector too long");
+			return;
+		}
 
-		const std::string end_sel = replace_scope(end, m_scope_root);
+		m_scope_root = root;
 		m_scope_limit = end.empty() ? std::string() : end_sel != end ? ":where(" + end_sel + ")" : m_scope_root + " :where(" + end + ")";
 
 		parse_css_stylesheet(rule->block.value, baseurl, doc, media, false);
+
 		m_scope_root = outer_root;
 		m_scope_limit = outer_limit;
 	}
@@ -325,6 +339,7 @@ namespace yurba::html
 	{
 		container_query query;
 		if(!parse_container_query(rule->prelude, doc, query)) return false;
+
 		if(doc)
 		{
 			doc->use_container_queries();
@@ -340,11 +355,18 @@ namespace yurba::html
 		return true;
 	}
 
+	// every outer layer is kept under its full name, so the memory grows with the square of the depth
+	static bool layer_depth_ok(const std::string& name)
+	{
+		return std::count(name.begin(), name.end(), '.') < css_max_nesting;
+	}
+
 	void css::parse_layer_rule(const raw_rule::ptr& rule, const std::string& baseurl, const std::shared_ptr<document>& doc,
 	                           const media_query_list_list::ptr& media)
 	{
 		std::vector<std::string> names;
 		std::string name;
+
 		for(const auto& token : rule->prelude)
 		{
 			if(token.type == IDENT)
@@ -370,6 +392,8 @@ namespace yurba::html
 		if(rule->block.type == CURLY_BLOCK)
 		{
 			std::string full = qualify_layer(names.empty() ? "#" + std::to_string(++m_anonymous_layers) : names[0]);
+			if(!layer_depth_ok(full)) return;
+
 			declare_layer(full);
 
 			std::string outer = m_layer;
@@ -381,7 +405,8 @@ namespace yurba::html
 		{
 			for(const auto& layer_name : names)
 			{
-				declare_layer(qualify_layer(layer_name));
+				const std::string full = qualify_layer(layer_name);
+				if(layer_depth_ok(full)) declare_layer(full);
 			}
 		}
 	}
@@ -394,6 +419,7 @@ namespace yurba::html
 			if(tok.type == WHITESPACE) continue;
 			if(tok.type == STRING) return tok.str();
 			if(tok.type != IDENT) return "";
+
 			if(!name.empty()) name += ' ';
 			name += tok.name();
 		}
@@ -406,6 +432,7 @@ namespace yurba::html
 	{
 		string_vector items;
 		split_string(get_repr(tokens), items, ",");
+
 		for(auto item : items)
 		{
 			trim(item);
@@ -414,6 +441,7 @@ namespace yurba::html
 			item = item.substr(2);
 			std::string first = item;
 			std::string last;
+
 			auto dash = item.find('-');
 			if(dash != std::string::npos)
 			{
@@ -448,6 +476,7 @@ namespace yurba::html
 	{
 		font_face_source source;
 		bool valid = false;
+
 		auto flush = [&]()
 		{
 			if(valid) src.push_back(source);

@@ -30,10 +30,10 @@ namespace yurba::html
 			return css_length(static_cast<float>(lerp(a.calc_percent(reference), b.calc_percent(reference), t)), css_units_px);
 		}
 
-		// a keyword, -1 for a length, -2 when it can't be interpolated
 		constexpr int any_size = 100;     // size_basis of calc-size(any, ...)
 		constexpr int percent_size = 101; // and of calc-size(<percentage>, ...)
 
+		// a keyword, -1 for a length, -2 when it can't be interpolated
 		int size_basis(const css_length& l, int prop, const css_length& other)
 		{
 			if(l.any_basis()) return any_size;
@@ -43,6 +43,7 @@ namespace yurba::html
 			if((!t_size_keywords && !other.is_calc_size() && !other.any_basis()) ||
 			   !is_one_of(prop, ap_width, ap_height, ap_min_width, ap_min_height, ap_max_width, ap_max_height))
 				return -2;
+
 			if(l.predef() == 0 && (prop == ap_max_width || prop == ap_max_height)) return -2;
 			return l.predef();
 		}
@@ -241,6 +242,7 @@ namespace yurba::html
 				row0x /= d.sx;
 				row0y /= d.sx;
 			}
+
 			if(d.sy != 0)
 			{
 				row1x /= d.sy;
@@ -537,6 +539,7 @@ namespace yurba::html
 			out.length = *length_field(css, prop);
 			// The field may hold the used length of a calc-size().
 			if(prop <= ap_max_height && css.calc_size(size_slot(prop)).is_calc_size()) out.length = css.calc_size(size_slot(prop));
+
 			return;
 		}
 
@@ -603,6 +606,7 @@ namespace yurba::html
 			if(prop <= ap_max_height)
 			{
 				css.set_calc_size(size_slot(prop), value.length);
+
 				if(value.length.is_calc_size())
 				{
 					*length_field(css, prop) = css_length::predef_value(value.length.size_basis());
@@ -783,6 +787,7 @@ namespace yurba::html
 
 			const int i = prop - ap_width;
 			const bool vertical = css.get_writing_mode() != writing_mode_horizontal_tb;
+
 			if(i >= 6 || !st.get_property(names[i]).is<invalid>()) return st.get_property(names[i]);
 			return st.get_property(sizes[vertical ? i ^ 1 : i]);
 		};

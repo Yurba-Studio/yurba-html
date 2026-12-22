@@ -67,6 +67,7 @@ namespace yurba::html
 			if(tok.type != DIMENSION) return false;
 
 			std::string unit = lowcase(tok.unit());
+
 			if(unit == "s")
 				ms = tok.n.number * 1000.0;
 			else if(unit == "ms")
@@ -170,10 +171,12 @@ namespace yurba::html
 			{
 				double x = cubic_bezier_value(s, x1, x2);
 				if(std::fabs(x - t) < 1e-6) break;
+
 				if(x < t)
 					lo = s;
 				else
 					hi = s;
+
 				s = (lo + hi) / 2;
 			}
 
@@ -190,6 +193,7 @@ namespace yurba::html
 		if(tok.type == IDENT)
 		{
 			std::string name = tok.ident();
+
 			auto bezier = [&](double x1, double y1, double x2, double y2)
 			{
 				ef.kind = easing_function::k_cubic_bezier;
@@ -257,6 +261,7 @@ namespace yurba::html
 
 			ef.kind = easing_function::k_steps;
 			ef.steps = static_cast<int>(std::min(args[0].n.number, 1e9f));
+
 			if(args.size() == 2)
 			{
 				std::string pos = args[1].ident();
@@ -300,6 +305,7 @@ namespace yurba::html
 			const css_token* times[2] = {nullptr, nullptr};
 			const css_token* easing = nullptr;
 			const css_token* behavior = nullptr;
+
 			if(item.empty()) return false;
 
 			for(const auto& tok : item)
@@ -329,6 +335,7 @@ namespace yurba::html
 						behavior = &tok;
 						continue;
 					}
+
 					if(property || ident == "initial" || ident == "inherit" || ident == "unset") return false;
 
 					property = &tok;
@@ -365,6 +372,7 @@ namespace yurba::html
 			const css_token* fill = nullptr;
 			const css_token* state = nullptr;
 			bool auto_duration = false;
+
 			if(item.empty()) return false;
 
 			for(const auto& tok : item)
@@ -450,6 +458,7 @@ namespace yurba::html
 
 			const css_token& tok = item[0];
 			anim_timeline tl;
+
 			if(tok.type == IDENT)
 			{
 				std::string v = tok.ident();
@@ -490,10 +499,12 @@ namespace yurba::html
 				tl.kind = anim_timeline::t_view;
 				tl.inset_start.predef(0);
 				tl.inset_end.predef(0);
+
 				int insets = 0;
 				for(const auto& a : tok.value)
 				{
 					if(a.type == WHITESPACE) continue;
+
 					if(parse_timeline_axis(a) >= 0)
 					{
 						tl.axis = parse_timeline_axis(a);
@@ -502,6 +513,7 @@ namespace yurba::html
 
 					css_length l;
 					static constexpr auto auto_kw = split_css_values<1>("auto");
+
 					if(insets < 2 && l.from_token(a, f_length_percentage, auto_kw))
 					{
 						// a single inset applies to both edges
@@ -530,6 +542,7 @@ namespace yurba::html
 		int range_name(const css_token& tok)
 		{
 			static const char* names[] = {"normal", "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing"};
+
 			std::string v = tok.ident();
 			for(int i = 0; i < 7; i++)
 			{
@@ -553,6 +566,7 @@ namespace yurba::html
 				if(e.name < 0) return false;
 				i++;
 			}
+
 			if(i < item.size())
 			{
 				if(e.name == anim_range_edge::r_normal && i > 0) return false;
@@ -574,6 +588,7 @@ namespace yurba::html
 	{
 		starts.clear();
 		ends.clear();
+
 		bool first = true;
 		for(const auto& item : split_list(tokens))
 		{
@@ -587,6 +602,7 @@ namespace yurba::html
 			css_token_vector e(item.begin() + (std::ptrdiff_t) n, item.end());
 			if(e.empty() && item[0].type == IDENT && range_name(item[0]) > 0 && n == 1) e.push_back(item[0]);
 			if(e.empty()) e.push_back(css_token(IDENT, "normal"));
+
 			std::vector<anim_range_edge> check;
 			if(!parse_animation_range_edges(s, false, check) || !parse_animation_range_edges(e, true, check)) return false;
 
@@ -629,9 +645,8 @@ namespace yurba::html
 			case _transition_duration_:
 			case _transition_delay_:
 			case _animation_duration_:
-				if(ident == "auto") break;
-				[[fallthrough]];
 			case _animation_delay_:
+				if(ident == "auto" && name == _animation_duration_) break;
 				if(!parse_time(tok, ms)) return false;
 
 				// durations are not negative
@@ -719,6 +734,7 @@ namespace yurba::html
 			css_animation anim;
 			const css_token* tok = list_item(lists[0], i);
 			if(tok && tok->ident() != "none") anim.name = tok->type == STRING ? tok->str() : tok->name();
+
 			if((tok = list_item(lists[1], i))) parse_time(*tok, anim.duration);
 			if((tok = list_item(lists[2], i))) parse_easing_function(*tok, anim.easing);
 			if((tok = list_item(lists[3], i))) parse_time(*tok, anim.delay);
@@ -726,6 +742,7 @@ namespace yurba::html
 			{
 				anim.iterations = tok->type == NUMBER ? tok->n.number : std::numeric_limits<double>::infinity();
 			}
+
 			if((tok = list_item(lists[5], i)))
 			{
 				std::string v = tok->ident();
@@ -745,6 +762,7 @@ namespace yurba::html
 			}
 
 			if((tok = list_item(lists[7], i))) anim.paused = tok->ident() == "paused";
+
 			anim.duration = std::max(0.0, anim.duration);
 			ret.push_back(anim);
 		}
@@ -772,6 +790,7 @@ namespace yurba::html
 
 				const css_token& tok = item[0];
 				std::string id = tok.ident();
+
 				if(id == "from")
 					offsets.push_back(0);
 				else if(id == "to")
@@ -799,6 +818,7 @@ namespace yurba::html
 				std::string name = d.name;
 				for(auto& c : name)
 					c = (char) tolower((unsigned char) c);
+
 				written->emplace_back(std::move(name), d.value);
 			}
 

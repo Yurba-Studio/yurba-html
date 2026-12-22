@@ -42,9 +42,11 @@ namespace yurba::html
 			for(size_t i = 0; i < s.size();)
 			{
 				unsigned char b = static_cast<unsigned char>(s[i]);
+
 				char32_t c;
 				int k = b < 0x80 ? 0 : b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : b >= 0xC0 ? 1 : 0;
 				c = k ? (b & (0x3F >> k)) : b;
+
 				if(i + k >= s.size() + (k ? 0 : 1)) break;
 
 				for(int j = 1; j <= k; j++)
@@ -76,6 +78,7 @@ namespace yurba::html
 		bool classify_items(const item_vector& items, std::vector<int>& cls)
 		{
 			bool any_r = false;
+
 			for(size_t i = 0; i < items.size(); i++)
 			{
 				const auto& lbi = items[i];
@@ -141,6 +144,7 @@ namespace yurba::html
 		void set_edge_levels(const item_vector& items, std::vector<int>& level)
 		{
 			const size_t n = items.size();
+
 			auto marker = [&](size_t i)
 			{
 				return items[i]->get_type() != line_box_item::type_text_part;
@@ -152,6 +156,7 @@ namespace yurba::html
 
 				bool start = items[i]->get_type() != line_box_item::type_inline_end;
 				int found = -1;
+
 				if(start)
 				{
 					for(size_t j = i + 1; j < n && found < 0; j++)
@@ -206,6 +211,7 @@ namespace yurba::html
 		void restore_edges(const item_vector& items, std::vector<size_t>& order)
 		{
 			const size_t n = items.size();
+
 			std::vector<line_box_item*> visual(n);
 			for(size_t i = 0; i < n; i++)
 				visual[i] = items[order[i]].get();
@@ -241,6 +247,7 @@ namespace yurba::html
 		const int base = m_rtl ? 1 : 0;
 		std::vector<int> cls(n, bc_n);
 		std::vector<int> level(n, base);
+
 		const bool any_r = classify_items(items, cls);
 
 		if(!any_r && !m_rtl)

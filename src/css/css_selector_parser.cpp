@@ -44,6 +44,7 @@ namespace yurba::html
 		int start = index;
 		while(index < tokens.count && tokens.first[index].type == WHITESPACE)
 			index++;
+
 		return index != start;
 	}
 
@@ -105,6 +106,7 @@ namespace yurba::html
 	wq_name parse_type_selector(const token_span& tokens, int& index)
 	{
 		int start = index;
+
 		// most compounds have no type or a plain one
 		const auto& first = at(tokens, index);
 		if(first.type != IDENT && first.ch != '*' && first.ch != '|') return {};
@@ -316,6 +318,11 @@ namespace yurba::html
 				}
 			}
 
+			else
+			{
+				return {}; // 2n 1
+			}
+
 			if(!to_int(str_b, b))
 			{
 				return {};
@@ -378,6 +385,7 @@ namespace yurba::html
 	css_attribute_selector parse_has_pseudo_class(const css_token& token, document_mode mode)
 	{
 		css_attribute_selector selector(select_pseudo_class, "has");
+
 		if(t_in_has) return {};
 
 		struct in_has_scope
@@ -392,6 +400,7 @@ namespace yurba::html
 			size_t i = 0;
 			while(i < list.size() && list[i].type == WHITESPACE)
 				i++;
+
 			css_combinator combinator = combinator_descendant;
 			if(i < list.size() && (list[i].ch == '>' || list[i].ch == '+' || list[i].ch == '~'))
 			{
@@ -509,6 +518,7 @@ namespace yurba::html
 			{
 				if(tok.type == WHITESPACE) continue;
 				if(ident || tok.type != IDENT) return {};
+
 				ident = &tok;
 			}
 
@@ -535,6 +545,7 @@ namespace yurba::html
 			{
 				if(tok.type == WHITESPACE) continue;
 				if(ident || tok.type != IDENT) return {};
+
 				ident = &tok;
 			}
 
@@ -552,6 +563,7 @@ namespace yurba::html
 			{
 				if(t.type == WHITESPACE) continue;
 				if(want_range ? (t.type != IDENT && t.type != STRING) : t.ch != ',') return {};
+
 				want_range = !want_range;
 			}
 
@@ -770,6 +782,7 @@ namespace yurba::html
 		if(c.type == CV_FUNCTION)
 		{
 			std::string fn = lowcase(c.name());
+
 			if(fn == "slotted")
 			{
 				css_attribute_selector selector(select_pseudo_element, fn);
@@ -812,6 +825,7 @@ namespace yurba::html
 		{
 			std::string name = c.ident();
 			const std::string low = lowcase(name);
+
 			// the older names of two that are styled
 			if(low == "-webkit-input-placeholder")
 				name = "placeholder";
@@ -995,6 +1009,7 @@ namespace yurba::html
 			const css_token* to = from;
 			while(to != end && to->type != ',')
 				to++;
+
 			css_selector::ptr selector = parse_complex_selector(token_span(from, static_cast<int>(to - from)), mode);
 
 			if(!selector || ((options & forbid_pseudo_elements) && has_selector(*selector, select_pseudo_element)))
@@ -1002,6 +1017,7 @@ namespace yurba::html
 				if((options & forgiving_mode) && !t_unforgiving)
 				{
 					if(to == end) break;
+
 					from = to + 1;
 					continue;
 				}

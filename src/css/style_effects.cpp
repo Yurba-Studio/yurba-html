@@ -40,6 +40,7 @@ namespace yurba::html
 			{
 				if(box || !is_one_of(tok.ident(), "content-box", "padding-box", "border-box", "fill-box", "stroke-box", "view-box"))
 					return false;
+
 				box = true;
 				continue;
 			}
@@ -112,6 +113,7 @@ namespace yurba::html
 		else if(name == _rotate_ && args.size() == 2)
 		{
 			if(args[0].type != IDENT) std::swap(args[0], args[1]);
+
 			std::string axis = args[0].ident();
 			if(axis != "x" && axis != "y" && axis != "z") return;
 
@@ -139,6 +141,7 @@ namespace yurba::html
 	{
 		int scheme = 0;
 		bool ok = true;
+
 		for(const auto& t : value)
 		{
 			if(t.type == WHITESPACE) continue;
@@ -191,6 +194,7 @@ namespace yurba::html
 				ok = false;
 				break;
 			}
+
 			if(is_one_of(f, "transform", "translate", "rotate", "scale", "perspective", "filter", "backdrop-filter", "offset-path",
 			             "contain"))
 			{
@@ -220,6 +224,7 @@ namespace yurba::html
 			int x = 0;
 			int y = 0;
 			int pinch = 0;
+
 			for(const auto& tok : value)
 			{
 				std::string t = tok.ident();
@@ -266,6 +271,7 @@ namespace yurba::html
 			css_length z;
 			int index = 0;
 			if(!parse_bg_position(d.value, index, x, y, true)) break;
+
 			if(index == static_cast<int>(d.value.size()))
 			{
 				add_parsed_property(d.name, property_value(length_vector{x, y}, d.important));
@@ -333,6 +339,7 @@ namespace yurba::html
 			css_length x;
 			css_length y;
 			int index = 0;
+
 			if(d.ident == "auto" || (d.ident == "normal" && d.name == _offset_position_))
 			{
 				add_parsed_property(d.name, property_value(d.value, d.important));
@@ -370,13 +377,18 @@ namespace yurba::html
 		break;
 
 		case _opacity_:
-			if(d.val.type == NUMBER || d.val.type == PERCENTAGE)
+		{
+			css_token buf;
+			const css_token& val = number_token(d.val, buf, f_number | f_percentage, 0, 1);
+			if(val.type == NUMBER || val.type == PERCENTAGE)
 			{
-				float v = d.val.type == PERCENTAGE ? d.val.n.number / 100.0f : d.val.n.number;
+				float v = val.type == PERCENTAGE ? val.n.number / 100.0f : val.n.number;
+
 				add_parsed_property(d.name, property_value(std::max(0.0f, std::min(1.0f, v)), d.important));
 			}
+		}
 
-			break;
+		break;
 
 		case _filter_:
 		case _backdrop_filter_:
@@ -471,6 +483,7 @@ namespace yurba::html
 			{
 				static const string_id ids[] = {_transition_property_, _transition_duration_, _transition_timing_function_,
 				                                _transition_delay_, _transition_behavior_};
+
 				for(int i = 0; i < 5; i++)
 					add_parsed_property(ids[i], property_value(longhands[i], d.important));
 			}
@@ -486,6 +499,7 @@ namespace yurba::html
 				static const string_id ids[] = {_animation_name_,      _animation_duration_,        _animation_timing_function_,
 				                                _animation_delay_,     _animation_iteration_count_, _animation_direction_,
 				                                _animation_fill_mode_, _animation_play_state_};
+
 				for(int i = 0; i < 8; i++)
 					add_parsed_property(ids[i], property_value(longhands[i], d.important));
 			}
@@ -575,6 +589,7 @@ namespace yurba::html
 			{
 				add_parsed_property(scroll ? _scroll_timeline_name_ : _view_timeline_name_,
 				                    property_value(css_token_vector{item[0]}, d.important));
+
 				css_token_vector axis{item.size() == 2 ? item[1] : css_token(IDENT, "block")};
 				add_parsed_property(scroll ? _scroll_timeline_axis_ : _view_timeline_axis_, property_value(axis, d.important));
 			}
@@ -604,6 +619,7 @@ namespace yurba::html
 
 			static constexpr auto auto_kw = split_css_values<1>("auto");
 			bool ok = !item.empty() && item.size() <= 2;
+
 			for(const auto& t : item)
 			{
 				css_length l;
@@ -645,6 +661,7 @@ namespace yurba::html
 			// anchors-valid and anchors-visible are older spellings
 			bool ok = false;
 			std::set<std::string> seen;
+
 			for(const auto& t : d.value)
 			{
 				if(t.type == WHITESPACE) continue;
@@ -708,12 +725,16 @@ namespace yurba::html
 			break;
 
 		case _stop_opacity_:
-			if(d.val.type == NUMBER || d.val.type == PERCENTAGE)
+		{
+			css_token buf;
+			const css_token& val = number_token(d.val, buf, f_number | f_percentage, 0, 1);
+			if(val.type == NUMBER || val.type == PERCENTAGE)
 			{
-				add_parsed_property(d.name, property_value(get_repr(d.value, 0, -1, true), d.important));
+				add_parsed_property(d.name, property_value(val.get_repr(), d.important));
 			}
+		}
 
-			break;
+		break;
 
 		case _clip_rule_:
 		case _text_anchor_:

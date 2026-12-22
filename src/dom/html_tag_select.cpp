@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 #include "html.h"
+#include "attr_key.h"
 #include "document.h"
 #include "el_meter.h"
 #include "el_control.h"
@@ -21,6 +22,7 @@ namespace yurba::html
 	static element::ptr scoped_parent(const element* el)
 	{
 		if(t_rule_scope < 0) return el->parent();
+
 		if(el->shadow_scope() != 0 && el->shadow_scope() == t_rule_scope && el->tree_scope() != t_rule_scope)
 		{
 			return nullptr;
@@ -103,6 +105,7 @@ namespace yurba::html
 			{
 				auto slot = parent();
 				if(!m_slotted || !slot || slot->tag() != _slot_ || slot->tree_scope() != rule) return select_no_match;
+
 				if(attr.selector_list().empty()) return select_no_match;
 
 				int res;
@@ -130,6 +133,7 @@ namespace yurba::html
 				element::ptr host = parent();
 				while(host && host->shadow_scope() != own)
 					host = host->parent();
+
 				if(!host || host->tree_scope() != rule) return select_no_match;
 
 				const char* parts = get_attr("part");
@@ -176,6 +180,7 @@ namespace yurba::html
 	{
 		css_selector sel;
 		sel.parse(selector, get_document()->mode());
+
 		return select(sel, true);
 	}
 
@@ -191,6 +196,7 @@ namespace yurba::html
 			bool backdrop_rule = std::any_of(attrs.begin(), attrs.end(), [](const css_attribute_selector& a)
 			                                 { return a.type == select_pseudo_element && a.name == _backdrop_; });
 			html_tag* origin = backdrop_rule ? backdrop_origin(this) : nullptr;
+
 			if(!origin) return select_no_match;
 
 			bool saved = t_matching_backdrop;
@@ -204,6 +210,7 @@ namespace yurba::html
 		if(t_rule_scope < 0 && selector.m_scope >= 0)
 		{
 			bool shadow;
+
 			if(t_doc_shadow >= 0)
 				shadow = t_doc_shadow == 1;
 			else
@@ -229,6 +236,7 @@ namespace yurba::html
 			bool backdrop_rule = std::any_of(right.m_attrs.begin(), right.m_attrs.end(), [](const css_attribute_selector& a)
 			                                 { return a.type == select_pseudo_element && a.name == _backdrop_; });
 			html_tag* origin = backdrop_rule ? backdrop_origin(this) : nullptr;
+
 			if(!origin) return select_no_match;
 
 			bool saved = t_matching_backdrop;
@@ -311,6 +319,7 @@ namespace yurba::html
 			{
 				t_select_fails_completely = false;
 				int res = up->select_chain(left_part, apply_pseudo);
+
 				if(res == select_no_match)
 				{
 					return select_no_match;
@@ -327,6 +336,7 @@ namespace yurba::html
 			{
 				bool is_pseudo = false;
 				element::ptr res = el_parent->find_adjacent_sibling(shared_from_this(), left_part, apply_pseudo, &is_pseudo);
+
 				if(!res)
 				{
 					t_select_fails_completely = false; // not tracked through siblings
@@ -344,6 +354,7 @@ namespace yurba::html
 			{
 				bool is_pseudo = false;
 				element::ptr res = el_parent->find_sibling(shared_from_this(), left_part, apply_pseudo, &is_pseudo);
+
 				if(!res)
 				{
 					t_select_fails_completely = false;
@@ -511,6 +522,7 @@ namespace yurba::html
 
 				res |= flags;
 				if(attr.name >= __webkit_scrollbar_ && attr.name <= __webkit_resizer_) sb_part = true;
+
 				break;
 			}
 
@@ -565,7 +577,9 @@ namespace yurba::html
 	element::ptr tree_query_parent(const element* el)
 	{
 		if(t_rule_scope < 0) return el->parent();
+
 		auto p = scoped_parent(el);
+
 		return p && p->tree_scope() == t_rule_scope ? p : nullptr;
 	}
 
@@ -649,6 +663,7 @@ namespace yurba::html
 
 		// <body> takes the viewport's overflow from the root's
 		const uint64_t viewport = is_root() ? css().viewport_overflow_signature() : 0;
+
 		return (own_box ? css().inherit_signature() : css().child_signature() ^ 0x9e3779b97f4a7c15ull) ^ viewport;
 	}
 
@@ -672,6 +687,7 @@ namespace yurba::html
 		};
 
 		if(m_id != empty_id && has(key_id, m_id)) return true;
+
 		for(string_id cls : m_classes)
 		{
 			if(has(key_class, cls)) return true;
@@ -682,26 +698,47 @@ namespace yurba::html
 		// interning each attribute's name was most of a focus change's walk on YouTube
 		if(keys.has_kind(key_attr))
 		{
+			std::string buf;
 			for(const auto& attr : m_attrs)
 			{
-				if(has(key_attr, _id(attr.first))) return true;
+				if(!attr_key::encoded(attr.first))
+				{
+					if(has(key_attr, _id(attr.first))) return true;
+					continue;
+				}
+
+				const std::string_view name = attr_key::style_name(attr.first, buf);
+				if(!name.empty() && has(key_attr, _id(std::string(name)))) return true;
+
+				// [*|href]
+				if(has(key_attr, _id(std::string(attr_key::local(attr.first))))) return true;
 			}
 		}
 
 		if(_root_ in m_pseudo_classes && has(key_root, empty_id)) return true;
+
 		return m_shadow_scope != 0 && has(key_host, empty_id);
 	}
 
 	int html_tag::select_attribute(const css_attribute_selector& sel) const
 	{
-		const char* sz_attr_value = get_attr(_s(sel.name).c_str());
+		const std::string& name = _s(sel.name);
+		const char* sz_attr_value = get_attr(name.c_str());
 
-		// [*|href]: the parser keeps prefixes in names (xlink:href)
-		if(!sz_attr_value && sel.prefix != empty_id && _s(sel.prefix) == "*")
+		if(!sz_attr_value)
 		{
-			for(const char* p : {"xlink:", "xml:", "xmlns:"})
+			std::string buf;
+			for(const auto& attr : m_attrs)
 			{
-				if((sz_attr_value = get_attr((p + _s(sel.name)).c_str()))) break;
+				if(!attr_key::encoded(attr.first)) continue;
+
+				// [*|href]: in any namespace
+				const bool any = sel.prefix != empty_id && _s(sel.prefix) == "*";
+				if(attr_key::style_name(attr.first, buf) == name || (any && attr_key::local(attr.first) == name))
+				{
+					sz_attr_value = attr.second.c_str();
+					break;
+				}
 			}
 		}
 
@@ -780,5 +817,4 @@ namespace yurba::html
 
 		return el_parent->find_ancestor(selector, apply_pseudo, is_pseudo);
 	}
-
 } // namespace yurba::html

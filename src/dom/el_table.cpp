@@ -3,7 +3,6 @@
 
 namespace yurba::html
 {
-
 	el_table::el_table(const std::shared_ptr<document>& doc) : html_tag(doc)
 	{
 	}
@@ -14,6 +13,7 @@ namespace yurba::html
 		{
 			return false;
 		}
+
 		// whitespace is dropped; stray rows get anonymous boxes in the render tree
 		if(el->is_white_space()) return false;
 
@@ -54,5 +54,4 @@ namespace yurba::html
 
 		html_tag::parse_attributes();
 	}
-
 } // namespace yurba::html

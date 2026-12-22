@@ -282,12 +282,14 @@ namespace yurba::html
 			const int PA = pa >= 0 ? eff[pa] : -1;
 
 			const place p{i, a, A, B, ca, cb, nx, N, pa, PA};
+
 			if(opt.css && ascii_visible(text[i - 1]) && ascii_visible(cb))
 			{
 				if(ascii_break(i > 1 ? text[i - 2] : 0, text[i - 1], cb))
 				{
 					return lb_allowed;
 				}
+
 				if(opt.word_break != word_break_break_all) return lb_no_break;
 			}
 
@@ -348,6 +350,7 @@ namespace yurba::html
 			if(any_of(B, {lb_CL, lb_CP, lb_EX, lb_SY})) return lb_no_break;
 
 			const long sp = before_spaces(a);
+
 			// LB14
 			if(sp >= 0 && eff[sp] == lb_OP) return lb_no_break;
 
@@ -457,6 +460,7 @@ namespace yurba::html
 			};
 
 			if(any_of(B, {lb_NU, lb_SY, lb_IS, lb_CL, lb_CP}) && number_before(a)) return true;
+
 			if(any_of(B, {lb_PO, lb_PR}))
 			{
 				long j = a;
@@ -576,6 +580,7 @@ namespace yurba::html
 
 			std::u32string text;
 			std::vector<uint8_t> expected;
+
 			std::istringstream in(test);
 			std::string tok;
 			while(in >> tok)
@@ -609,6 +614,7 @@ namespace yurba::html
 						snprintf(buf, sizeof(buf), "%s%04X ", i == 0 ? "" : (got[i] ? "÷ " : "× "), (unsigned) text[i]);
 						g += buf;
 					}
+
 					printf("FAIL %s\n  got  %s\n", test.c_str(), g.c_str());
 				}
 

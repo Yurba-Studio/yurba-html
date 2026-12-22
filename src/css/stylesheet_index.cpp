@@ -1,4 +1,5 @@
 #include "html.h"
+#include "attr_key.h"
 #include "stylesheet.h"
 
 namespace yurba::html
@@ -60,6 +61,7 @@ namespace yurba::html
 	size_t css::unindexed() const
 	{
 		ensure_index();
+
 		size_t n = 0;
 		for(const auto& sel : m_selectors)
 		{
@@ -81,6 +83,7 @@ namespace yurba::html
 			size_t n = m.bytes();
 			for(const auto& [name, l] : m)
 				n += list(l);
+
 			return n;
 		};
 
@@ -95,6 +98,7 @@ namespace yurba::html
 		{
 			n += m_index.self_names[i].bytes() + m_index.other_names[i].bytes() + m_index.has_names[i].bytes() +
 			     m_index.has_sibling_names[i].bytes() + m_index.invalidations[i].bytes();
+
 			for(const auto& [name, set] : m_index.invalidations[i])
 				n += set.keys.bytes();
 		}
@@ -106,6 +110,7 @@ namespace yurba::html
 	{
 		m_index = selector_index();
 		m_unindexed.clear();
+
 		for(const auto& sel : m_selectors)
 		{
 			sel->m_indexed = false;
@@ -124,6 +129,7 @@ namespace yurba::html
 			build_index();
 			return;
 		}
+
 		if(!m_index.pending) return;
 
 		m_index.pending = false;
@@ -185,6 +191,7 @@ namespace yurba::html
 
 		index_key key = compound_key(right);
 		auto& b = m_index.scopes[sel->m_scope];
+
 		switch(key.kind)
 		{
 		case key_never:
@@ -268,6 +275,7 @@ namespace yurba::html
 		for(const auto& attr : right.m_attrs)
 		{
 			if(attr.selector_list().empty()) continue;
+
 			if(slotted_rule && attr.name == _slotted_)
 				index_compound(attr.selector_list()[0]->right(), true, invalidation_target());
 			else
@@ -304,6 +312,7 @@ namespace yurba::html
 
 			const css_element_selector compound = cur.left().right();
 			if(compound.m_tag != star_id) add_name(compound.m_tag);
+
 			for(const auto& attr : compound.m_attrs)
 			{
 				if(attr.type == select_id || attr.type == select_class) add_name(attr.name);
@@ -321,6 +330,7 @@ namespace yurba::html
 		if(!target.record) return;
 
 		auto& set = m_index.invalidations[kind][name];
+
 		if(target.siblings)
 			set.siblings = true;
 		else if(target.slotted)
@@ -391,10 +401,12 @@ namespace yurba::html
 			{
 				// as ":name" for document::pseudo_class_changed
 				if(attr.selector_list().empty()) add(2, _id(":" + _s(attr.name)));
+
 				static const std::pair<string_id, const char*> states[] = {
 					{_checked_, "checked"},    {_checked_, "selected"},    {_disabled_, "disabled"},  {_enabled_, "disabled"},
 					{_link_, "href"},          {_any_link_, "href"},       {_required_, "required"},  {_optional_, "required"},
 					{_read_only_, "readonly"}, {_read_write_, "readonly"}, {_indeterminate_, "value"}};
+
 				for(const auto& state : states)
 				{
 					if(attr.name == state.first) add(2, _id(state.second));
@@ -434,6 +446,7 @@ namespace yurba::html
 			}
 
 			break;
+
 			default:
 				break;
 			}
@@ -444,6 +457,7 @@ namespace yurba::html
 	{
 		ensure_index();
 		int kind = type == select_class ? 0 : type == select_id ? 1 : 2;
+
 		if(m_index.has_sibling_names[kind].contains(name)) return 2;
 
 		return m_index.has_names[kind].contains(name) ? 1 : 0;
@@ -453,6 +467,7 @@ namespace yurba::html
 	{
 		ensure_index();
 		int kind = type == select_class ? 0 : type == select_id ? 1 : 2;
+
 		if(m_index.other_names[kind].contains(name)) return 2;
 		if(m_index.self_names[kind].contains(name)) return 1;
 
@@ -463,9 +478,11 @@ namespace yurba::html
 	{
 		ensure_index();
 		int kind = type == select_class ? 0 : type == select_id ? 1 : 2;
+
 		if(m_index.self_names[kind].contains(name)) out.self = true;
 
 		auto it = m_index.invalidations[kind].find(name);
+
 		auto merge_whole = [&](int depth)
 		{
 			out.whole = true;
@@ -495,6 +512,7 @@ namespace yurba::html
 		thread_local std::vector<int> named;
 		thread_local std::vector<int> merged;
 		named.clear();
+
 		auto add_list = [&](const selector_list& list)
 		{
 			for(const css_selector* s : list)
@@ -527,6 +545,7 @@ namespace yurba::html
 			o = std::copy(a, out.end(), o);
 			for(; b != list.end(); ++b)
 				*o++ = (*b)->m_pos;
+
 			out.swap(merged);
 		};
 
@@ -534,6 +553,7 @@ namespace yurba::html
 		auto from_scope = [&](const scope_index& b)
 		{
 			if(id != empty_id) add(b.by_id, id);
+
 			for(size_t i = 0; i < classes.size(); i++)
 			{
 				// a class can repeat in the attribute
@@ -546,9 +566,21 @@ namespace yurba::html
 			add(b.by_tag, tag);
 			if(!b.by_attr.empty())
 			{
+				std::string buf;
 				for(const auto& attr : attrs)
 				{
-					add(b.by_attr, _id(attr.first));
+					if(!attr_key::encoded(attr.first))
+					{
+						add(b.by_attr, _id(attr.first));
+						continue;
+					}
+
+					const std::string_view name = attr_key::style_name(attr.first, buf);
+					if(!name.empty()) add(b.by_attr, _id(std::string(name)));
+
+					// [*|href]
+					const std::string_view local = attr_key::local(attr.first);
+					if(local != name && !attrs.contains(local)) add(b.by_attr, _id(std::string(local)));
 				}
 			}
 
@@ -557,6 +589,7 @@ namespace yurba::html
 
 		thread_local std::vector<const selector_list*> others;
 		others.clear();
+
 		if(scopes.size() == 1 && scopes[0] == -2)
 		{
 			// no shadow trees: scopes aren't checked (an unscoped page has only scope 0)
@@ -581,7 +614,9 @@ namespace yurba::html
 
 			for(int s : scopes)
 				from(s);
+
 			if(!std::ranges::contains(scopes, -1)) from(-1);
+
 			for(int s : host_scopes)
 			{
 				auto it = m_index.scopes.find(s);
@@ -595,6 +630,7 @@ namespace yurba::html
 
 		for(const selector_list* list : others)
 			merge_in(*list);
+
 		if(slotted) merge_in(m_index.slotted);
 		if(!m_index.part.empty() && attrs.contains("part")) merge_in(m_index.part);
 	}

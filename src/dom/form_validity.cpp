@@ -186,8 +186,10 @@ namespace yurba::html
 			for(const element* o : options)
 			{
 				if(!o->get_attr("selected")) continue;
+
 				// a list box is filled by any selected option
 				if(list) return 0;
+
 				chosen = o;
 			}
 
@@ -206,6 +208,7 @@ namespace yurba::html
 			double v = 0;
 			double lo = 0;
 			double hi = 0;
+
 			// text that is no number is what the field shows as empty
 			if(!to_number(value, v)) return type == "number" ? 1 : 0;
 
@@ -360,6 +363,7 @@ namespace yurba::html
 		}
 
 		static const string_id classes[] = {_valid_, _invalid_, _in_range_, _out_of_range_, _user_valid_, _user_invalid_};
+
 		int level = 0;
 		for(string_id cls : classes)
 			level = std::max(level, pseudo_class_changed(el, cls));
@@ -367,6 +371,7 @@ namespace yurba::html
 		for(auto p = el->parent(); p; p = p->parent())
 		{
 			if(p->tag() != _form_ && p->tag() != _fieldset_) continue;
+
 			level = std::max({level, pseudo_class_changed(p, _valid_), pseudo_class_changed(p, _invalid_)});
 		}
 

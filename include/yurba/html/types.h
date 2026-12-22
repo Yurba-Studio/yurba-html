@@ -45,6 +45,7 @@ namespace yurba::html
 				{
 					if(it->first == key) return it;
 				}
+
 				return items.end();
 			}
 
@@ -54,6 +55,7 @@ namespace yurba::html
 				{
 					if(it->first == key) return it;
 				}
+
 				return items.end();
 			}
 
@@ -324,6 +326,7 @@ namespace yurba::html
 				{
 					return !(bottom() <= val.top() || top() >= val.bottom());
 				}
+
 				return !(bottom() < val.top() || top() > val.bottom());
 			}
 
@@ -693,6 +696,7 @@ namespace yurba::html
 				{
 					return m_value;
 				}
+
 				return height - m_value;
 			}
 
@@ -702,6 +706,7 @@ namespace yurba::html
 				{
 					return m_value;
 				}
+
 				return height - m_value;
 			}
 
@@ -793,7 +798,6 @@ namespace yurba::html
 		key_y, // ctrl+Y: redo
 		key_z, // ctrl+Z: undo, ctrl+shift+Z: redo
 	};
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_TYPES_H

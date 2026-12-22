@@ -38,6 +38,7 @@ namespace yurba::html
 
 		apply(tag->tag());
 		if(tag->id() != empty_id) apply(tag->id());
+
 		for(string_id cls : tag->classes())
 			apply(cls);
 	}
@@ -55,9 +56,11 @@ namespace yurba::html
 					if(!fresh) return;
 
 					if(t_walk.active) saved = std::make_unique<ancestor_walk>(t_walk);
+
 					t_walk.filter.clear();
 					t_walk.active = true;
 					t_walk.top = par.get();
+
 					for(auto p = par; p; p = p->parent())
 						walk_names(p.get(), true);
 				}
@@ -198,6 +201,7 @@ namespace yurba::html
 		{
 			const auto& sel = stylesheet.selectors()[static_cast<size_t>(index)];
 			if(used.contains(sel.get()) || select(*sel, false) == select_no_match) continue;
+
 			if(missing++ == 0 && first) *first = sel.get();
 		}
 
@@ -255,6 +259,7 @@ namespace yurba::html
 		auto context_of = [this](const css_selector& rule_sel)
 		{
 			if(rule_sel.m_scope < 0) return context_own;
+
 			const int rule = rule_tree(rule_sel);
 			if(rule < 0 || rule == tree_scope()) return context_own;
 			if(m_shadow_scope != 0 && rule == m_shadow_scope) return context_host;
@@ -280,6 +285,7 @@ namespace yurba::html
 			{
 				rare_w().m_first_line_rules.push_back(sel->rule_style());
 				us->m_used = true;
+
 				if(!rare().m_first_line_registered)
 				{
 					rare_w().m_first_line_registered = true;
@@ -459,38 +465,22 @@ namespace yurba::html
 		return nullptr;
 	}
 
-	// Called after each matched rule is combined: only a rule that declares a counter property applies the
-	// counters again, or every later rule on the element would count once more.
-	void html::html_tag::handle_counter_properties(const style& added)
+	uint64_t html::html_tag::counter_declarations() const
 	{
-		if(!added.get_property(_counter_reset_).is<string_vector>() && !added.get_property(_counter_increment_).is<string_vector>())
+		uint64_t sig = 0;
+		for(string_id name : {_counter_reset_, _counter_increment_})
 		{
-			return;
+			const auto& prop = m_style.get_property(name);
+			if(!prop.is<string_vector>()) continue;
+
+			sig = sig * 31 + (uint64_t) name;
+			for(const auto& token : prop.get<string_vector>())
+				sig = sig * 1099511628211ull + std::hash<std::string>()(token);
+
+			sig |= 1;
 		}
 
-		const auto& reset_property = m_style.get_property(_counter_reset_);
-		if(reset_property.is<string_vector>())
-		{
-			auto reset_function = [&](const string_id& name_id, const int value)
-			{
-				reset_counter(name_id, value);
-			};
-
-			parse_counter_tokens(reset_property.get<string_vector>(), 0, reset_function);
-			return;
-		}
-
-		const auto& inc_property = m_style.get_property(_counter_increment_);
-		if(inc_property.is<string_vector>())
-		{
-			auto inc_function = [&](const string_id& name_id, const int value)
-			{
-				increment_counter(name_id, value);
-			};
-
-			parse_counter_tokens(inc_property.get<string_vector>(), 1, inc_function);
-			return;
-		}
+		return sig;
 	}
 
 	void html::html_tag::add_style(const style& style)
@@ -504,14 +494,11 @@ namespace yurba::html
 			else
 				m_style.combine(style, t_rule_context);
 		}
-
-		handle_counter_properties(style);
 	}
 
 	void html::html_tag::queue_style(const style::ptr& rule)
 	{
 		m_style.queue(rule, t_rule_context);
-		handle_counter_properties(*rule);
 	}
 
 	void html::html_tag::refresh_styles(bool recursive)
@@ -635,6 +622,7 @@ namespace yurba::html
 	void html_tag::apply_presentational_hints_self()
 	{
 		m_master_styles = m_used_styles.size();
+
 		if(m_hints)
 		{
 			m_style.combine(*m_hints);
@@ -644,6 +632,7 @@ namespace yurba::html
 	void html_tag::apply_presentational_hints()
 	{
 		apply_presentational_hints_self();
+
 		for(auto& el : m_children)
 		{
 			auto tag = dynamic_cast<html_tag*>(el.get());

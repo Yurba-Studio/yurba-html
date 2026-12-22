@@ -6,7 +6,6 @@
 
 namespace yurba::html
 {
-
 	void css_parse_error(const std::string& /*msg*/)
 	{
 	}
@@ -232,6 +231,7 @@ namespace yurba::html
 			size_t slashes = 0;
 			for(size_t i = text.size() - 1; i > 0 && text[i - 1] == '\\'; i--)
 				slashes++;
+
 			return slashes % 2 == 0;
 		}
 
@@ -304,8 +304,8 @@ namespace yurba::html
 				}
 
 				case BAD_STRING:
-					out += "\"\n";
-					break; // a newline keeps it a bad string
+					out += "\"\n"; // a newline keeps it a bad string
+					break;
 
 				case URL:
 				{
@@ -325,8 +325,8 @@ namespace yurba::html
 				}
 
 				case BAD_URL:
-					out += "url(a b)";
-					break; // still a bad url
+					out += "url(a b)"; // still a bad url
+					break;
 
 				default:
 					append_repr(out, t, false);
@@ -434,7 +434,6 @@ namespace yurba::html
 			if(str[index] == '/' && str[index + 1] == '*')
 			{
 				int i = static_cast<int>(str.find("*/", index + 2));
-
 				if(i != -1)
 				{
 					index = i + 2;
@@ -472,6 +471,7 @@ namespace yurba::html
 			{
 				consume_char();
 			}
+
 			if(number == 0 || is_surrogate(number) || number > 0x10FFFF)
 			{
 				return 0xFFFD;
@@ -585,17 +585,14 @@ namespace yurba::html
 			}
 
 			int ch = consume_char();
-
 			if(is_ident_code_point(ch))
 			{
 				append_char(result, ch);
 			}
-
 			else if(ch == '\\' && str[index] != '\n')
 			{
 				append_char(result, consume_escaped_code_point());
 			}
-
 			else
 			{
 				unconsume_char();
@@ -715,6 +712,7 @@ namespace yurba::html
 			append_char(repr, str[index++]);
 			append_char(repr, str[index++]);
 			type = css_number_number;
+
 			while(is_digit(str[index]))
 			{
 				append_char(repr, str[index++]);
@@ -734,6 +732,7 @@ namespace yurba::html
 			}
 
 			type = css_number_number;
+
 			while(is_digit(str[index]))
 			{
 				append_char(repr, str[index++]);
@@ -755,6 +754,7 @@ namespace yurba::html
 			value = FLT_MAX;
 		else if(value < -FLT_MAX)
 			value = -FLT_MAX;
+
 		auto number = static_cast<float>(value);
 
 		if(would_start_ident_sequence(peek_chars()))
@@ -1030,6 +1030,7 @@ namespace yurba::html
 		// keep the source text only when get_repr() can't rebuild it
 		size_t len = index - start;
 		const char* text = str.data() + start;
+
 		auto equals = [&](const char* prefix, const std::string& name, const char* suffix)
 		{
 			size_t p = strlen(prefix);
@@ -1088,6 +1089,7 @@ namespace yurba::html
 	{
 		css_token_vector tokens;
 		tokens.reserve(str.size() / 4 + 4);
+
 		while(true)
 		{
 			css_token token = consume_token();
@@ -1101,5 +1103,4 @@ namespace yurba::html
 
 		return tokens;
 	}
-
 } // namespace yurba::html

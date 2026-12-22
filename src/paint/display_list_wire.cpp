@@ -316,6 +316,7 @@ namespace yurba::html
 			{
 				p.offset = in.f32();
 				get(in, p.color);
+
 				bool has = in.boolean();
 				float hint = in.f32();
 				if(has) p.hint = hint;
@@ -392,9 +393,11 @@ namespace yurba::html
 			o.f32(c.cy);
 			o.f32(c.rx);
 			o.f32(c.ry);
+
 			o.u32((uint32_t) c.points.size());
 			for(float v : c.points)
 				o.f32(v);
+
 			o.str(c.path);
 			o.f32(c.x);
 			o.f32(c.y);
@@ -410,10 +413,12 @@ namespace yurba::html
 			c.cy = in.f32();
 			c.rx = in.f32();
 			c.ry = in.f32();
+
 			uint32_t n = in.count(4);
 			c.points.resize(n);
 			for(float& v : c.points)
 				v = in.f32();
+
 			c.path = in.str();
 			c.x = in.f32();
 			c.y = in.f32();
@@ -446,12 +451,14 @@ namespace yurba::html
 		if(!m_replayable && !partial) return false;
 
 		const size_t count = written_size();
+
 		std::string buf;
 		buf.reserve(count * 48 + 16);
 		out_bytes o(buf);
 
 		o.u32(wire_version);
 		o.u32((uint32_t) count);
+
 		if(!write_commands(buf, writer)) return false;
 
 		out = std::move(buf);
@@ -643,6 +650,7 @@ namespace yurba::html
 					else if constexpr(std::is_same_v<T, push_filter_cmd>)
 					{
 						if(!put(o, c.filter)) return false;
+
 						put(o, c.bounds);
 						o.u64((uint64_t) (uintptr_t) c.key);
 						o.u64(c.version);
@@ -650,6 +658,7 @@ namespace yurba::html
 					else if constexpr(std::is_same_v<T, backdrop_cmd>)
 					{
 						if(!put(o, c.filter)) return false;
+
 						put(o, c.layer);
 					}
 					else if constexpr(std::is_same_v<T, cached_layer_cmd>)
@@ -666,6 +675,7 @@ namespace yurba::html
 					return true;
 				},
 				cmd);
+
 			if(!ok) return false;
 		}
 
@@ -684,14 +694,39 @@ namespace yurba::html
 		display_list list;
 		list.m_commands.reserve(n);
 
-		// the replaying container trusts the nesting: a pop without its push is refused here
-		int layers = 0;
-		int filters = 0;
-		int cached = 0;
+		// the replaying container trusts the nesting, and its layers outlive the list: a pop of another kind than the
+		// last push and anything left open are refused here. Clips are only counted, they may cross the end of a filter
+		enum class nested : uint8_t
+		{
+			layer,
+			filter,
+			cached
+		};
+
+		std::vector<nested> open;
 		int clips = 0;
 
-		// bounded: a tile's list holds a few thousand commands; 64 levels of nesting is far past any real page
-		const int max_depth = 256;
+		// bounded: far past the nesting of any real page
+		const size_t max_depth = 512;
+		const int max_clips = 256;
+
+		auto push = [&](nested kind)
+		{
+			if(open.size() >= max_depth) in.fail();
+			open.push_back(kind);
+		};
+
+		auto inside = [&](nested kind)
+		{
+			const bool ret = !open.empty() && open.back() == kind;
+			if(!ret) in.fail();
+			return ret;
+		};
+
+		auto pop = [&](nested kind)
+		{
+			if(inside(kind)) open.pop_back();
+		};
 
 		auto font_of = [&](uint64_t id) -> uint_ptr
 		{
@@ -758,6 +793,7 @@ namespace yurba::html
 			{
 				background_layer layer;
 				get(in, layer);
+
 				uint64_t id = in.u64();
 				std::shared_ptr<svg_picture> picture;
 				std::string url;
@@ -861,7 +897,7 @@ namespace yurba::html
 				clip_cmd c;
 				get(in, c.pos);
 				get(in, c.radius);
-				if(++clips > max_depth) in.fail();
+				if(++clips > max_clips) in.fail();
 				list.m_commands.emplace_back(std::move(c));
 				break;
 			}
@@ -870,7 +906,7 @@ namespace yurba::html
 			{
 				clip_shape_cmd c;
 				get(in, c.shape);
-				if(++clips > max_depth) in.fail();
+				if(++clips > max_clips) in.fail();
 				list.m_commands.emplace_back(std::move(c));
 				break;
 			}
@@ -890,23 +926,23 @@ namespace yurba::html
 				c.has_bounds = in.boolean();
 				get(in, c.bounds);
 				c.blend_mode = in.i32();
-				if(++layers > max_depth) in.fail();
+				push(nested::layer);
 				list.m_commands.emplace_back(std::move(c));
 				break;
 			}
 
 			case tag<begin_mask_cmd>:
-				if(layers <= 0) in.fail();
+				inside(nested::layer);
 				list.m_commands.emplace_back(begin_mask_cmd{});
 				break;
 
 			case tag<mask_composite_cmd>:
-				if(layers <= 0) in.fail();
+				inside(nested::layer);
 				list.m_commands.emplace_back(mask_composite_cmd{in.i32()});
 				break;
 
 			case tag<pop_layer_cmd>:
-				if(--layers < 0) in.fail();
+				pop(nested::layer);
 				list.m_commands.emplace_back(pop_layer_cmd{});
 				break;
 
@@ -917,13 +953,13 @@ namespace yurba::html
 				get(in, c.bounds);
 				c.key = (const void*) (uintptr_t) in.u64();
 				c.version = in.u64();
-				if(++filters > max_depth) in.fail();
+				push(nested::filter);
 				list.m_commands.emplace_back(std::move(c));
 				break;
 			}
 
 			case tag<pop_filter_cmd>:
-				if(--filters < 0) in.fail();
+				pop(nested::filter);
 				list.m_commands.emplace_back(pop_filter_cmd{});
 				break;
 
@@ -945,13 +981,13 @@ namespace yurba::html
 				c.opacity = in.f32();
 				c.has_transform = in.boolean();
 				get(in, c.transform);
-				if(++cached > max_depth) in.fail();
+				push(nested::cached);
 				list.m_commands.emplace_back(std::move(c));
 				break;
 			}
 
 			case tag<end_cached_layer_cmd>:
-				if(--cached < 0) in.fail();
+				pop(nested::cached);
 				list.m_commands.emplace_back(end_cached_layer_cmd{});
 				break;
 
@@ -960,6 +996,7 @@ namespace yurba::html
 				canvas_cmd c;
 				const uint64_t id = in.u64();
 				get(in, c.pos);
+
 				c.canvas = id ? reader.canvas_handle(id) : 0;
 				if(c.canvas) list.m_commands.emplace_back(c);
 				break;
@@ -970,6 +1007,7 @@ namespace yurba::html
 				media_cmd c;
 				const uint64_t id = in.u64();
 				get(in, c.pos);
+
 				std::shared_ptr<void> keep;
 				c.player = id ? reader.media(id, keep) : nullptr;
 				if(!c.player) break;
@@ -985,7 +1023,7 @@ namespace yurba::html
 			}
 		}
 
-		if(!in.ok() || !in.at_end()) return false;
+		if(!in.ok() || !in.at_end() || !open.empty() || clips != 0) return false;
 
 		out = std::move(list);
 		return true;

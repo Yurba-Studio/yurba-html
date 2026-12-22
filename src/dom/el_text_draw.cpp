@@ -59,6 +59,7 @@ namespace yurba::html
 			uint_ptr font;
 			document* doc;
 			document_container* container;
+			const position* clip;
 
 			web_color color;
 			bool invisible = false;
@@ -76,11 +77,11 @@ namespace yurba::html
 			bool find_color();
 			void find_selection();
 			pixel_t x_at(const unit& u, size_t off) const;
-			size_t find_unit_marks(const unit& u, mark* marks) const;
+			std::vector<mark> find_unit_marks(const unit& u) const;
 			void draw_mark(const unit& u, const mark& m);
-			void draw_parts(const unit& u, const mark* marks, size_t count);
+			void draw_parts(const unit& u, const std::vector<mark>& marks);
 			void draw_unit(const unit& u);
-			void draw_pieces(const render_text& line, pixel_t x, pixel_t y, const position* clip);
+			void draw_pieces(const render_text& line, pixel_t x, pixel_t y);
 	};
 
 	bool el_text::marked_text::find_color()
@@ -141,26 +142,37 @@ namespace yurba::html
 	}
 
 	// the marks on it: find matches as Chrome's (yellow, the current one orange, black text), then the selection over them
-	size_t el_text::marked_text::find_unit_marks(const unit& u, mark* marks) const
+	std::vector<el_text::marked_text::mark> el_text::marked_text::find_unit_marks(const unit& u) const
 	{
-		size_t count = 0;
+		std::vector<mark> marks;
 		if(finds)
 		{
-			for(const auto& m : *finds)
-			{
-				const size_t lo = std::max(m.start, u.begin);
-				const size_t hi = std::min(m.end, u.end);
-				if(lo >= hi || count >= 7) continue;
+			// the matches are in text order
+			auto first = std::partition_point(finds->begin(), finds->end(), [&](const text_mark& m) { return m.end <= u.begin; });
+			auto last = std::partition_point(first, finds->end(), [&](const text_mark& m) { return m.start < u.end; });
 
-				marks[count++] = {lo - u.begin, hi - u.begin, m.current ? web_color(0xFF, 0x96, 0x32) : web_color(0xFF, 0xFF, 0x00),
-				                  web_color(0, 0, 0), false};
+			// a long word can have thousands: only those in the painted part of it
+			if(clip && last - first > 8)
+			{
+				const pixel_t left = clip->left() - u.pos.x;
+				const pixel_t right = clip->right() - u.pos.x;
+				first = std::partition_point(first, last, [&](const text_mark& m) { return x_at(u, m.end - u.begin) < left; });
+				last = std::partition_point(first, last,
+				                            [&](const text_mark& m) { return x_at(u, std::max(m.start, u.begin) - u.begin) <= right; });
+			}
+
+			for(auto m = first; m != last; ++m)
+			{
+				marks.push_back({std::max(m->start, u.begin) - u.begin, std::min(m->end, u.end) - u.begin,
+				                 m->current ? web_color(0xFF, 0x96, 0x32) : web_color(0xFF, 0xFF, 0x00), web_color(0, 0, 0), false});
 			}
 		}
+
 		const size_t sel_lo = std::max(sel_start, u.begin);
 		const size_t sel_hi = std::min(sel_end, u.end);
-		if(selected && sel_lo < sel_hi) marks[count++] = {sel_lo - u.begin, sel_hi - u.begin, sel_back, sel_text, true};
+		if(selected && sel_lo < sel_hi) marks.push_back({sel_lo - u.begin, sel_hi - u.begin, sel_back, sel_text, true});
 
-		return count;
+		return marks;
 	}
 
 	void el_text::marked_text::draw_mark(const unit& u, const mark& m)
@@ -168,6 +180,7 @@ namespace yurba::html
 		pixel_t top = u.pos.y;
 		pixel_t bottom = u.pos.bottom();
 		position box(u.pos.x + x_at(u, m.a), top, std::max(x_at(u, m.b) - x_at(u, m.a), 0_px), 0_px);
+
 		if(m.selection)
 		{
 			// the selection is as high as the line, and a selected line end a space wide
@@ -206,43 +219,41 @@ namespace yurba::html
 	}
 
 	// the text: each part in the colour of the last mark over it, else its own (none: invisible text)
-	void el_text::marked_text::draw_parts(const unit& u, const mark* marks, size_t count)
+	void el_text::marked_text::draw_parts(const unit& u, const std::vector<mark>& marks)
 	{
-		size_t cuts[18];
-		size_t ncuts = 0;
-		cuts[ncuts++] = 0;
-		cuts[ncuts++] = u.text.size();
-		for(size_t i = 0; i < count; i++)
+		std::vector<size_t> cuts{0, u.text.size()};
+		cuts.reserve(2 + marks.size() * 2);
+		for(const auto& m : marks)
 		{
-			cuts[ncuts++] = std::min(marks[i].a, u.text.size());
-			cuts[ncuts++] = std::min(marks[i].b, u.text.size());
+			cuts.push_back(std::min(m.a, u.text.size()));
+			cuts.push_back(std::min(m.b, u.text.size()));
 		}
 
-		std::sort(cuts, cuts + ncuts);
-		ncuts = std::unique(cuts, cuts + ncuts) - cuts;
+		std::sort(cuts.begin(), cuts.end());
+		cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
 
-		part parts[18];
-		size_t nparts = 0;
-		for(size_t i = 0; i + 1 < ncuts; i++)
+		std::vector<part> parts;
+		parts.reserve(cuts.size());
+		for(size_t i = 0; i + 1 < cuts.size(); i++)
 		{
 			web_color c = color;
 			bool drawn = !invisible;
-			for(size_t k = 0; k < count; k++)
+			for(const auto& m : marks)
 			{
-				if(marks[k].a <= cuts[i] && marks[k].b >= cuts[i + 1])
+				if(m.a <= cuts[i] && m.b >= cuts[i + 1])
 				{
-					c = marks[k].text;
+					c = m.text;
 					drawn = true;
 				}
 			}
 
-			if(nparts && parts[nparts - 1].drawn == drawn && parts[nparts - 1].text == c)
-				parts[nparts - 1].b = cuts[i + 1];
+			if(!parts.empty() && parts.back().drawn == drawn && parts.back().text == c)
+				parts.back().b = cuts[i + 1];
 			else
-				parts[nparts++] = {cuts[i], cuts[i + 1], c, drawn};
+				parts.push_back({cuts[i], cuts[i + 1], c, drawn});
 		}
 
-		if(nparts == 1)
+		if(parts.size() == 1)
 		{
 			if(parts[0].drawn)
 				self.draw_placed(hdc, u.text, font, parts[0].text, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css());
@@ -254,12 +265,12 @@ namespace yurba::html
 		const pixel_t ctop = u.pos.y - 2 * u.pos.height - 50_px;
 		const pixel_t cht = 5 * u.pos.height + 100_px;
 
-		for(size_t i = 0; i < nparts; i++)
+		for(size_t i = 0; i < parts.size(); i++)
 		{
 			if(!parts[i].drawn) continue;
 
 			const pixel_t left = i == 0 ? u.pos.x - far : u.pos.x + x_at(u, parts[i].a);
-			const pixel_t right = i + 1 == nparts ? u.pos.right() + far : u.pos.x + x_at(u, parts[i].b);
+			const pixel_t right = i + 1 == parts.size() ? u.pos.right() + far : u.pos.x + x_at(u, parts[i].b);
 
 			container->set_clip(position(left, ctop, right - left, cht), border_radiuses());
 			self.draw_placed(hdc, u.text, font, parts[i].text, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css());
@@ -269,23 +280,26 @@ namespace yurba::html
 
 	void el_text::marked_text::draw_unit(const unit& u)
 	{
-		mark marks[8];
-		const size_t count = find_unit_marks(u, marks);
-		if(!count)
+		const std::vector<mark> marks = find_unit_marks(u);
+
+		if(marks.empty())
 		{
 			if(u.shown && !invisible && pass != 1)
 				self.draw_placed(hdc, u.text, font, color, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css());
 			return;
 		}
 
-		for(size_t i = 0; i < count && pass != 2; i++)
-			draw_mark(u, marks[i]);
+		if(pass != 2)
+		{
+			for(const auto& m : marks)
+				draw_mark(u, m);
+		}
 
-		if(u.shown && pass != 1) draw_parts(u, marks, count);
+		if(u.shown && pass != 1) draw_parts(u, marks);
 	}
 
 	// each piece where its own item was, as that item drew it
-	void el_text::marked_text::draw_pieces(const render_text& line, pixel_t x, pixel_t y, const position* clip)
+	void el_text::marked_text::draw_pieces(const render_text& line, pixel_t x, pixel_t y)
 	{
 		const auto* pieces = line.line_pieces();
 		const bool collapsible = self.collapses_spaces();
@@ -365,14 +379,14 @@ namespace yurba::html
 
 		document::ptr doc = get_document();
 
-		marked_text marked{*this, hdc, ri, el_parent, font, doc.get(), doc->container()};
+		marked_text marked{*this, hdc, ri, el_parent, font, doc.get(), doc->container(), clip};
 		if(!marked.find_color()) return;
 
 		marked.find_selection();
 
 		if(pieces)
 		{
-			marked.draw_pieces(*line, x, y, clip);
+			marked.draw_pieces(*line, x, y);
 			return;
 		}
 
@@ -420,6 +434,7 @@ namespace yurba::html
 		{
 			top = base.y + lb.top();
 			bottom = base.y + lb.bottom();
+
 			if(last) *last = lb.get_last_text_part().get() == ri;
 			return true;
 		};
@@ -476,6 +491,7 @@ namespace yurba::html
 				auto* container = get_document()->container();
 				const std::string ellipsis = "\xE2\x80\xA6"; // U+2026
 				pixel_t ew = container->text_width(ellipsis.c_str(), font);
+
 				if(pos.right() + ew <= line_right + 1_px)
 				{
 					draw_text_run(hdc, text, font, color, pos, css);
@@ -489,6 +505,7 @@ namespace yurba::html
 				{
 					draw_with_ellipsis(hdc, text, font, color, pos, line_right, css);
 				}
+
 				return;
 			}
 		}
@@ -553,6 +570,7 @@ namespace yurba::html
 				if(c == 0xFF08 || c == 0xFF09 || c == 0xFF0D || c == 0xFF1A || c == 0xFF1B || (c >= 0xFF1C && c <= 0xFF1E) || c == 0xFF3B ||
 				   c == 0xFF3D || c == 0xFF3F || (c >= 0xFF5B && c <= 0xFF60) || c == 0xFFE3)
 					return false;
+
 				return c <= 0xFF60 || c >= 0xFFE0;
 			}
 
@@ -634,88 +652,95 @@ namespace yurba::html
 		return true;
 	}
 
-	// drawn last to first so the first is on top; blur sigma is half the radius
+	// the last shadow first, so the first is on top; blur sigma is half the radius
+	static void draw_text_shadows(document_container* container, uint_ptr hdc, const std::string& text, uint_ptr font, const position& pos,
+	                              const css_properties& css, const void* owner)
+	{
+		const auto& shadows = css.get_text_shadows();
+		for(auto it = shadows.rbegin(); it != shadows.rend(); ++it)
+		{
+			position shifted = pos;
+			shifted.x += it->x.calc_percent(0_px);
+			shifted.y += it->y.calc_percent(0_px);
+
+			pixel_t blur = it->blur.calc_percent(0_px);
+			if(blur <= 0_px)
+			{
+				container->draw_text(hdc, text.c_str(), font, it->color, shifted);
+				continue;
+			}
+
+			css_filter_function fn;
+			fn.kind = css_filter_function::k_blur;
+			fn.blur = css_length(static_cast<float>(blur.value()) / 2, css_units_px);
+			css_filter filter = {fn};
+
+			position bounds = shifted;
+			bounds.x -= blur * 3_px;
+			bounds.y -= blur * 3_px;
+			bounds.width += blur * 6_px;
+			bounds.height += blur * 6_px;
+
+			// The shadow is the text, font, colour and blur and nothing else, so the container may keep it: the time
+			// over YouTube's player was blurred again on every repaint of the controls. The key only spreads the
+			// entries; the version says what is drawn.
+			uint64_t version = std::hash<std::string>()(text);
+			auto mix = [&version](uint64_t v)
+			{
+				version = (version ^ v) * 1099511628211ull;
+			};
+
+			mix(static_cast<uint64_t>(font));
+			mix((uint64_t(it->color.red) << 24) | (uint64_t(it->color.green) << 16) | (uint64_t(it->color.blue) << 8) | it->color.alpha);
+
+			float fb = static_cast<float>(blur);
+			uint32_t bb = 0;
+			memcpy(&bb, &fb, sizeof(bb));
+			mix(bb);
+
+			if(!version) version = 1;
+
+			const void* key = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(owner) ^ (version & 0xfff0));
+			filter_draw draw = filter_draw_clip;
+			uint_ptr layer = container->push_filter(hdc, filter, bounds, key, version, draw);
+			if(draw != filter_draw_none)
+			{
+				container->draw_text(layer, text.c_str(), font, it->color, shifted);
+			}
+			container->pop_filter(hdc, layer);
+		}
+	}
+
+	// light text is darkened when backgrounds aren't printed
+	static web_color print_economy_color(web_color color)
+	{
+		int dr = 255 - color.red;
+		int dg = 255 - color.green;
+		int db = 255 - color.blue;
+		if(dr * dr + dg * dg + db * db > 65025) return color;
+
+		float r = color.red / 255.0f;
+		float g = color.green / 255.0f;
+		float b = color.blue / 255.0f;
+		float v = std::max(r, std::max(g, b));
+		float k = v == 0 ? 0 : std::max(0.0f, (v - 0.33f) / v);
+
+		color.red = (byte) (r * k * 255.99f);
+		color.green = (byte) (g * k * 255.99f);
+		color.blue = (byte) (b * k * 255.99f);
+		return color;
+	}
+
 	void el_text::draw_text_run(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
 	                            const css_properties& css) const
 	{
 		auto* container = get_document()->container();
 
-		if(!get_document()->text_mask_mode())
-		{
-			const auto& shadows = css.get_text_shadows();
-			for(auto it = shadows.rbegin(); it != shadows.rend(); ++it)
-			{
-				position shifted = pos;
-				shifted.x += it->x.calc_percent(0_px);
-				shifted.y += it->y.calc_percent(0_px);
-
-				pixel_t blur = it->blur.calc_percent(0_px);
-				if(blur <= 0_px)
-				{
-					container->draw_text(hdc, text.c_str(), font, it->color, shifted);
-					continue;
-				}
-
-				css_filter_function fn;
-				fn.kind = css_filter_function::k_blur;
-				fn.blur = css_length(static_cast<float>(blur.value()) / 2, css_units_px);
-				css_filter filter = {fn};
-
-				position bounds = shifted;
-				bounds.x -= blur * 3_px;
-				bounds.y -= blur * 3_px;
-				bounds.width += blur * 6_px;
-				bounds.height += blur * 6_px;
-
-				// The shadow is the text, font, colour and blur and nothing else, so the container may keep it: the time
-				// over YouTube's player was blurred again on every repaint of the controls. The key only spreads the
-				// entries; the version says what is drawn.
-				uint64_t version = std::hash<std::string>()(text);
-				auto mix = [&version](uint64_t v)
-				{
-					version = (version ^ v) * 1099511628211ull;
-				};
-
-				mix(static_cast<uint64_t>(font));
-				mix((uint64_t(it->color.red) << 24) | (uint64_t(it->color.green) << 16) | (uint64_t(it->color.blue) << 8) |
-				    it->color.alpha);
-
-				float fb = static_cast<float>(blur);
-				uint32_t bb = 0;
-				memcpy(&bb, &fb, sizeof(bb));
-				mix(bb);
-
-				if(!version) version = 1;
-
-				const void* key = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(this) ^ (version & 0xfff0));
-				filter_draw draw = filter_draw_clip;
-				uint_ptr layer = container->push_filter(hdc, filter, bounds, key, version, draw);
-				if(draw != filter_draw_none)
-				{
-					container->draw_text(layer, text.c_str(), font, it->color, shifted);
-				}
-				container->pop_filter(hdc, layer);
-			}
-		}
+		if(!get_document()->text_mask_mode()) draw_text_shadows(container, hdc, text, font, pos, css, this);
 
 		if(get_document()->print_economy() && css.get_print_color_adjust() != print_color_adjust_exact)
 		{
-			int dr = 255 - color.red;
-			int dg = 255 - color.green;
-			int db = 255 - color.blue;
-
-			if(dr * dr + dg * dg + db * db <= 65025)
-			{
-				float r = color.red / 255.0f;
-				float g = color.green / 255.0f;
-				float b = color.blue / 255.0f;
-				float v = std::max(r, std::max(g, b));
-				float k = v == 0 ? 0 : std::max(0.0f, (v - 0.33f) / v);
-
-				color.red = (byte) (r * k * 255.99f);
-				color.green = (byte) (g * k * 255.99f);
-				color.blue = (byte) (b * k * 255.99f);
-			}
+			color = print_economy_color(color);
 		}
 
 		if(css.vertical_direction() > 0 && css.get_writing_mode() != writing_mode_sideways_rl &&
@@ -774,6 +799,7 @@ namespace yurba::html
 		}
 
 		std::string truncated = (lo ? text.substr(0, boundaries[lo - 1]) : std::string()) + ellipsis;
+
 		draw_text_run(hdc, truncated, font, color, pos, css);
 	}
 } // namespace yurba::html

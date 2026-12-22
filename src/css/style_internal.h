@@ -33,6 +33,11 @@ namespace yurba::html
 	bool parse_bg_position_size(const css_token_vector& tokens, int& index, css_length& x, css_length& y, css_size& size);
 	bool parse_bg_size(const css_token_vector& tokens, int& index, css_size& size);
 	bool parse_two_lengths(const css_token_vector& tokens, css_length len[2], int options);
+
+	// a math function that gives a number becomes the NUMBER token of its value in buf, cut to the range as the standard
+	// says, with f_percentage a PERCENTAGE too, with f_integer rounded; other tokens come back as they are
+	const css_token& number_token(const css_token& tok, css_token& buf, int options, float min, float max);
+
 	int parse_1234_lengths(const css_token_vector& tokens, css_length len[4], int options, css_values keywords = {});
 	bool parse_border_width(const css_token& tok, css_length& width);
 	bool parse_font_family(const css_token_vector& tokens, std::string& font_family);

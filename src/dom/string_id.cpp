@@ -16,7 +16,6 @@ static std::mutex mutex;
 
 namespace yurba::html
 {
-
 	static std::unordered_map<std::string, string_id> map(4096);
 	// a deque keeps references from _s() valid while other threads add names
 	static std::deque<std::string> array;
@@ -52,6 +51,7 @@ namespace yurba::html
 		{
 			trim(name);
 			assert(name[0] == '_' && name.back() == '_');
+
 			name = name.substr(1, name.size() - 2); // _border_color_ -> border-color
 			std::replace(name.begin(), name.end(), '_', '-');
 			_id(name);
@@ -184,6 +184,7 @@ namespace yurba::html
 	static string_id lookup_id(const std::string& str, const std::string** stored)
 	{
 		lock_guard;
+
 		auto it = map.find(str);
 		if(it != map.end())
 		{
@@ -195,6 +196,7 @@ namespace yurba::html
 		array.push_back(str);
 		if(stored) *stored = &array.back();
 		publish_id(array.size() - 1, &array.back());
+
 		return map[str] = static_cast<string_id>(array.size() - 1);
 	}
 
@@ -212,5 +214,4 @@ namespace yurba::html
 		lock_guard;
 		return array[id];
 	}
-
 } // namespace yurba::html

@@ -138,6 +138,7 @@ namespace yurba::html
 				{
 					return static_cast<int>(m_image.size()) + 1;
 				}
+
 				return static_cast<int>(m_image.size());
 			}
 

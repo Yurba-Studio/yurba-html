@@ -106,6 +106,7 @@ namespace yurba::html
 		css_token_vector rest;
 		bool ring_style = false;
 		bool ring_color = false;
+
 		for(const auto& tok : tokens)
 		{
 			if(tok.ident() == "auto" && !ring_style)
@@ -120,8 +121,10 @@ namespace yurba::html
 		{
 			return;
 		}
+
 		if(ring_style && style != border_style_none) return; // two styles
 		if(ring_color) color = web_color(16, 16, 16);
+
 		if(ring_color && std::any_of(rest.begin(), rest.end(),
 		                             [&](const css_token& t)
 		                             {
@@ -301,6 +304,7 @@ namespace yurba::html
 			css_length width;
 			border_style style;
 			web_color color;
+
 			if(parse_border_helper(d.value, d.container, width, style, color))
 			{
 				add_parsed_property(_column_rule_width_, property_value(width, d.important));
@@ -340,6 +344,7 @@ namespace yurba::html
 				              : d.name == _border_start_end_radius_ ? _border_start_end_radius_x_
 				              : d.name == _border_end_start_radius_ ? _border_end_start_radius_x_
 				                                                    : _border_end_end_radius_x_;
+
 				add_parsed_property(x, property_value(len[0], d.important));
 				add_parsed_property(string_id(x + 4), property_value(len[1], d.important)); // -y ids follow the four -x ones
 			}
@@ -353,6 +358,7 @@ namespace yurba::html
 			if(n == 1 || n == 2)
 			{
 				bool inl = d.name == _border_inline_width_;
+
 				add_parsed_property(inl ? _border_left_width_ : _border_top_width_, property_value(len[0], d.important));
 				add_parsed_property(inl ? _border_right_width_ : _border_bottom_width_, property_value(len[n - 1], d.important));
 			}
@@ -367,6 +373,7 @@ namespace yurba::html
 			if(n == 1 || n == 2)
 			{
 				bool inl = d.name == _border_inline_style_;
+
 				add_parsed_property(inl ? _border_left_style_ : _border_top_style_, property_value(idx[0], d.important));
 				add_parsed_property(inl ? _border_right_style_ : _border_bottom_style_, property_value(idx[n - 1], d.important));
 			}
@@ -381,6 +388,7 @@ namespace yurba::html
 			if(n == 1 || n == 2)
 			{
 				bool inl = d.name == _border_inline_color_;
+
 				add_parsed_property(inl ? _border_left_color_ : _border_top_color_, property_value(clr[0], d.important));
 				add_parsed_property(inl ? _border_right_color_ : _border_bottom_color_, property_value(clr[n - 1], d.important));
 			}
@@ -406,6 +414,7 @@ namespace yurba::html
 			{
 				const string_id ids[5] = {_border_image_source_, _border_image_slice_, _border_image_width_, _border_image_outset_,
 				                          _border_image_repeat_};
+
 				for(int i = 0; i < 5; i++)
 				{
 					if(parts[i].empty())

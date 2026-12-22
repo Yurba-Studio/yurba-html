@@ -38,6 +38,7 @@ yurba::html::rendered_width yurba::html::render_item_block::place_float(const st
 	}
 
 	formatting_context::new_position new_pos;
+
 	formatting_context::el_position el_pos;
 	el_pos.el_pos = el->pos();
 	el_pos.el_pos += el->get_margins();
@@ -53,6 +54,7 @@ yurba::html::rendered_width yurba::html::render_item_block::place_float(const st
 	{
 		el->pos().x = self_size.render_width.value - el_pos.el_pos.width + el->content_offset_left();
 		el_pos.el_pos.x = self_size.render_width.value - el_pos.el_pos.width;
+
 		new_pos = fmt_ctx->place_to_right(el_pos);
 	}
 
@@ -97,20 +99,16 @@ namespace
 		const auto& prop = tag->cascaded_property(yurba::html::_counter_increment_);
 		if(!prop.is<yurba::html::string_vector>()) return 1;
 
-		std::vector<std::string> tokens;
-		for(const auto& t : prop.get<yurba::html::string_vector>())
-		{
-			if(t.find_first_not_of(" \t\r\n") != std::string::npos) tokens.push_back(t);
-		}
+		static const yurba::html::string_id list_item = yurba::html::_id("list-item");
+		int step = 1;
 
-		for(size_t i = 0; i < tokens.size(); i++)
-		{
-			if(tokens[i] != "list-item") continue;
+		element::parse_counter_tokens(prop.get<yurba::html::string_vector>(), 1,
+		                              [&](yurba::html::string_id name, int value)
+		                              {
+										  if(name == list_item) step = value;
+									  });
 
-			return i + 1 < tokens.size() && yurba::html::is_number(tokens[i + 1], false) ? atoi(tokens[i + 1].c_str()) : 1;
-		}
-
-		return 1;
+		return step;
 	}
 
 	// The last list item of el's subtree in tree order (el itself comes before its descendants).
@@ -151,6 +149,7 @@ namespace
 		{
 			if(is_list_owner(p.get())) return p.get();
 		}
+
 		return item->parent().get();
 	}
 
@@ -272,6 +271,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_block::init()
 				continue;
 			}
 		}
+
 		++iter;
 	}
 
@@ -317,6 +317,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_block::init()
 		decltype(m_children) new_children;
 		decltype(m_children) inlines;
 		bool not_ws_added = false;
+
 		for(const auto& el : m_children)
 		{
 			if(inline_level(el))
@@ -333,6 +334,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_block::init()
 				{
 					auto anon_el = std::make_shared<html_tag>(src_el());
 					auto anon_ri = new_render<render_item_block>(anon_el);
+
 					for(const auto& inl : inlines)
 					{
 						anon_ri->add_child(inl);
@@ -353,6 +355,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_block::init()
 		{
 			auto anon_el = std::make_shared<html_tag>(src_el());
 			auto anon_ri = new_render<render_item_block>(anon_el);
+
 			for(const auto& inl : inlines)
 			{
 				anon_ri->add_child(inl);
@@ -370,6 +373,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_block::init()
 		ret = new_render<render_item_inline_context>(src_el());
 		ret->parent(parent());
 		ret->children() = children();
+
 		for(const auto& el : ret->children())
 		{
 			el->parent(ret);
@@ -462,6 +466,7 @@ void yurba::html::render_item_block::render_columns(pixel_t x, pixel_t y, const 
 	pixel_t gap = std::max(0_px, css().get_multicol_gap().calc_percent(avail));
 	int count = css().get_column_count();
 	int n = count;
+
 	if(!css().get_column_width().is_predefined())
 	{
 		pixel_t cw = std::max(1_px, css().get_column_width().calc_percent(avail));
@@ -486,6 +491,7 @@ void yurba::html::render_item_block::render_columns(pixel_t x, pixel_t y, const 
 	fxw().m_span_width = avail;
 	_render_content(x, y, true, self_size.new_width(width + (static_cast<pixel_t>(self_size.width) - self_size.render_width)), fmt_ctx);
 	fxw().m_span_width = 0_px;
+
 	m_pos.width = avail;
 
 	pixel_t max_height = 0_px;
@@ -507,6 +513,7 @@ void yurba::html::render_item_block::set_height(const containing_block_context& 
 	// an anonymous box's height is auto unless a flex or grid container sets it
 	bool anonymous_auto =
 		src_el()->is_anonymous() && (containing_block_size.size_mode & containing_block_context::size_mode_exact_height) == 0;
+
 	if(self_size.height.type != containing_block_context::cbc_value_type_auto &&
 	   ((containing_block_size.size_mode & containing_block_context::size_mode_content) == 0) && !anonymous_auto)
 	{
@@ -542,6 +549,7 @@ void yurba::html::render_item_block::set_height(const containing_block_context& 
 		{
 			pixel_t box_width = m_pos.width + box_sizing_width();
 			pixel_t box_height = box_width / pixel_t(css().get_aspect_ratio()) - box_sizing_height();
+
 			m_pos.height = std::max(m_pos.height, box_height);
 		}
 	}
@@ -580,6 +588,7 @@ yurba::html::rendered_width yurba::html::render_item_block::outer_width(const co
 {
 	rendered_width ret;
 	pixel_t natural = ret_width;
+
 	if(css().get_width().is_predefined() && (containing_block_size.size_mode & containing_block_context::size_mode_content) != 0)
 	{
 		natural = std::max(natural, content_width);
@@ -603,6 +612,7 @@ yurba::html::rendered_width yurba::html::render_item_block::outer_width(const co
 	}
 
 	ret.natural_width = natural + content_offset_width();
+
 	if(css().get_width().is_predefined())
 	{
 		pixel_t min_content = ret_min_width;
@@ -638,7 +648,9 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 	}
 
 	auto [ret_width, ret_min_width] = _render_content(x, y, second_pass, self_size, fmt_ctx);
+
 	if(css().get_line_clamp() > 0 || !m_clamp_marked.empty()) apply_line_clamp(self_size);
+
 	pixel_t content_height = m_pos.height;
 
 	// m_pos.height may already be the specified height
@@ -689,6 +701,7 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 	}
 
 	if(fx().m_multicol) fxw().m_multicol.reset();
+
 	if(css().is_multicol() && (containing_block_size.size_mode & containing_block_context::size_mode_content) == 0 && !is_root() &&
 	   !src_el()->is_replaced() && m_pos.width > 0_px)
 	{
@@ -699,6 +712,7 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 
 	// a text field is a block here whatever its display (element::create_render_item)
 	auto ctl = dynamic_cast<const el_control*>(src_el().get());
+
 	if(m_pos.height > content_height && is_button_like(src_el()) &&
 	   (is_one_of(css().get_display(), display_block, display_inline_block, display_list_item) || (ctl && ctl->is_text_field())))
 	{
@@ -732,6 +746,7 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 			size sz;
 			std::string list_image_baseurl = src_el()->css().get_list_style_image_baseurl();
 			src_el()->get_document()->container()->get_image_size(list_image.c_str(), list_image_baseurl.c_str(), sz);
+
 			m_pos.height = std::max(m_pos.height, sz.height);
 		}
 	}
@@ -826,6 +841,7 @@ void yurba::html::render_item_block::line_clamp::end_at(const std::vector<std::u
 	for(const auto& item : lbs[i]->items())
 	{
 		if(item->get_type() != line_box_item::type_text_part) continue;
+
 		const auto& src = item->get_el()->src_el();
 		if(src->is_text() && !item->get_el()->is_white_space()) last = item->get_el();
 	}
@@ -915,7 +931,9 @@ void yurba::html::render_item_block::apply_line_clamp(const containing_block_con
 	}
 
 	m_clamp_marked.clear();
+
 	const int lines = css().get_line_clamp();
+
 	if(lines <= 0 || src_el()->is_replaced() || css().is_multicol()) return;
 
 	line_clamp clamp{*this, css().line_clamp_discards(), lines};
@@ -930,6 +948,7 @@ void yurba::html::render_item_block::apply_line_clamp(const containing_block_con
 	}
 
 	m_clamp_last.reset();
+
 	if(self_size.height.type == containing_block_context::cbc_value_type_auto && clamp.more)
 	{
 		m_pos.height = clamp.bottom;

@@ -17,6 +17,7 @@ namespace yurba::html
 		constexpr auto none_val = split_css_values<10>("none;min-content;max-content;fit-content;stretch;-webkit-fill-available;"
 		                                               "-moz-available;-webkit-min-content;-webkit-max-content;-webkit-fit-content");
 		const bool max = is_one_of(name, _max_width_, _max_height_);
+
 		css_length length;
 		if(val.type == CV_FUNCTION && lowcase(val.name()) == "calc-size")
 		{
@@ -38,6 +39,7 @@ namespace yurba::html
 	{
 		int bits = 0;
 		bool ok = !value.empty();
+
 		for(const auto& tok : value)
 		{
 			if(tok.type != IDENT)
@@ -48,6 +50,7 @@ namespace yurba::html
 
 			std::string kw = lowcase(tok.ident());
 			int bit = 0;
+
 			if(kw == "none" || kw == "strict" || kw == "content")
 			{
 				if(value.size() != 1)
@@ -72,6 +75,7 @@ namespace yurba::html
 				bit = contain_style;
 			else if(kw == "paint")
 				bit = contain_paint;
+
 			if(!bit || (bits & bit) || ((bit & (contain_size | contain_inline_size)) && (bits & (contain_size | contain_inline_size))))
 			{
 				ok = false;
@@ -91,6 +95,7 @@ namespace yurba::html
 		std::vector<int> autos;
 		bool ok = true;
 		bool have_auto = false;
+
 		for(const auto& tok : value)
 		{
 			if(tok.ident() == "auto" && !have_auto)
@@ -100,6 +105,7 @@ namespace yurba::html
 			}
 
 			autos.push_back(have_auto ? 1 : 0);
+
 			css_length len;
 			if(tok.ident() == "none")
 			{
@@ -144,8 +150,12 @@ namespace yurba::html
 		bool has_width = false;
 		bool has_count = false;
 		bool ok = true;
-		for(const auto& tok : value)
+
+		for(const auto& item : value)
 		{
+			css_token buf;
+			const css_token& tok = number_token(item, buf, f_integer, 1, css_max_number);
+
 			if(tok.type == NUMBER && tok.n.number_type == css_number_integer && tok.n.number >= 1 && !has_count)
 			{
 				count = tok;
@@ -196,16 +206,19 @@ namespace yurba::html
 			if(n == 1 || n == 2)
 			{
 				bool inl = name - base == 6;
+
 				add_parsed_property(string_id(top + (inl ? 3 : 0)), property_value(len[0], important));
 				add_parsed_property(string_id(top + (inl ? 1 : 2)), property_value(len[n - 1], important));
 			}
 		}
 
 		break;
+
 		default:
 		{
 			// top, right, bottom, left, block-start, block-end, inline-start, inline-end
 			static const int sides[] = {0, 0, 1, 2, 3, 0, 0, 0, 2, 3, 1};
+
 			css_length l;
 			if(value.size() == 1 && l.from_token(value[0], options, keywords))
 			{
@@ -261,6 +274,7 @@ namespace yurba::html
 			if(n == 1 || n == 2)
 			{
 				bool inl = d.name == _margin_inline_;
+
 				add_parsed_property(inl ? _margin_left_ : _margin_top_, property_value(len[0], d.important));
 				add_parsed_property(inl ? _margin_right_ : _margin_bottom_, property_value(len[n - 1], d.important));
 			}
@@ -287,6 +301,7 @@ namespace yurba::html
 			if(n == 1 || n == 2)
 			{
 				bool inl = d.name == _inset_inline_;
+
 				add_parsed_property(inl ? _left_ : _top_, property_value(len[0], d.important));
 				add_parsed_property(inl ? _right_ : _bottom_, property_value(len[n - 1], d.important));
 			}
@@ -319,6 +334,7 @@ namespace yurba::html
 			if(n == 1 || n == 2)
 			{
 				bool inl = d.name == _padding_inline_;
+
 				add_parsed_property(inl ? _padding_left_ : _padding_top_, property_value(len[0], d.important));
 				add_parsed_property(inl ? _padding_right_ : _padding_bottom_, property_value(len[n - 1], d.important));
 			}
@@ -340,17 +356,22 @@ namespace yurba::html
 
 		// 0 is 100%
 		case _zoom_:
-			if(d.val.type == NUMBER || d.val.type == PERCENTAGE)
+		{
+			css_token buf;
+			const css_token& val = number_token(d.val, buf, f_number | f_percentage, 0, css_max_number);
+
+			if(val.type == NUMBER || val.type == PERCENTAGE)
 			{
-				float v = d.val.type == PERCENTAGE ? d.val.n.number / 100.0f : d.val.n.number;
+				float v = val.type == PERCENTAGE ? val.n.number / 100.0f : val.n.number;
 				if(v >= 0) add_parsed_property(d.name, property_value(v == 0 ? 1.0f : std::min(v, 100.0f), d.important));
 			}
 			else if(d.val.type == IDENT && (d.val.ident() == "normal" || d.val.ident() == "reset"))
 			{
 				add_parsed_property(d.name, property_value(1.0f, d.important));
 			}
+		}
 
-			break;
+		break;
 
 		// 4 lengths from the border box's top left, auto as predefined; commas are optional
 		case _clip_:
@@ -362,6 +383,7 @@ namespace yurba::html
 			{
 				std::vector<css_length> edges;
 				bool ok = true;
+
 				for(const auto& t : d.value[0].value)
 				{
 					if(t.type == WHITESPACE || t.ch == ',') continue;
@@ -371,6 +393,7 @@ namespace yurba::html
 						l = css_length::predef_value(0);
 					else if(!l.from_token(t, f_length))
 						ok = false;
+
 					edges.push_back(l);
 				}
 
@@ -397,17 +420,21 @@ namespace yurba::html
 			{
 				int values[2];
 				bool ok = true;
+
 				for(size_t i = 0; i < d.value.size(); i++)
 				{
 					std::string kw = d.value[i].ident();
 					if(kw == "overlay") kw = "auto";
+
 					auto index = css_values(overflow_strings).value_index(kw);
 					ok = ok && index.has_value();
 					if(index.has_value()) values[i] = *index;
 				}
 
 				if(!ok) break;
+
 				if(d.value.size() == 1) values[1] = values[0];
+
 				if(d.name != _overflow_y_) add_parsed_property(_overflow_x_, property_value(values[0], d.important));
 				if(d.name != _overflow_x_)
 					add_parsed_property(_overflow_y_, property_value(values[d.name == _overflow_ ? 1 : 0], d.important));
@@ -466,6 +493,7 @@ namespace yurba::html
 		case _scrollbar_gutter_:
 		{
 			std::string all;
+
 			for(const auto& t : d.value)
 			{
 				if(t.type == IDENT)
@@ -480,6 +508,7 @@ namespace yurba::html
 				add_parsed_property(d.name, property_value(scrollbar_gutter_stable, d.important));
 			else if(all == "stable both-edges" || all == "both-edges stable")
 				add_parsed_property(d.name, property_value(scrollbar_gutter_stable_both, d.important));
+
 			break;
 		}
 
@@ -526,7 +555,9 @@ namespace yurba::html
 		case _line_clamp_:
 			if(!d.value.empty())
 			{
-				const auto& t = d.value[0];
+				css_token buf;
+				const auto& t = number_token(d.value[0], buf, f_integer, 1, css_max_number);
+
 				// one property for both: lines * 2, +1 for line-clamp (no -webkit-box needed); 0 is none
 				if(t.type == IDENT && lowcase(t.ident()) == "none" && d.value.size() == 1)
 				{
@@ -576,12 +607,17 @@ namespace yurba::html
 			break;
 
 		case _column_count_:
-			if(d.ident == "auto" || (d.val.type == NUMBER && d.val.n.number_type == css_number_integer && d.val.n.number >= 1))
-			{
-				add_length_property(d.name, d.val, split_css_values<1>("auto"), f_integer | f_positive, d.important);
-			}
+		{
+			css_token buf;
+			const css_token& val = number_token(d.val, buf, f_integer, 1, css_max_number);
 
-			break;
+			if(d.ident == "auto" || (val.type == NUMBER && val.n.number_type == css_number_integer && val.n.number >= 1))
+			{
+				add_length_property(d.name, val, split_css_values<1>("auto"), f_integer | f_positive, d.important);
+			}
+		}
+
+		break;
 
 		case _column_width_:
 			add_length_property(d.name, d.val, split_css_values<1>("auto"), f_length | f_positive, d.important);

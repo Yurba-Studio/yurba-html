@@ -71,6 +71,8 @@ namespace yurba::html
 		auto kept = m_reusable_renders.find(el.get());
 		if(kept != m_reusable_renders.end() && kept->second == ri) return;
 
+		ri->before_rebuild();
+
 		if(const auto& sv = ri->get_scroll_view())
 		{
 			auto top = el;
@@ -248,6 +250,7 @@ namespace yurba::html
 			if(!t) continue;
 
 			if(t->m_display_changed && (changed.empty() || changed.back() != e)) changed.push_back(e);
+
 			find_changed(child, changed);
 		}
 	}
@@ -257,6 +260,7 @@ namespace yurba::html
 		// children_changed runs after the walk: for a <select> it replaces the children
 		std::vector<element::ptr> changed;
 		find_changed(el, changed);
+
 		for(const auto& e : changed)
 			doc.children_changed(e);
 	}
@@ -315,6 +319,7 @@ namespace yurba::html
 	void document::layout_change::clear_marks(const element::ptr& x)
 	{
 		if(auto t = x->as_html_tag()) t->m_layout_style_changed = t->m_display_changed = false;
+
 		for(const auto& c : x->children())
 			clear_marks(c);
 	}
@@ -324,6 +329,7 @@ namespace yurba::html
 		if(auto tag = e->as_html_tag())
 		{
 			tag->m_display_changed = false;
+
 			if(tag->m_layout_style_changed && box_only && top)
 			{
 				// Its descendants are laid out again against its new box when it is: their layouts are kept for
@@ -336,6 +342,7 @@ namespace yurba::html
 						ri->mark_layout_dirty();
 						return true;
 					});
+
 				doc.m_layout_dirty = true;
 			}
 			else if(tag->m_layout_style_changed)
@@ -367,6 +374,7 @@ namespace yurba::html
 	void document::apply_styles(const element::ptr& el)
 	{
 		auto tag = dynamic_cast<html_tag*>(el.get());
+
 		el->apply_stylesheet(m_master_css);
 		if(tag) tag->apply_presentational_hints();
 		el->apply_stylesheet(m_styles);
@@ -378,6 +386,7 @@ namespace yurba::html
 	{
 		restyle_reason_scope reason_scope(this, "restyle");
 		style_cache_scope cache(this);
+
 		if(!m_finalized || !el || !m_root) return;
 		if(defer_hidden(el)) return;
 
@@ -439,6 +448,7 @@ namespace yurba::html
 		{
 			keep_scope keeping(keep.empty() ? nullptr : &keep);
 			el->reset_styles();
+
 			if(fresh)
 			{
 				el->parse_attributes();
@@ -587,8 +597,10 @@ namespace yurba::html
 				element::ptr top = e;
 				while(top->parent())
 					top = top->parent();
+
 				return top != m_root;
 			});
+
 		if(!gone) return;
 
 		std::vector<element::ptr> boxes;

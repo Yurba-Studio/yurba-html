@@ -34,6 +34,8 @@ namespace yurba::html
 			bool m_default_kept = false;
 			bool m_default_checked = false;
 			std::vector<std::weak_ptr<element>> m_default_selected; // the options of a <select>
+			// how many options there were when a script chose none of them; 0: it didn't
+			size_t m_none_of = 0;
 
 		public:
 			explicit el_control(const std::shared_ptr<document>& doc);
@@ -41,6 +43,8 @@ namespace yurba::html
 			std::string type() const;
 			bool is_text_field() const;
 			bool is_checkable() const;
+			// a checkbox whose script set indeterminate
+			bool is_mixed() const;
 			bool is_select() const;
 			bool is_submit() const;
 			bool is_password() const;
@@ -68,6 +72,7 @@ namespace yurba::html
 			bool take_change()
 			{
 				if(m_value == m_change_base) return false;
+
 				m_change_base = m_value;
 				return true;
 			}
@@ -140,9 +145,9 @@ namespace yurba::html
 			// true if it scrolled, which needs a relayout
 			bool scroll_to_caret();
 
-			// notify = true fires the input and change events
 			bool checked() const { return get_attr("checked") != nullptr; }
 
+			// notify = true fires the input and change events
 			void set_checked(bool checked, bool notify);
 
 			// the state flips before the click event and reverts if it's cancelled
@@ -166,6 +171,12 @@ namespace yurba::html
 
 			elements_list options() const;
 			int selected_index() const;
+			// A script chose no option of a single <select> (selectedIndex = -1): it shows nothing, until one is chosen or
+			// the list changes.
+			void choose_none(bool none);
+
+			bool none_chosen() const { return m_none_of && m_none_of == options().size(); }
+
 			void select_option(int index, bool notify);
 			static std::string option_label(const std::shared_ptr<element>& option);
 

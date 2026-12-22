@@ -34,9 +34,8 @@ namespace yurba::html
 		}
 
 		// The inherited groups are kept longer, found by a few of their values first. The style cache tells parents apart
-		// by these groups' addresses (css_properties::parent_value_key): a list item whose text group was a copy of its
-		// previous sibling's made every element below it miss the cache. A YouTube list item has more distinct text groups
-		// than the eight recent ones, so inserted items computed nearly every element in full.
+		// by these groups' addresses (css_properties::parent_value_key), and a YouTube list item has more distinct text
+		// groups than the eight recent ones: with only those, every element below it missed the cache.
 		uint64_t group_print(const style_text& t)
 		{
 			uint64_t h = 1469598103934665603ull;

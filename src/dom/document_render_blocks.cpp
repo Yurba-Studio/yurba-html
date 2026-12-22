@@ -68,6 +68,7 @@ namespace yurba::html
 
 		using old_box = old_box_list::entry;
 		old_box_list old;
+
 		std::function<size_t(const std::shared_ptr<render_item>&)> collect = [&](const std::shared_ptr<render_item>& ri)
 		{
 			const size_t i = old.boxes.size();
@@ -106,12 +107,14 @@ namespace yurba::html
 		// were alive, each rebuild left the size classes of the boxes with holes (Reddit: ~13 MB in 256-byte blocks).
 		// Kept subtrees stay in m_reusable_renders; the old root goes when its place takes the new one.
 		old_ri->children().clear();
+
 		bool ok = rebuild_render_block_all(target, parent_ri, it);
 
 		for(auto& [el, ri] : m_reusable_renders)
 			ri->m_reused = false;
 
 		m_reusable_renders.clear();
+
 		if(ok)
 		{
 			adopt_damage(*it, parent_ri, old);
@@ -276,10 +279,12 @@ namespace yurba::html
 		{
 			std::unordered_set<const element*> dirty;
 			std::vector<element*> path_nodes{target.get()};
+
 			for(const auto& p : changed)
 			{
 				std::vector<element*> path;
 				element::ptr c = p;
+
 				while(c && c != target)
 				{
 					path.push_back(c.get());
@@ -297,6 +302,7 @@ namespace yurba::html
 			auto live_single = [](element* el) -> std::shared_ptr<render_item>
 			{
 				std::erase_if(el->m_renders, [](const std::weak_ptr<render_item>& r) { return r.expired(); });
+
 				return el->m_renders.size() == 1 ? el->m_renders.front().lock() : nullptr;
 			};
 
@@ -380,6 +386,7 @@ namespace yurba::html
 
 		m_paint_generation++;
 		invalidate_content();
+
 		if(m_root_render)
 		{
 			m_root_render->mark_layout_dirty();
@@ -431,6 +438,7 @@ namespace yurba::html
 
 		auto owners = std::move(m_pseudo_owners);
 		m_pseudo_owners.clear();
+
 		for(const auto& rec : owners)
 		{
 			auto owner = rec.owner.lock();
@@ -463,10 +471,12 @@ namespace yurba::html
 
 		auto pending = std::move(m_pending_children);
 		m_pending_children.clear();
+
 		if(m_tree_dirty || !m_root_render || !m_root) return;
 
 		// each target with the parents changed under it
 		std::vector<std::pair<element::ptr, std::vector<element::ptr>>> targets;
+		std::unordered_map<const element*, size_t> target_index;
 		for(const auto& weak : pending)
 		{
 			auto parent = weak.lock();
@@ -474,6 +484,7 @@ namespace yurba::html
 
 			element::ptr top = parent;
 			bool hidden = parent->css().get_display() == display_none;
+
 			while(top->parent())
 			{
 				top = top->parent();
@@ -486,6 +497,7 @@ namespace yurba::html
 			if(!target)
 			{
 				log_rebuild("no block of", parent);
+
 				std::vector<element::ptr> all;
 				for(const auto& w : pending)
 				{
@@ -496,11 +508,11 @@ namespace yurba::html
 				return;
 			}
 
-			auto at = std::find_if(targets.begin(), targets.end(), [&](const auto& t) { return t.first == target; });
-			if(at == targets.end())
+			const auto [at, added] = target_index.emplace(target.get(), targets.size());
+			if(added)
 				targets.push_back({target, {parent}});
 			else
-				at->second.push_back(parent);
+				targets[at->second].second.push_back(parent);
 
 			if(render_item::layout_log_on())
 			{
@@ -525,6 +537,7 @@ namespace yurba::html
 		}
 
 		std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+
 		for(const auto& [depth, i] : order)
 		{
 			const auto& [target, changed] = targets[i];

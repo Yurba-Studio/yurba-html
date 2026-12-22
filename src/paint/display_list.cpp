@@ -62,6 +62,8 @@ namespace yurba::html
 				add(display_list::image_cmd{layer, url, base_url});
 			}
 
+			bool view_active() const override { return !m_real || m_real->view_active(); }
+
 			bool can_draw_svg() const override { return m_real && m_real->can_draw_svg(); }
 
 			void draw_svg(uint_ptr, const std::shared_ptr<svg_picture>& picture, const background_layer& layer) override
@@ -116,17 +118,20 @@ namespace yurba::html
 			{
 				display_list::push_layer_cmd c;
 				c.opacity = opacity;
+
 				if(transform)
 				{
 					c.has_transform = true;
 					c.transform = *transform;
 				}
 				c.masked = masked;
+
 				if(bounds)
 				{
 					c.has_bounds = true;
 					c.bounds = *bounds;
 				}
+
 				c.blend_mode = blend_mode;
 
 				add(std::move(c));
@@ -146,6 +151,7 @@ namespace yurba::html
 				c.version = version;
 				c.bounds = bounds;
 				c.opacity = opacity;
+
 				if(transform)
 				{
 					c.has_transform = true;
@@ -369,6 +375,7 @@ namespace yurba::html
 		if(!m_container) return list;
 
 		static thread_local size_t last_size = 64;
+
 		display_list_recorder recorder(m_container, *list);
 		recorder.reserve(std::min<size_t>(last_size, 4096));
 
@@ -396,6 +403,10 @@ namespace yurba::html
 		uint_ptr cur = hdc;
 		int skip = 0;
 
+		// Clips of skipped content that are still open at its end: el_svg_foreign sets clips for the filter's result
+		// just before pop_filter() and ends them after it
+		std::vector<const command*> skipped_clips;
+
 		// open animated layers: true if the container records them, false for a plain layer
 		std::vector<bool> layers;
 		int skip_layer = 0;
@@ -408,6 +419,7 @@ namespace yurba::html
 					skip_layer++;
 				else if(std::holds_alternative<end_cached_layer_cmd>(cmd))
 					skip_layer--;
+
 				continue;
 			}
 
@@ -415,13 +427,33 @@ namespace yurba::html
 			{
 				if(std::holds_alternative<push_filter_cmd>(cmd))
 					skip++;
+				else if(std::holds_alternative<clip_cmd>(cmd) || std::holds_alternative<clip_shape_cmd>(cmd))
+					skipped_clips.push_back(&cmd);
+				else if(std::holds_alternative<del_clip_cmd>(cmd))
+				{
+					// content can also end a clip from outside and set it again (a fixed box)
+					if(skipped_clips.empty())
+						c->del_clip();
+					else
+						skipped_clips.pop_back();
+				}
 				else if(std::holds_alternative<pop_filter_cmd>(cmd) && --skip == 0)
 				{
+					for(const command* clip : skipped_clips)
+					{
+						if(const auto* box = std::get_if<clip_cmd>(clip))
+							c->set_clip(box->pos, box->radius);
+						else
+							c->set_clip_shape(std::get<clip_shape_cmd>(*clip).shape);
+					}
+					skipped_clips.clear();
+
 					auto f = filters.back();
 					filters.pop_back();
 					c->pop_filter(f.first, f.second);
 					cur = f.first;
 				}
+
 				continue;
 			}
 
@@ -657,6 +689,7 @@ namespace yurba::html
 				c->end_cached_layer(cur);
 			else
 				c->pop_layer(cur);
+
 			layers.pop_back();
 		}
 

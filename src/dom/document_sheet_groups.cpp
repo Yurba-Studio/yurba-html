@@ -27,6 +27,7 @@ namespace yurba::html
 	int document::new_group(const std::vector<const shared_sheet*>& key)
 	{
 		const int base = key.size() > 1 ? group_for(std::vector<const shared_sheet*>(key.begin(), key.end() - 1)) : 0;
+
 		if(key.empty()) return new_group_on(base);
 
 		static const bool no_borrow = getenv("YURBA_HTML_NO_GROUP_BORROW") != nullptr;
@@ -65,6 +66,7 @@ namespace yurba::html
 		const size_t at = (size_t) (id - scope_group_base);
 		if(m_group_chains.size() <= at) m_group_chains.resize(at + 1);
 		m_group_chains[at] = std::move(chain);
+
 		return id;
 	}
 
@@ -202,6 +204,7 @@ namespace yurba::html
 		{
 			const int id = m_empty_groups.front();
 			m_empty_groups.pop_front();
+
 			auto it = m_groups.find(id);
 			if(it == m_groups.end() || it->second.members > 0 || it->second.derived > 0) continue;
 
@@ -237,6 +240,7 @@ namespace yurba::html
 	void document::make_direct(int scope)
 	{
 		m_direct_scopes.insert(scope);
+
 		auto it = m_grouped.find(scope);
 		if(it == m_grouped.end()) return;
 

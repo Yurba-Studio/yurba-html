@@ -156,6 +156,7 @@ namespace yurba::html
 
 		mark_initialized(doc.m_root);
 
+		doc.update_counters();
 		doc.rebuild_render_tree();
 
 		if(log) report();
@@ -211,6 +212,7 @@ namespace yurba::html
 		css_selector::vector added;
 		bool copied = false;
 		bool ahead = false;
+
 		if(css.clone)
 		{
 			// copied while the document loaded
@@ -259,6 +261,7 @@ namespace yurba::html
 
 		doc.note_sheet(ahead ? "copied ahead from an earlier page, applied at the load" : "copied from an earlier page at the load",
 		               css.sheet, css.scope, added.size(), css.size, !cached->keyframes.empty() || !cached->properties.empty());
+
 		if(job.record)
 		{
 			auto& entry = parsed_sheets[job.index];
@@ -326,6 +329,7 @@ namespace yurba::html
 		std::string().swap(css.text);
 		doc.m_styles.set_parsing_sheet(0);
 		doc.m_property_record = nullptr;
+
 		for(size_t i = first_selector; i < doc.m_styles.selectors().size(); i++)
 		{
 			doc.m_styles.selectors()[i]->m_scope = css.scope;
@@ -408,6 +412,7 @@ namespace yurba::html
 	void document::first_styling::bench(int n)
 	{
 		using clk = std::chrono::steady_clock;
+
 		double best_match = 1e9;
 		double best_compute = 1e9;
 

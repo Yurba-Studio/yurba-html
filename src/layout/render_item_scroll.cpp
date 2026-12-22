@@ -35,6 +35,7 @@ bool yurba::html::render_item::update_auto_scrollbars()
 bool yurba::html::render_item::get_scrollbar_parts(scrollbar_parts& p, pixel_t x, pixel_t y) const
 {
 	p = scrollbar_parts();
+
 	if(!has_scrollbars()) return false;
 
 	const auto& c = css();
@@ -46,10 +47,12 @@ bool yurba::html::render_item::get_scrollbar_parts(scrollbar_parts& p, pixel_t x
 	if(!tag) return false;
 
 	const auto& sb = tag->scrollbars();
+
 	position pad = m_pos;
 	pad.x += x;
 	pad.y += y;
 	pad += bx().m_padding;
+
 	const pixel_t bar_x = fx().m_sb_rtl ? pad.x : pad.right() - fx().m_sb_vw;
 
 	// a bar alone ends before the resize grip
@@ -59,6 +62,7 @@ bool yurba::html::render_item::get_scrollbar_parts(scrollbar_parts& p, pixel_t x
 	const pixel_t cut_h = grip_on && !v ? grip.width : 0_px;
 
 	if(v) p.vbar = position(bar_x, pad.y, fx().m_sb_vw, std::max(0_px, pad.height - fx().m_sb_h - cut_v));
+
 	if(h)
 		p.hbar = position(pad.x + fx().m_sb_vl + (fx().m_sb_rtl ? cut_h : 0_px), pad.bottom() - fx().m_sb_h,
 		                  std::max(0_px, pad.width - fx().m_sb_v - cut_h), fx().m_sb_h);
@@ -69,6 +73,7 @@ bool yurba::html::render_item::get_scrollbar_parts(scrollbar_parts& p, pixel_t x
 	{
 		float view =
 			(float) (vertical ? m_pos.height + bx().m_padding.height() - fx().m_sb_h : m_pos.width + bx().m_padding.width() - fx().m_sb_v);
+
 		// rtl boxes scroll into negative offsets
 		float min = !fx().m_scroll_view || vertical ? 0 : (float) fx().m_scroll_view->get_min_h_scroll();
 		float max = !fx().m_scroll_view
@@ -102,6 +107,7 @@ void yurba::html::scrollbar_layout(const scrollbar_style& sb, bool vertical, con
 	// default arrow buttons are 1.2x the thickness: 18px on a 15px bar
 	float btn = !sb.buttons ? 0 : sb.custom ? (float) (vertical ? sb.button_v : sb.button_h) : std::round(thick * 1.2f);
 	if(len < btn * 2) btn = 0;
+
 	if(btn > 0)
 	{
 		out.start = vertical ? position(bar.x, bar.y, bar.width, pixel_t(btn)) : position(bar.x, bar.y, pixel_t(btn), bar.height);
@@ -115,11 +121,13 @@ void yurba::html::scrollbar_layout(const scrollbar_style& sb, bool vertical, con
 
 	out.track = vertical ? position(bar.x, bar.y + pixel_t(before), bar.width, pixel_t(track))
 	                     : position(bar.x + pixel_t(before), bar.y, pixel_t(track), bar.height);
+
 	if(max <= 0 || view <= 0) return;
 
 	float min_len = (float) (vertical ? sb.thumb_min_v : sb.thumb_min_h);
 	if(min_len <= 0) min_len = sb.custom ? thick : std::max(thick, 17.0f);
 	float tl = std::max(min_len, track * view / (view + max));
+
 	if(tl > track) return;
 
 	float tp = (track - tl) * std::clamp(cur / max, 0.0f, 1.0f);
@@ -132,6 +140,7 @@ yurba::html::scrollbar_fill yurba::html::scrollbar_thumb(const scrollbar_style& 
 {
 	scrollbar_fill f;
 	f.radius = 0_px;
+
 	position t = axis.thumb;
 	if(t.width <= 0_px || t.height <= 0_px) return f;
 
@@ -148,6 +157,7 @@ yurba::html::scrollbar_fill yurba::html::scrollbar_thumb(const scrollbar_style& 
 		// a pill 60% of the thickness: 9px on a 15px bar
 		pixel_t thick = vertical ? t.width : t.height;
 		pixel_t m = pixel_t(std::round((float) thick * 0.2f));
+
 		if(vertical)
 		{
 			t.x += m;
@@ -300,12 +310,14 @@ void yurba::html::render_item::draw_resizer(uint_ptr hdc, pixel_t x, pixel_t y) 
 	// two diagonal strokes in the corner, in the text color
 	web_color color = css().get_color();
 	color.alpha = (byte) (color.alpha * 0.55f);
+
 	const bool rtl = css().get_direction() == direction_rtl;
 
 	auto dot = [&](pixel_t dx, pixel_t dy)
 	{
 		background_layer layer;
 		position r(rtl ? grip.x + dx : grip.right() - dx - 1_px, grip.bottom() - dy - 1_px, 1_px, 1_px);
+
 		layer.border_box = layer.clip_box = layer.origin_box = r;
 		container->draw_solid_fill(hdc, layer, color);
 	};
@@ -326,8 +338,10 @@ void yurba::html::render_item::draw_scrollbars(uint_ptr hdc, pixel_t x, pixel_t 
 
 	auto* tag = dynamic_cast<html_tag*>(src_el().get());
 	const auto& sb = tag->scrollbars();
+
 	document::ptr doc = src_el()->get_document();
 	document_container* container = doc->container();
+
 	const int hover = doc->scrollbar_state(this, false);
 	const int active = doc->scrollbar_state(this, true);
 
@@ -338,6 +352,7 @@ void yurba::html::render_item::draw_scrollbars(uint_ptr hdc, pixel_t x, pixel_t 
 		background_layer layer;
 		layer.border_box = layer.clip_box = layer.origin_box = r;
 		radius = std::min(radius, std::min(r.width, r.height) / 2_px);
+
 		if(radius > 0_px)
 		{
 			auto& br = layer.border_radius;
@@ -350,6 +365,7 @@ void yurba::html::render_item::draw_scrollbars(uint_ptr hdc, pixel_t x, pixel_t 
 
 	// a thumb with a gradient or image is drawn as a full background
 	const auto& images = tag->scrollbar_thumb_images();
+
 	auto bar = [&](bool vertical, const position& b, const position& start, const position& end, const position& track,
 	               const position& thumb, int part_thumb, int part_start, int part_end)
 	{
@@ -372,6 +388,7 @@ void yurba::html::render_item::draw_scrollbars(uint_ptr hdc, pixel_t x, pixel_t 
 
 		std::vector<scrollbar_fill> fills;
 		scrollbar_fills(sb, vertical, a, hot(hover), hot(active), fills, !images);
+
 		for(const auto& f : fills)
 			fill(f.box, f.color, f.radius);
 
@@ -387,9 +404,11 @@ void yurba::html::render_item::draw_scrollbars(uint_ptr hdc, pixel_t x, pixel_t 
 		{
 			background_layer layer;
 			layer.border_box = layer.clip_box = layer.origin_box = t.box;
+
 			auto& br = layer.border_radius;
 			br.top_left_x = br.top_left_y = br.top_right_x = br.top_right_y = t.radius;
 			br.bottom_left_x = br.bottom_left_y = br.bottom_right_x = br.bottom_right_y = t.radius;
+
 			bg.draw_layer(hdc, i, layer, container);
 		}
 	};
@@ -415,6 +434,7 @@ namespace
 			const char* p = getenv("YURBA_HTML_EXTENT_CHECK");
 			return p && *p ? fopen(p, "a") : nullptr;
 		}();
+
 		return f;
 	}
 } // namespace
@@ -428,12 +448,15 @@ void yurba::html::render_item::calc_document_size(yurba::html::size& sz, pixel_t
 	   m_cold->extent.pos_x == m_pos.x && m_cold->extent.pos_y == m_pos.y)
 	{
 		const auto& e = m_cold->extent;
+
 		if(FILE* log = extent_check_log(); log && !extent_check_off)
 		{
 			size walked{pixel_t(extent_none), pixel_t(extent_none)};
+
 			extent_check_off++;
 			calc_document_size_self(walked, x, y);
 			extent_check_off--;
+
 			if(walked.width != e.width || walked.height != e.height)
 			{
 				fprintf(log, "extent %.3f x %.3f kept, %.3f x %.3f walked: %s\n", (float) e.width, (float) e.height, (float) walked.width,
@@ -463,6 +486,7 @@ void yurba::html::render_item::calc_document_size(yurba::html::size& sz, pixel_t
 		                  : !m_cold || !m_cold->extent.epoch ? "no entry"
 		                  : m_cold->extent.epoch != epoch    ? "dropped"
 		                                                     : "moved";
+
 		fprintf(log, "walked %d boxes (%s): %s\n", extent_visits - visits, why, intrinsic_path(src_el()).c_str());
 	}
 
@@ -515,6 +539,7 @@ void yurba::html::render_item::calc_document_size_self(yurba::html::size& sz, pi
 
 	float xs[4] = {bx, (float) sub.width, (float) sub.width, bx};
 	float ys[4] = {by, by, (float) sub.height, (float) sub.height};
+
 	for(int i = 0; i < 4; i++)
 	{
 		float tx = (float) (m.a * xs[i] + m.c * ys[i] + m.e);
@@ -550,6 +575,7 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& sz, pix
 			if(src_el()->css().get_position() != element_position_fixed && !empty_box)
 			{
 				bool margin_box = is_root() || is_flex_item() || is_grid_item() || css().get_float() != float_none;
+
 				sz.width = std::max(sz.width, x + right() - (margin_box ? 0_px : bx().m_margins.right));
 				sz.height = std::max(sz.height, y + bottom() - (margin_box ? 0_px : bx().m_margins.bottom));
 			}
@@ -559,6 +585,7 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& sz, pix
 			{
 				size child_size = scrollable_content_size();
 				pixel_t min_left = left_overflow();
+
 				if(!fx().m_scroll_view)
 				{
 					fxw().m_scroll_view = std::make_shared<scroll_view>(m_pos, child_size);
@@ -576,9 +603,11 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& sz, pix
 			else
 			{
 				if(has_flow()) m_box->m_flow->m_scroll_view.reset();
+
 				if(src_el()->css().overflow_clip_x() || src_el()->css().overflow_clip_y())
 				{
 					size child_size = sz;
+
 					for(const auto& el : m_children)
 					{
 						el->calc_document_size(child_size, x + m_pos.x, y + m_pos.y);
@@ -603,6 +632,7 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& sz, pix
 				else
 				{
 					size child_size;
+
 					for(const auto& el : m_children)
 					{
 						el->calc_document_size(child_size, 0_px, 0_px);
@@ -626,7 +656,9 @@ void yurba::html::render_item::collect_scroll_boxes(std::vector<std::pair<positi
 	if(!is_visible() || src_el()->css().get_display() == display_none) return;
 
 	if(css().get_position() == element_position_fixed) in_fixed = true;
+
 	bool scroller = (is_v_scrollable(1_px) || is_v_scrollable(-1_px) || is_h_scrollable(1_px) || is_h_scrollable(-1_px));
+
 	if(scroller || src_el()->tag() == _iframe_)
 	{
 		position b = get_placement();
@@ -638,6 +670,7 @@ void yurba::html::render_item::collect_scroll_boxes(std::vector<std::pair<positi
 		{
 			position vp;
 			src_el()->get_document()->container()->get_viewport(vp);
+
 			b.x -= vp.x;
 			b.y -= vp.y;
 		}
@@ -673,6 +706,7 @@ yurba::html::size yurba::html::render_item::scrollable_content_size()
 	// bottom margins collapsing through this box's bottom are outside it
 	const bool collapse_out = margins_adjoin_children(false);
 	const bool rtl = css().get_direction() == direction_rtl;
+
 	for(const auto& el : m_children)
 	{
 		const auto& c = el->src_el()->css();

@@ -80,6 +80,7 @@ namespace yurba::html
 			std::string_view new_views[32];
 			const size_t old_n = split_views(old_value, old_views, 32);
 			const size_t new_n = split_views(new_value, new_views, 32);
+
 			if(old_n <= 32 && new_n <= 32)
 			{
 				auto add_missing = [&](const std::string_view* list, size_t n, const std::string_view* other, size_t other_n)
@@ -100,6 +101,7 @@ namespace yurba::html
 			{
 				auto old_classes = split_string(old_value, whitespace, "", "");
 				auto new_classes = split_string(new_value, whitespace, "", "");
+
 				for(const auto& list : {&old_classes, &new_classes})
 				{
 					const auto& other = list == &old_classes ? new_classes : old_classes;
@@ -154,6 +156,7 @@ namespace yurba::html
 							sel->rebuild_text();
 							level = std::max(level, 1);
 						}
+
 						break;
 					}
 				}
@@ -180,8 +183,10 @@ namespace yurba::html
 		// descendants are found by m_display_changed
 		std::vector<intptr_t> display_before;
 		collect_display(el, display_before, nullptr, 1);
+
 		std::vector<std::shared_ptr<const element>> pseudo_before;
 		collect_pseudo(el, pseudo_before, false);
+
 		size_t children_before = el->children().size();
 
 		const bool computed_before = tag->m_styles_computed;
@@ -190,6 +195,7 @@ namespace yurba::html
 		uint64_t sig_before = computed_before ? tag->children_style_signature() : 0;
 		const uint64_t layout_before = computed_before ? tag->css().layout_signature() : 0;
 		const uint64_t hand_before = computed_before ? tag->css().child_signature() : 0;
+
 		bool computed_subtree = true;
 
 		tag->reset_styles_self();
@@ -221,6 +227,7 @@ namespace yurba::html
 				if(custom_changed)
 				{
 					tag->restore_vars();
+
 					for(const auto& child : el->children())
 						child->compute_styles();
 				}
@@ -257,6 +264,7 @@ namespace yurba::html
 				std::set<std::string> vars;
 				if(custom_changed) changed_names(vars_before, custom_values(tag), vars);
 				if(!vars.empty()) restyle_var_users(el, vars);
+
 				for(const auto& child : el->children())
 				{
 					if(child->tag() == __tag_before_ || child->tag() == __tag_after_) child->compute_styles();
@@ -289,7 +297,9 @@ namespace yurba::html
 	{
 		const int matched =
 			select_match | select_match_with_before | select_match_with_after | select_match_first_letter | select_match_first_line;
+
 		std::vector<element::ptr> targets;
+
 		std::function<void(const element::ptr&)> walk = [&](const element::ptr& parent)
 		{
 			for(const auto& child : parent->children())
@@ -333,6 +343,7 @@ namespace yurba::html
 	{
 		restyle_reason_scope reason_scope(this, "restyle_invalidated");
 		style_source_scope src_scope("restyle_invalidated");
+
 		if(set.whole && set.whole_depth <= 0)
 		{
 			restyle(el);
@@ -341,6 +352,7 @@ namespace yurba::html
 		{
 			std::vector<element::ptr> targets;
 			if(set.self) targets.push_back(el);
+
 			if(set.whole)
 			{
 				std::function<void(const element::ptr&, int)> levels = [&](const element::ptr& parent, int depth)
@@ -429,7 +441,6 @@ namespace yurba::html
 		}
 	}
 
-	// one pass over the targets; stop: where the ancestor search for marked targets ends
 	struct document::targets_restyle
 	{
 			struct top_target
@@ -570,6 +581,7 @@ namespace yurba::html
 				std::set<std::string> vars;
 				changed_names(top.vars_before, custom_values(tag), vars);
 				if(!vars.empty()) restyle_var_users(top.el, vars);
+
 				for(const auto& child : top.el->children())
 				{
 					if(child->tag() == __tag_before_ || child->tag() == __tag_after_) child->compute_styles();
@@ -642,6 +654,7 @@ namespace yurba::html
 		if(level >= 1)
 		{
 			invalidation_set set;
+
 			if(level == 1)
 				set.self = true;
 			else
@@ -659,6 +672,7 @@ namespace yurba::html
 			{
 				std::string why = "attr " + name + " whole=" + std::to_string(set.whole) + " keys=" + std::to_string(set.keys.size()) +
 				                  " siblings=" + std::to_string(set.siblings) + " [";
+
 				for(const auto& [type, id] : changed)
 					why += std::string(_s(id)) + " ";
 
@@ -807,7 +821,6 @@ namespace yurba::html
 		return out;
 	}
 
-	// restyles only descendants whose declarations use the changed custom properties
 	bool document::declarations_use_vars(const html_tag* t, const std::set<std::string>& names)
 	{
 		for(const auto& d : t->m_var_decls)
@@ -828,6 +841,7 @@ namespace yurba::html
 		}
 	} // namespace
 
+	// restyles only descendants whose declarations use the changed custom properties
 	void document::restyle_var_users(const std::shared_ptr<element>& parent, const std::set<std::string>& names, var_users* restyled)
 	{
 		for(const auto& child : parent->children())
@@ -852,8 +866,10 @@ namespace yurba::html
 		auto custom_before = custom_values(t);
 
 		if(restyled) restyled->emplace_back(el, (int) el->css().get_display());
+
 		t->m_style.restore_vars(t->m_var_decls.get());
 		el->compute_styles(false);
+
 		if(t->children_style_signature() != sig_before)
 		{
 			t->restore_vars();
@@ -884,6 +900,7 @@ namespace yurba::html
 		restyle_reason_scope reason_scope(this, "animated vars");
 		style_source_scope src_scope("animated vars");
 		style_cache_scope cache(this);
+
 		var_users restyled;
 
 		// its keyframes set the properties; its own declarations may read them
@@ -956,7 +973,9 @@ namespace yurba::html
 			if(skip) break;
 
 			bool pseudo = child->tag() == __tag_before_ || child->tag() == __tag_after_;
+
 			if(!same && !pseudo && rematch) child->refresh_styles();
+
 			if(!same || pseudo)
 			{
 				if(!vars.empty() || (!same && !rematch))
@@ -979,6 +998,7 @@ namespace yurba::html
 	{
 		g_last_restyle =
 			!layout ? (layer_only ? "layer" : (inline_only ? "paint inline" : "paint")) : (inline_only ? "layout inline" : "layout");
+
 		restyle_reason_scope reason_scope(this, "refresh_style");
 		style_source_scope src_scope("refresh_style");
 		style_cache_scope cache(this);
@@ -1051,6 +1071,7 @@ namespace yurba::html
 					ri->invalidate_ink();
 					return true;
 				});
+
 			if(is_layer() != was_layer)
 			{
 				m_paint_generation++;
@@ -1081,6 +1102,7 @@ namespace yurba::html
 		m_regrouped.clear();
 		m_new_keyframes.clear();
 		m_new_font_families.clear();
+
 		if(!m_finalized || !m_root) return;
 
 		m_root->reset_styles();

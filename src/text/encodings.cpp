@@ -9,7 +9,7 @@
 #define out
 #define inout
 
-// The sniffing follows HTML's parsing section.
+// the sniffing follows HTML's parsing section
 namespace yurba::html
 {
 	namespace
@@ -32,6 +32,7 @@ namespace yurba::html
 		{
 			for(size_t i = 0; i < std::size(from_lexbor); i++)
 				if(from_lexbor[i] == coding) return lxb_encoding_t(i);
+
 			return LXB_ENCODING_UTF_8;
 		}
 	} // namespace
@@ -62,6 +63,7 @@ namespace yurba::html
 		if(end == std::string::npos || end + 1 >= text.size() || text[end + 1] != ';') return;
 
 		encoding coding = get_encoding(text.substr(len, end - len));
+
 		// a style sheet that matched the ASCII prefix isn't UTF-16
 		if(coding == encoding::null || coding == encoding::utf_8 || coding == encoding::utf_16le || coding == encoding::utf_16be) return;
 
@@ -83,6 +85,7 @@ namespace yurba::html
 		lxb_codepoint_t buf[4096];
 		lxb_encoding_decode_t ctx;
 		lxb_encoding_decode_init(&ctx, lxb_encoding_data(to_lexbor(coding)), buf, std::size(buf));
+
 		static const lxb_codepoint_t replacement = 0xFFFD;
 		lxb_encoding_decode_replace_set(&ctx, &replacement, 1);
 
@@ -92,13 +95,16 @@ namespace yurba::html
 		{
 			for(size_t i = 0; i < lxb_encoding_decode_buf_used(&ctx); i++)
 				append_char(output, int(buf[i]));
+
 			lxb_encoding_decode_buf_used_set(&ctx, 0);
 		};
 
 		const lxb_char_t* p = (const lxb_char_t*) input.data() + start;
 		const lxb_char_t* end = (const lxb_char_t*) input.data() + input.size();
+
 		while(ctx.encoding_data->decode(&ctx, &p, end) == LXB_STATUS_SMALL_BUFFER)
 			flush();
+
 		flush();
 
 		if(lxb_encoding_decode_finish(&ctx) == LXB_STATUS_SMALL_BUFFER)
@@ -357,10 +363,6 @@ namespace yurba::html
 		{
 			return true;
 		}
-		else
-		{
-			value += static_cast<char>(lowcase(str[index]));
-		}
 
 	step_11:
 		if(is_whitespace(str[index]) || str[index] == '>')
@@ -412,6 +414,7 @@ namespace yurba::html
 		attributes:
 			std::string attr_name;
 			std::string attr_value;
+
 			if(!prescan_get_attribute(str, index, attr_name, attr_value))
 			{
 				goto processing;

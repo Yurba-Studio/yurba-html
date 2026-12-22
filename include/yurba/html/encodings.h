@@ -5,7 +5,6 @@
 
 namespace yurba::html
 {
-
 	enum class encoding
 	{
 		null, // error or no encoding
@@ -89,7 +88,6 @@ namespace yurba::html
 	// by the BOM or @charset
 	void decode_stylesheet(std::string& text);
 	std::string decode(std::string input, encoding coding);
-
 } // namespace yurba::html
 
 #endif // YURBA_HTML_ENCODINGS_H

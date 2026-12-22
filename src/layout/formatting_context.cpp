@@ -117,6 +117,7 @@ yurba::html::pixel_t yurba::html::formatting_context::get_floats_height(element_
 yurba::html::pixel_t yurba::html::formatting_context::get_left_floats_height() const
 {
 	pixel_t h = 0_px;
+
 	if(!m_floats_left.empty())
 	{
 		for(const auto& fb : m_floats_left)
@@ -131,6 +132,7 @@ yurba::html::pixel_t yurba::html::formatting_context::get_left_floats_height() c
 yurba::html::pixel_t yurba::html::formatting_context::get_right_floats_height() const
 {
 	pixel_t h = 0_px;
+
 	if(!m_floats_right.empty())
 	{
 		for(const auto& fb : m_floats_right)
@@ -199,6 +201,7 @@ yurba::html::pixel_t yurba::html::formatting_context::get_line_right(pixel_t y, 
 
 	pixel_t w = def_right;
 	m_cache_line_right.is_default = true;
+
 	for(const auto& fb : m_floats_right)
 	{
 		if(y >= fb.pos.top() && y < fb.pos.bottom())
@@ -253,6 +256,7 @@ void yurba::html::formatting_context::clear_floats(int context)
 yurba::html::pixel_t yurba::html::formatting_context::get_cleared_top(const std::shared_ptr<render_item>& el, pixel_t line_top) const
 {
 	pixel_t fh = 0_px;
+
 	switch(el->src_el()->css().get_clear())
 	{
 	case clear_left:
@@ -283,6 +287,13 @@ yurba::html::pixel_t yurba::html::formatting_context::get_cleared_top(const std:
 	return line_top;
 }
 
+// Each step of the searches below moves the box down: at a height past what float can tell apart, or an infinite one,
+// the next place may be no lower and the search would never end.
+static bool is_lower(yurba::html::pixel_t place, yurba::html::pixel_t than)
+{
+	return place.value() > than.value();
+}
+
 yurba::html::formatting_context::new_position yurba::html::formatting_context::place_to_left(const el_position& el_pos) const
 {
 	position pos_el = el_pos.el_pos;
@@ -302,6 +313,7 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 		bool found = false;
 		pixel_t max_left = m_current_left;
 		left_side = false;
+
 		for(const auto& fb : m_floats_left)
 		{
 			if(fb.pos.height == 0_px)
@@ -313,6 +325,7 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 			{
 				left_side = true;
 				max_left = std::max(max_left, fb.pos.right());
+
 				if(pos_el.x < fb.pos.right())
 				{
 					pos_el.x = fb.pos.right();
@@ -323,7 +336,7 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 			}
 		}
 
-		if(pos_el.right() > max_right && found)
+		if(pos_el.right() > max_right && found && is_lower(max_left_pos->bottom(), pos_el.y))
 		{
 			next_line = true;
 			pos_el.x = m_current_left + el_pos.el_margins.left;
@@ -334,6 +347,7 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 			found = false;
 			pixel_t min_right = max_right;
 			right_side = false;
+
 			for(const auto& fb : m_floats_right)
 			{
 				if(fb.pos.height == 0_px)
@@ -347,11 +361,13 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 					min_right = std::min(min_right, fb.pos.left());
 				}
 
-				if(fb.pos.does_intersect(&pos_el, true))
+				const pixel_t below = max_left_pos.has_value() ? std::min(max_left_pos->bottom(), fb.pos.bottom()) : fb.pos.bottom();
+
+				if(fb.pos.does_intersect(&pos_el, true) && is_lower(below, pos_el.y))
 				{
 					right_side = false;
 					pos_el.x = m_current_left + el_pos.el_margins.left;
-					pos_el.y = max_left_pos.has_value() ? std::min(max_left_pos->bottom(), fb.pos.bottom()) : fb.pos.bottom();
+					pos_el.y = below;
 					found = true;
 					next_line = true;
 					was_changed = true;
@@ -407,6 +423,7 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 		bool found = false;
 		pixel_t min_right = max_right;
 		right_side = false;
+
 		for(const auto& fb : m_floats_right)
 		{
 			if(fb.pos.height == 0_px)
@@ -418,6 +435,7 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 			{
 				right_side = true;
 				min_right = std::min(min_right, fb.pos.left());
+
 				if(pos_el.right() > fb.pos.left())
 				{
 					pos_el.x = fb.pos.left() - pos_el.width;
@@ -428,7 +446,7 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 			}
 		}
 
-		if(pos_el.left() < m_current_left && found)
+		if(pos_el.left() < m_current_left && found && is_lower(min_right_pos->bottom(), pos_el.y))
 		{
 			next_line = true;
 			pos_el.x = max_right - pos_el.width - el_pos.el_margins.left;
@@ -439,6 +457,7 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 			found = false;
 			pixel_t max_left = m_current_left;
 			left_side = false;
+
 			for(const auto& fb : m_floats_left)
 			{
 				if(fb.pos.height == 0_px)
@@ -452,11 +471,13 @@ yurba::html::formatting_context::new_position yurba::html::formatting_context::p
 					max_left = std::max(max_left, fb.pos.right());
 				}
 
-				if(fb.pos.does_intersect(&pos_el, true))
+				const pixel_t below = min_right_pos.has_value() ? std::min(min_right_pos->bottom(), fb.pos.bottom()) : fb.pos.bottom();
+
+				if(fb.pos.does_intersect(&pos_el, true) && is_lower(below, pos_el.y))
 				{
 					left_side = false;
 					pos_el.x = max_right - pos_el.width - el_pos.el_margins.left;
-					pos_el.y = min_right_pos.has_value() ? std::min(min_right_pos->bottom(), fb.pos.bottom()) : fb.pos.bottom();
+					pos_el.y = below;
 					found = true;
 					next_line = true;
 					was_changed = true;
@@ -555,6 +576,7 @@ yurba::html::pixel_t yurba::html::formatting_context::find_min_left(pixel_t y, i
 {
 	y += m_current_top;
 	pixel_t min_left = m_current_left;
+
 	for(const auto& fb : m_floats_left)
 	{
 		if(y >= fb.pos.top() && y < fb.pos.bottom() && fb.context == context_idx)
@@ -575,6 +597,7 @@ yurba::html::pixel_t yurba::html::formatting_context::find_min_right(pixel_t y, 
 {
 	y += m_current_top;
 	pixel_t min_right = right + m_current_left;
+
 	for(const auto& fb : m_floats_right)
 	{
 		if(y >= fb.pos.top() && y < fb.pos.bottom() && fb.context == context_idx)

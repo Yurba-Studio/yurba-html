@@ -44,6 +44,7 @@ namespace yurba::html
 
 				out.pos = vertical ? (double) vp.y : (double) vp.x;
 				out.size = vertical ? (double) vp.height : (double) vp.width;
+
 				double doc_size = vertical ? (double) doc.height() : (double) doc.width();
 				out.max = std::max(0.0, doc_size - out.size);
 				out.origin = 0;
@@ -162,6 +163,7 @@ namespace yurba::html
 			position p = ri->get_placement();
 			const auto& pad = ri->get_paddings();
 			const auto& bdr = ri->get_borders();
+
 			double start = vertical ? (double) (p.y - pad.top - bdr.top) : (double) (p.x - pad.left - bdr.left);
 			double size = vertical ? (double) (p.height + pad.height() + bdr.height()) : (double) (p.width + pad.width() + bdr.width());
 

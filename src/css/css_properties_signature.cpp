@@ -65,7 +65,7 @@ namespace yurba::html
 		};
 	} // namespace
 
-	// the element's own box: geometry its children never read, unless one of them inherits it explicitly
+	// The element's own box: geometry its children never read, unless one of them inherits it explicitly.
 	// Without transform and z-index: elements that share a near style cache entry (html_tag::compute_styles) take its
 	// signature.
 	uint64_t css_properties::box_signature() const
@@ -90,6 +90,9 @@ namespace yurba::html
 		{
 			for(const auto& l : g_box().m_calc_size)
 				s.add((uint64_t) std::hash<std::string>()(l.is_calc_size() ? l.to_string() : std::string()));
+
+			if(!g_box().m_calc_size[0].is_calc_size()) s.add_len(g_box().m_css_width);
+			if(!g_box().m_calc_size[1].is_calc_size()) s.add_len(g_box().m_css_height);
 		}
 		else
 		{
@@ -138,6 +141,7 @@ namespace yurba::html
 	uint64_t css_properties::flow_signature() const
 	{
 		sig_hash s;
+
 		// not in the box group: "* { box-sizing: inherit }" is common and would make every child read the box
 		s.add(m_box_sizing);
 		s.add(m_display);
@@ -154,6 +158,7 @@ namespace yurba::html
 		s.add(m_container_type);
 		for(const auto& n : g_rare().m_container_names)
 			s.add_s(n);
+
 		s.add((uint64_t) m_contain);
 		s.add(m_paint_clip);
 		s.add((uint64_t) m_content_visibility);

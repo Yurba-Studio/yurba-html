@@ -43,6 +43,7 @@ add_library(yurba-html STATIC
     src/dom/document_layout.cpp
     src/dom/document_parse.cpp
     src/dom/document_changes.cpp
+    src/dom/document_counters.cpp
     src/dom/document_focus.cpp
     src/dom/document_finalize.cpp
     src/dom/document_fields.cpp
@@ -190,6 +191,18 @@ add_executable(json_test tests/json_test.cpp)
 target_include_directories(json_test PRIVATE include)
 target_compile_options(json_test PRIVATE /utf-8)
 yurba_standard(json_test 23 NO_C11)
+
+# unit test of display_list::read; it links the whole library, so it is built only when asked for
+add_executable(display_list_test EXCLUDE_FROM_ALL tests/display_list_test.cpp)
+target_compile_options(display_list_test PRIVATE /permissive- /utf-8)
+target_link_libraries(display_list_test PRIVATE yurba-html)
+yurba_standard(display_list_test 23 NO_C11)
+
+# unit test of the number, encoding and font code; it links the whole library, so it is built only when asked for
+add_executable(text_test EXCLUDE_FROM_ALL tests/text_test.cpp)
+target_compile_options(text_test PRIVATE /permissive- /utf-8)
+target_link_libraries(text_test PRIVATE yurba-html)
+yurba_standard(text_test 23 NO_C11)
 
 add_library(lexbor STATIC
     third_party/lexbor/source/lexbor/core/array.c

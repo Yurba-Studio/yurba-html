@@ -40,6 +40,8 @@ namespace yurba::html
 			void parse_attributes() override;
 
 		private:
+			// the sheet that was there goes, as in browsers
+			void load_failed();
 			void apply_sheet(std::string css_text, const std::string& css_baseurl, const char* media);
 
 			std::string m_css_text;

@@ -164,11 +164,10 @@ namespace yurba::html
 			const render_item* m_overlay_only = nullptr;
 			int m_overlay_depth = 0;
 			// null when the page is at the top
-
 			std::shared_ptr<element> select_scroll_anchor(pixel_t& top);
 			static pixel_t anchor_top(const std::shared_ptr<element>& el);
-			std::shared_ptr<element> m_over_element;
 
+			std::shared_ptr<element> m_over_element;
 			std::shared_ptr<element> m_active_element;
 			std::list<std::shared_ptr<render_item>> m_tabular_elements;
 			media_query_list_list::vector m_media_lists;
@@ -183,7 +182,6 @@ namespace yurba::html
 			mutable bool m_viewport_units = false;
 			mutable bool m_container_units = false;
 			std::string m_lang;
-
 			std::string m_culture;
 			std::string m_text;
 			html::encoding m_encoding = encoding::utf_8;
@@ -436,8 +434,8 @@ namespace yurba::html
 			bool m_layout_damage_full = true;
 			const char* m_layout_damage_why = "first layout"; // for YURBA_HTML_DAMAGE_FULL_LOG
 			bool m_layout_damage_unknown = false;
-			// some damage lies inside a fixed, sticky or promoted box (a compositor layer of the browser)
-			std::vector<const element*> m_layout_damage_roots; // layer boxes with damage inside
+			// the fixed, sticky and promoted boxes (compositor layers of the browser) with damage inside
+			std::vector<const element*> m_layout_damage_roots;
 			unsigned m_dmg_epoch = 1;
 			std::weak_ptr<render_item> m_dmg_root;
 			pixel_t m_dmg_width = -1_px;
@@ -485,6 +483,10 @@ namespace yurba::html
 			std::function<bool(const element*)> m_composited_effects;
 			std::vector<std::weak_ptr<element>> m_effect_changes;
 			const char* m_restyle_reason = "other";
+			bool m_counter_text = false;
+			bool m_counters_dirty = false;
+			// the texts of counter() and counters(), counted in tree order
+			void update_counters();
 			std::shared_ptr<element> render_block_of(const std::shared_ptr<element>& parent);
 			// children of target off the paths to changed keep their render items
 			bool rebuild_render_block(const std::shared_ptr<element>& target, const std::vector<std::shared_ptr<element>>& changed);
@@ -644,6 +646,18 @@ namespace yurba::html
 
 			void note_style_change() { m_style_changes++; }
 
+			// a ::before or ::after shows counter() or counters()
+			void note_counter_text()
+			{
+				m_counter_text = true;
+				counters_changed();
+			}
+
+			bool has_counter_text() const { return m_counter_text; }
+
+			// update_counters() counts again before the next layout
+			void counters_changed() { m_counters_dirty = m_layout_dirty = true; }
+
 			// a style change that may add or remove positioned items (css_properties::positioned_key)
 			void note_positioned_change() { m_positioned_changes++; }
 
@@ -704,11 +718,19 @@ namespace yurba::html
 			// the <iframe>, <embed> and <object> elements in the tree, in tree order
 			void frame_elements(std::vector<std::shared_ptr<element>>& out);
 
+			void add_frame_element(const std::shared_ptr<element>& el) { m_frame_elements.push_back(el); }
+
+			void remove_frame_element(const element* el)
+			{
+				std::erase_if(m_frame_elements, [el](const std::weak_ptr<element>& w) { return w.lock().get() == el; });
+			}
+
 			// the first one: the style cache is off from here on where container units are used. Clearing it for every
 			// container element computed (each YouTube list item has a few) left it a few elements to hit.
 			void note_size_container()
 			{
 				if(m_size_containers) return;
+
 				m_size_containers = true;
 				clear_style_cache();
 			}
@@ -724,6 +746,8 @@ namespace yurba::html
 			void scrollbar_shown(const std::shared_ptr<render_item>& ri) { m_sb_shown.push_back(ri); }
 
 			std::vector<std::shared_ptr<element>> take_user_scrolled();
+
+			// The input handlers return true if the document needs repainting; redraw_box gets the changed boxes.
 			bool on_lbutton_down(pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y,
 			                     const std::function<void(const position&)>& redraw_box);
 			bool on_lbutton_up(pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y,
@@ -731,7 +755,6 @@ namespace yurba::html
 			bool on_button_cancel(const std::function<void(const position&)>& redraw_box);
 			bool on_mouse_leave(const std::function<void(const position&)>& redraw_box);
 
-			// The input handlers return true if the document needs repainting; redraw_box gets the changed boxes.
 			const std::shared_ptr<element>& focused() const { return m_focused; }
 
 			// keyboard = true shows the focus ring (:focus-visible); script = el.focus(), which shows it unless the
@@ -823,6 +846,7 @@ namespace yurba::html
 			const std::vector<text_mark>* find_marks(const element* el) const
 			{
 				if(m_find_paint.empty()) return nullptr;
+
 				auto it = m_find_paint.find(el);
 				return it == m_find_paint.end() ? nullptr : &it->second;
 			}
@@ -987,12 +1011,12 @@ namespace yurba::html
 					~stacking_scope() { doc.m_drawn_clip_base = saved; }
 			};
 
-			// outside an overflow clip, hit testing finds only the boxes escaping it
 			// A dialog was opened as modal, or stopped being one. While one is open the rest of the page is inert: the
 			// pointer finds only what is inside the last opened one (and its backdrop).
 			void modal_changed(const std::shared_ptr<element>& dialog, bool open);
 			bool blocked_by_modal(const element* el) const;
 
+			// outside an overflow clip, hit testing finds only the boxes escaping it
 			bool hit_fixed_only() const { return m_hit_fixed_only; }
 
 			bool hit_absolute() const { return m_hit_absolute; }
@@ -1074,22 +1098,24 @@ namespace yurba::html
 					~keyframes_scope() { doc->m_keyframes_scope = saved; }
 			};
 
-			// replace = false for CSS.registerProperty(): a property can be registered only once
 			const registered_property* get_registered_property(string_id name) const
 			{
 				if(m_registered_properties.empty()) return nullptr;
+
 				auto it = m_registered_properties.find(name);
 				return it == m_registered_properties.end() ? nullptr : &it->second;
 			}
 
 			const std::map<string_id, registered_property>& registered_properties() const { return m_registered_properties; }
 
+			// replace = false for CSS.registerProperty(): a property can be registered only once
 			bool register_property(string_id name, const registered_property& prop, bool replace)
 			{
 				if(!replace && m_registered_properties.contains(name)) return false;
 
 				m_registered_properties[name] = prop;
 				if(m_property_record) m_property_record->emplace_back(name, prop);
+
 				return true;
 			}
 
@@ -1101,6 +1127,7 @@ namespace yurba::html
 			{
 				auto it = m_svg_definitions.find(id);
 				if(it == m_svg_definitions.end() || !it->second.src) return {};
+
 				return it->second.src->substr(it->second.start, it->second.len);
 			}
 
@@ -1359,6 +1386,7 @@ namespace yurba::html
 			void set_frame_hidden(bool hidden)
 			{
 				if(hidden == m_frame_hidden) return;
+
 				m_frame_hidden = hidden;
 				if(hidden) check_focus();
 			}

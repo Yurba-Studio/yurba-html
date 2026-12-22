@@ -30,6 +30,7 @@ namespace yurba::html
 		};
 
 		position run_box(const text_run& run);
+
 		// false for a degenerate transform
 		bool unmap_point(const transform_matrix& m, pixel_t& x, pixel_t& y);
 
@@ -49,6 +50,7 @@ namespace yurba::html
 
 		size_t next_char_of(const std::string& s, size_t pos);
 		size_t prev_char_of(const std::string& s, size_t pos);
+
 		// The word at pos as a double click picks it (ICU-like): letters and digits with an apostrophe between
 		// letters ("don't") or a point or comma between digits ("3.14"); spaces after it go with it, as Chrome on
 		// Windows selects them. On a space or punctuation: the run of them.
@@ -62,6 +64,7 @@ namespace yurba::html
 		using run_map = std::unordered_map<const element*, size_t>;
 
 		run_map make_run_map(const std::vector<text_run>& runs);
+
 		// index null: linear search; with a clip, a range with no runs inside it gets no boxes
 		void runs_range_rects(document_container* container, const std::vector<text_run>& runs, const run_map* index,
 		                      const text_range& range, position::vector& rects, const position* clip = nullptr, bool vertical_only = false);

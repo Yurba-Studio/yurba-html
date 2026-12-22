@@ -11,6 +11,7 @@ namespace yurba::html
 			bool select(const std::shared_ptr<render_item>& el) override
 			{
 				auto pos = el->src_el()->css().get_position();
+
 				return inlines.select(el) || pos == element_position_absolute || pos == element_position_fixed;
 			}
 	};

@@ -61,6 +61,7 @@ void yurba::html::el_embed::get_content_size(size& sz, pixel_t max_width)
 void yurba::html::el_embed::draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const std::shared_ptr<render_item>& ri)
 {
 	html_tag::draw(hdc, x, y, clip, ri);
+
 	if(!m_was_framed || get_document()->text_mask_mode()) return;
 
 	position pos = ri->pos();

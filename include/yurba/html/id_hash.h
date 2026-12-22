@@ -35,6 +35,7 @@ namespace yurba::html
 			size_t cap = 8;
 			while(cap - cap / 4 < n)
 				cap *= 2;
+
 			return cap;
 		}
 
@@ -43,11 +44,11 @@ namespace yurba::html
 			int bits = 0;
 			while((size_t{1} << bits) < cap)
 				bits++;
+
 			return 32 - bits;
 		}
 	} // namespace id_hash_detail
 
-	// A set of ids.
 	class id_set
 	{
 		public:
@@ -97,6 +98,7 @@ namespace yurba::html
 				for(uint32_t i = id_hash_detail::home(k, m_shift);; i = (i + 1) & mask)
 				{
 					if(m_slots[i] == k) return true;
+
 					if(m_slots[i] == id_hash_detail::empty)
 					{
 						m_slots[i] = k;
@@ -176,6 +178,7 @@ namespace yurba::html
 						m_keys.push_back(key);
 						return true;
 					}
+
 					if(m_keys[m_slots[i]] == key) return false;
 				}
 			}
@@ -201,6 +204,7 @@ namespace yurba::html
 					uint32_t i = home(m_keys[n]);
 					while(m_slots[i] != id_hash_detail::empty)
 						i = (i + 1) & mask;
+
 					m_slots[i] = n;
 				}
 			}
@@ -323,6 +327,7 @@ namespace yurba::html
 					uint32_t i = id_hash_detail::home(k, m_shift);
 					while(m_slots[i].index != id_hash_detail::empty)
 						i = (i + 1) & mask;
+
 					m_slots[i] = {k, n};
 				}
 			}

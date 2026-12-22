@@ -65,6 +65,7 @@ namespace yurba::html::grid
 
 		const float delta = (own_gap - column_gap) / 2;
 		const size_t first = out.size();
+
 		for(auto& c : inner.items)
 		{
 			grid_item v;
@@ -102,6 +103,7 @@ namespace yurba::html::grid
 			auto& v = out[k];
 			const int lo = v.col.start - it.col.start;
 			const int hi = lo + v.col.span;
+
 			float extra = (lo == 0 ? left : delta) + (hi == it.col.span ? right : delta);
 
 			at_start = at_start || lo == 0;
@@ -193,6 +195,7 @@ namespace yurba::html::grid
 				int blocker(int major, int minor, int major_span, int minor_span)
 				{
 					ensure_major(major + major_span);
+
 					for(int b = minor + minor_span - 1; b >= minor; b--)
 						for(int a = major; a < major + major_span; a++)
 							if(occupied[a][b]) return b;
@@ -211,9 +214,9 @@ namespace yurba::html::grid
 					placement& mj = major_of(it);
 					placement& mn = minor_of(it);
 					ensure_major(mj.start + mj.span);
+
 					for(int a = mj.start; a < mj.start + mj.span; a++)
-						for(int b = mn.start; b < mn.start + mn.span; b++)
-							occupied[a][b] = true;
+						std::fill_n(occupied[a].begin() + mn.start, mn.span, true);
 				}
 
 				void count_minor();
@@ -265,6 +268,7 @@ namespace yurba::html::grid
 		{
 			int cursor_major = 0;
 			int cursor_minor = 0;
+
 			for(auto& it : items)
 			{
 				placement& mj = major_of(it);
@@ -278,10 +282,12 @@ namespace yurba::html::grid
 				}
 
 				int last_major = max_tracks - mj.span;
+
 				if(mn.definite)
 				{
 					if(!dense && mn.start < cursor_minor) cursor_major++;
 					cursor_minor = mn.start;
+
 					cursor_major = std::min(cursor_major, last_major);
 					while(cursor_major < last_major && !fits(cursor_major, mn.start, mj.span, mn.span))
 						cursor_major++;
@@ -381,6 +387,7 @@ namespace yurba::html::grid
 		{
 			auto own = subgrid_line_names(tokens, span);
 			list.names.resize(static_cast<size_t>(span) + 1);
+
 			for(size_t i = 0; i < list.names.size(); i++)
 			{
 				if(i < own.size()) list.names[i] = own[i];
@@ -405,6 +412,7 @@ namespace yurba::html::grid
 				subgrid_tracks(row_list, self->m_sub_rows, self->m_sub_row_span);
 				sub_names(row_list, css_.get_grid_template_rows(), self->m_sub_row_span, self->m_sub_row_names);
 				row_gap = self->m_sub_row_gap;
+
 				if(!self->m_sub_rows.empty())
 				{
 					float total = row_gap * static_cast<float>(self->m_sub_rows.size() - 1);
@@ -435,6 +443,7 @@ namespace yurba::html::grid
 			float rep_avail = static_cast<float>(self_size.render_width.value);
 			float rep_min = -1;
 			bool rep_def = !measuring;
+
 			if(measuring && self_size.min_width.type != containing_block_context::cbc_value_type_none)
 			{
 				rep_min = static_cast<float>(self_size.min_width.value);
@@ -496,12 +505,14 @@ namespace yurba::html::grid
 				item.el = el;
 				item.order = el->src_el()->css().get_order();
 				item.src_order = src_order++;
+
 				const auto& ec = el->src_el()->css();
 				item.row = resolve_placement(parse_grid_line(ec.get_grid_row_start()), parse_grid_line(ec.get_grid_row_end()), rows);
 				item.col = resolve_placement(parse_grid_line(ec.get_grid_column_start()), parse_grid_line(ec.get_grid_column_end()), cols);
 
 				if(sub_cols) clamp_to_span(item.col, self->m_sub_col_span);
 				if(sub_rows) clamp_to_span(item.row, self->m_sub_row_span);
+
 				items.push_back(item);
 			}
 
@@ -540,6 +551,7 @@ namespace yurba::html::grid
 		{
 			int col_count = static_cast<int>(cols.tracks.size());
 			int row_count = static_cast<int>(rows.tracks.size());
+
 			for(auto& it : items)
 			{
 				col_count = std::max(col_count, it.col.start + it.col.span);
@@ -548,6 +560,7 @@ namespace yurba::html::grid
 
 			col_tracks.assign(static_cast<size_t>(col_count), track());
 			row_tracks.assign(static_cast<size_t>(row_count), track());
+
 			for(int i = 0; i < col_count; i++)
 				col_tracks[i].size = cols.track(i);
 			for(int i = 0; i < row_count; i++)

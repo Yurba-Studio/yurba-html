@@ -3,7 +3,6 @@
 
 namespace yurba::html
 {
-
 	bool css_length::from_token(const css_token& token, int options, css_values keywords)
 	{
 		// NaN can come from tokens built in code
@@ -21,6 +20,8 @@ namespace yurba::html
 				return false;
 			}
 
+			const uint8_t range = options & f_positive ? uint8_t(flag_non_negative) : uint8_t(0);
+
 			if(expr->type() == calc_expr::t_number)
 			{
 				if(!(options & (f_number | f_integer)))
@@ -35,7 +36,7 @@ namespace yurba::html
 					if(!expr->eval_absolute_number(number)) return false;
 
 					m_is_predefined = false;
-					m_value = number;
+					m_value = clamp_number(range && number < 0 ? 0 : number);
 					m_units = css_units_none;
 					m_calc.reset();
 					return true;
@@ -57,6 +58,7 @@ namespace yurba::html
 				}
 			}
 
+			m_basis_flags = (m_basis_flags & ~flag_non_negative) | range;
 			set_calc(expr);
 			return true;
 		}
@@ -87,7 +89,7 @@ namespace yurba::html
 				return false;
 			}
 
-			m_value = token.n.number;
+			m_value = clamp_length(token.n.number);
 			m_units = static_cast<css_units>(idx.value());
 			m_is_predefined = false;
 			return true;
@@ -100,7 +102,7 @@ namespace yurba::html
 				return false;
 			}
 
-			m_value = token.n.number;
+			m_value = clamp_length(token.n.number);
 			m_units = css_units_percentage;
 			m_is_predefined = false;
 			return true;
@@ -121,7 +123,7 @@ namespace yurba::html
 				return false;
 			}
 
-			m_value = token.n.number;
+			m_value = clamp_number(token.n.number);
 			m_units = css_units_none;
 			m_is_predefined = false;
 			return true;
@@ -136,6 +138,7 @@ namespace yurba::html
 		calc_expr::ptr expr;
 		if(!calc_expr::parse_calc_size(token.value, basis, expr, max, flex)) return false;
 
+		m_basis_flags |= flag_non_negative;
 		set_calc_size(basis, expr);
 		m_basis_flags = (m_basis_flags & ~flag_any_basis) | (basis < 0 ? flag_any_basis : 0);
 
@@ -171,9 +174,14 @@ namespace yurba::html
 					if(u != css_units_px) foldable = false;
 					return val;
 				});
+
 			if(foldable)
 			{
-				m_value = value;
+				// 0 * infinity
+				if(value != value) value = 0;
+				if(non_negative() && value < 0) value = 0;
+
+				m_value = units == css_units_none ? clamp_number(value) : clamp_length(value);
 				m_units = units;
 				m_calc.reset();
 				return;
@@ -197,7 +205,7 @@ namespace yurba::html
 		if(!m_calc) return 0_px;
 
 		// units are normally px already; otherwise assume a 16px font
-		return pixel_t(m_calc->eval(
+		float value = m_calc->eval(
 			[&](float val, css_units units) -> float
 			{
 				switch(units)
@@ -215,7 +223,11 @@ namespace yurba::html
 				default:
 					return val;
 				}
-			}));
+			});
+
+		if(value != value && !m_calc->uses_anchor()) value = 0;
+		if(non_negative() && value < 0) value = 0;
+		return clamp_length(value);
 	}
 
 	std::string css_length::to_string() const
@@ -241,5 +253,4 @@ namespace yurba::html
 		len.predef(val);
 		return len;
 	}
-
 } // namespace yurba::html
