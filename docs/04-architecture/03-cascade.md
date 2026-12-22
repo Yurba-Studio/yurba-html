@@ -47,7 +47,9 @@ An element that hits the style cache also takes the entry's matched-rule list (`
 `used_list::edit()` and the non-const `style` members.
 
 Since most elements drop the cascade they built, it is built inside a `scratch_scope` (`html_tag::add_style`), and an
-element that keeps it copies it out (`style::rehome`, `used_list::rehome`).
+element that keeps it copies it out (`style::rehome`, `used_list::rehome`) through the document's `style_pool`: an equal
+map or list that another element has is shared, and only a new one is copied. On github.com four of five maps built are
+equal to an earlier one. The pool holds weak pointers.
 
 Matching an element's rules doesn't combine their declarations at once: `html_tag::queue_style` and the style attribute
 queue the source styles in the element's `style` (`style::queue`), each with the cascade rank it was queued at, and the

@@ -244,7 +244,7 @@ namespace yurba::html
 			self.m_style.build();
 		}
 
-		self.m_style.rehome();
+		self.m_style.rehome(doc->shared_styles());
 	}
 
 	void html_tag::style_pass::take_near_entry()
@@ -313,7 +313,7 @@ namespace yurba::html
 		else
 		{
 			build_props();
-			self.m_used_styles.rehome();
+			self.m_used_styles.rehome(doc->shared_styles());
 		}
 
 		// off the near path: its maps go

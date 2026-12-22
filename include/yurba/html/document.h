@@ -4,6 +4,7 @@
 #include "scrollbar.h"
 #include "css_property_registry.h"
 #include "stylesheet.h"
+#include "style_pool.h"
 #include "live_count.h"
 #include "document_types.h"
 #include "encodings.h"
@@ -336,6 +337,7 @@ namespace yurba::html
 
 			std::vector<pending_restyle> m_pending_restyles;
 			std::unordered_map<uint64_t, style_cache_entry> m_style_cache;
+			style_pool m_style_pool;
 
 			// style attributes parsed, by text (inline_style). Bounded; cleared when the media change, as values like
 			// image-set() are picked while parsing.
@@ -685,6 +687,8 @@ namespace yurba::html
 			bool style_cache_on() const { return m_style_cache_depth > 0 && !(m_size_containers && m_container_units); }
 
 			std::unordered_map<uint64_t, style_cache_entry>& style_cache() { return m_style_cache; }
+
+			style_pool& shared_styles() { return m_style_pool; }
 
 			// first holds the element's style
 			std::unordered_map<const css_properties*, std::pair<std::shared_ptr<css_properties>, std::shared_ptr<css_properties>>>&

@@ -156,6 +156,7 @@ add_library(yurba-html STATIC
     src/css/style_font.cpp
     src/css/style_effects.cpp
     src/css/style_cascade.cpp
+    src/css/style_pool.cpp
     src/css/style_grid.cpp
     src/css/stylesheet.cpp
     src/css/stylesheet_selectors.cpp

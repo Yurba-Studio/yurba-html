@@ -444,13 +444,14 @@ namespace yurba::html
 			// custom property declarations, queued ones included, without building
 			bool has_custom() const;
 
-			// copies the declarations into blocks allocated now: they were built on the scratch heap and stay
-			void rehome()
+			// The declarations were built on the scratch heap and stay: takes the pool's copies (style_pool::keep).
+			template<class Pool>
+			void rehome(Pool& pool)
 			{
 				if(!m_queue.empty()) flush();
 
-				if(m_props) m_props = std::make_shared<props_map>(*m_props);
-				if(m_ua_values) m_ua_values = std::make_shared<props_map>(*m_ua_values);
+				m_props = pool.keep(m_props);
+				m_ua_values = pool.keep(m_ua_values);
 			}
 
 			// puts a declaration back as it was (the one an animated value replaced)

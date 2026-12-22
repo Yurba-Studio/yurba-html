@@ -722,10 +722,11 @@ namespace yurba::html
 
 			void clear() { m_items.reset(); }
 
-			// copies the list into a block allocated now: it was built on the scratch heap and stays
-			void rehome()
+			// the list was built on the scratch heap and stays: takes the pool's copy (style_pool::keep)
+			template<class Pool>
+			void rehome(Pool& pool)
 			{
-				if(m_items) m_items = std::make_shared<std::vector<used_selector>>(*m_items);
+				m_items = pool.keep(m_items);
 			}
 
 			bool same(const used_list& o) const { return m_items == o.m_items || get() == o.get(); }
