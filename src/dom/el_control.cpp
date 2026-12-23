@@ -604,7 +604,7 @@ namespace yurba::html
 		if(of == m_none_of) return;
 
 		m_none_of = of;
-		if(none && initialized()) rebuild_text();
+		if(none) refresh_text();
 	}
 
 	std::string el_control::option_label(const std::shared_ptr<element>& option)
@@ -673,6 +673,14 @@ namespace yurba::html
 		}
 	}
 
+	void el_control::refresh_text()
+	{
+		const bool shown = initialized() || std::any_of(m_children.begin(), m_children.end(),
+		                                                [](const element::ptr& child) { return child->tag() == __tag_field_text_; });
+
+		if(shown) rebuild_text();
+	}
+
 	void el_control::rebuild_text()
 	{
 		auto doc = get_document();
@@ -702,7 +710,8 @@ namespace yurba::html
 		}
 
 		doc->add_field_text(shared_from_this());
-		if(!doc->is_finalized()) return;
+		// styled with the control
+		if(!doc->is_finalized() || !initialized()) return;
 
 		for(const auto& child : m_children)
 		{

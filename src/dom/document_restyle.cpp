@@ -745,6 +745,18 @@ namespace yurba::html
 			{
 				meter->attribute_changed(name);
 			}
+			else if(el->tag() == _option_ && (name == "selected" || name == "label" || name == "value"))
+			{
+				// a script chooses an option while the page is parsed, or right after it wrote the <select>
+				for(auto p = el->parent(); p; p = p->parent())
+				{
+					if(auto sel = dynamic_cast<el_control*>(p.get()))
+					{
+						sel->refresh_text();
+						break;
+					}
+				}
+			}
 
 			return 0;
 		}

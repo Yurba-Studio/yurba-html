@@ -98,6 +98,10 @@ dialog:modal {
 	z-index: 2147483647;
 }
 
+/* set on the root while another element is fullscreen: the page has no scrollbars then */
+:root:-webkit-full-screen-ancestor {
+	overflow: hidden !important;
+}
 :not(:root):fullscreen {
 	object-fit: contain;
 	position: fixed !important;

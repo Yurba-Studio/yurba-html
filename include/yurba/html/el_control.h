@@ -192,6 +192,9 @@ namespace yurba::html
 
 			void rebuild_text();
 
+			// the same, once the control has its shown text
+			void refresh_text();
+
 			bool rebuilding() const { return m_rebuilding; }
 
 			// after parsing; true if the shown text was rebuilt, which changes layout
