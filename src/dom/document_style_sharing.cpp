@@ -6,6 +6,8 @@
 #include "el_control.h"
 #include "el_image.h"
 #include "el_media.h"
+#include "el_meter.h"
+#include "el_svg.h"
 #include "html_tag.h"
 #include "render_item.h"
 #include "stylesheet.h"
@@ -469,6 +471,19 @@ namespace yurba::html
 		}
 	}
 
+	// and what it makes from the styles of its children
+	static void finish_taken(html_tag* tag)
+	{
+		if(tag->tag() == _svg_)
+		{
+			if(auto svg = dynamic_cast<el_svg*>(tag)) svg->refresh_source();
+		}
+		else if(is_one_of(tag->tag(), _progress_, _meter_))
+		{
+			if(auto meter = dynamic_cast<el_meter*>(tag)) meter->choose_look();
+		}
+	}
+
 	// false if the shapes differ
 	bool document::share_subtree_styles(const element::ptr& src, const element::ptr& dst)
 	{
@@ -506,7 +521,11 @@ namespace yurba::html
 				++di;
 			}
 
-			if(si == se || di == de) return si == se && di == de;
+			if(si == se || di == de)
+			{
+				finish_taken(d);
+				return si == se && di == de;
+			}
 
 			if((*si)->as_html_tag())
 			{
@@ -596,6 +615,7 @@ namespace yurba::html
 			if(!take_share_template(from, next, child)) return false;
 		}
 
+		finish_taken(tag);
 		return true;
 	}
 

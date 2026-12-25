@@ -61,27 +61,30 @@ static std::string quote_text(const yurba::html::element* el, bool open, int dep
 	return list[pair * 2 + (open ? 0 : 1)];
 }
 
+void yurba::html::el_before_after_base::fill_quotes()
+{
+	if(m_quotes.empty()) return;
+
+	// depth counts enclosing <q> elements only, not earlier quotes
+	int depth = 0;
+	if(auto p = parent())
+	{
+		for(auto a = p->parent(); a; a = a->parent())
+		{
+			if(a->tag() == _q_) depth++;
+		}
+	}
+
+	for(auto& [weak, open] : m_quotes)
+	{
+		if(auto t = std::dynamic_pointer_cast<el_text>(weak.lock())) t->set_text(quote_text(this, open, depth));
+	}
+}
+
 void yurba::html::el_before_after_base::compute_styles(bool recursive)
 {
 	html_tag::compute_styles(recursive);
-
-	// depth counts enclosing <q> elements only, not earlier quotes
-	if(!m_quotes.empty())
-	{
-		int depth = 0;
-		if(auto p = parent())
-		{
-			for(auto a = p->parent(); a; a = a->parent())
-			{
-				if(a->tag() == _q_) depth++;
-			}
-		}
-
-		for(auto& [weak, open] : m_quotes)
-		{
-			if(auto t = std::dynamic_pointer_cast<el_text>(weak.lock())) t->set_text(quote_text(this, open, depth));
-		}
-	}
+	fill_quotes();
 
 	const auto& content = m_style.get_property(_content_);
 	bool none = !content.is<std::string>();

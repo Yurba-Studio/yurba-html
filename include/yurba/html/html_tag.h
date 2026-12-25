@@ -294,6 +294,7 @@ namespace yurba::html
 					std::shared_ptr<css_properties> text_css;
 					uint64_t layout_sig = 0;
 					bool layout_sig_valid = false;
+					uint16_t structure_flags = 0;
 			};
 
 			kept_styles keep_styles() const;

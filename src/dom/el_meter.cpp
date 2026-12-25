@@ -311,7 +311,11 @@ namespace yurba::html
 	void el_meter::compute_styles(bool recursive)
 	{
 		html_tag::compute_styles(recursive);
+		choose_look();
+	}
 
+	void el_meter::choose_look()
+	{
 		// an author background or border turns the native look off, as in Chrome
 		const auto& c = css();
 		const auto& bg = c.get_bg();

@@ -26,6 +26,9 @@ namespace yurba::html
 			void forget_rules();
 			void take_rules(const el_before_after_base& src);
 
+			// the text of open-quote and close-quote; the style has to be known
+			void fill_quotes();
+
 			const std::vector<std::shared_ptr<style>>* pseudo_rules() const override { return m_rules_known ? &m_rules : nullptr; }
 
 			// scopes: outer counters first; true if a text changed

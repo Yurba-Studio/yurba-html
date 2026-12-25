@@ -57,6 +57,8 @@ namespace yurba::html
 			bool attribute_changed(const std::string& name);
 
 			void compute_styles(bool recursive = true) override;
+			// a background or a border of the page turns the native look off
+			void choose_look();
 	};
 } // namespace yurba::html
 

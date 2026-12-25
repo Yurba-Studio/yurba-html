@@ -605,6 +605,13 @@ namespace yurba::html
 		if(m_animations || !m_styles_computed) return false;
 		if(!css().get_animations().empty()) return false;
 		if(css().get_field_sizing() == field_sizing_content) return false;
+
+		for(const auto& child : m_children)
+		{
+			if(!is_one_of(child->tag(), __tag_before_, __tag_after_)) continue;
+			if(const html_tag* pseudo = child->as_html_tag(); pseudo && !pseudo->can_share_styles()) return false;
+		}
+
 		return rare().m_first_letter_rules.empty() && rare().m_first_line_rules.empty();
 	}
 
@@ -624,7 +631,12 @@ namespace yurba::html
 
 			tag->add_style(pseudo->m_style);
 			tag->share_styles_from(*pseudo);
-			if(auto *to = pseudo_element(tag.get()), *from = pseudo_element(pseudo.get()); to && from) to->take_rules(*from);
+			if(auto *to = pseudo_element(tag.get()), *from = pseudo_element(pseudo.get()); to && from)
+			{
+				to->take_rules(*from);
+				to->fill_quotes();
+			}
+
 			tag->set_initialized(true);
 
 			for(const auto& content : tag->children())
@@ -660,11 +672,13 @@ namespace yurba::html
 		m_css.share(src.m_css.shared());
 		m_text_css = src.m_text_css;
 		m_styles_computed = true;
+		if(!css().get_transitions().empty()) rare_w().m_written_props = m_style.shared_props();
 
 		if(auto doc = get_document(); doc && css().get_container_type() != container_type_normal) doc->note_container_element(this);
 
 		m_layout_sig = src.m_layout_sig;
 		m_layout_sig_valid = src.m_layout_sig_valid;
+		m_structure_flags |= src.m_structure_flags;
 
 		for_painted_renders(this,
 		                    [](const std::shared_ptr<render_item>& ri)
@@ -676,7 +690,8 @@ namespace yurba::html
 
 	html_tag::kept_styles html_tag::keep_styles() const
 	{
-		return {m_tag, m_style, m_var_decls, m_used_styles, m_master_styles, m_css.shared(), m_text_css, m_layout_sig, m_layout_sig_valid};
+		return {m_tag,          m_style,    m_var_decls,  m_used_styles,      m_master_styles,
+		        m_css.shared(), m_text_css, m_layout_sig, m_layout_sig_valid, m_structure_flags};
 	}
 
 	void html_tag::take_styles(const kept_styles& from, document& doc)
@@ -690,8 +705,10 @@ namespace yurba::html
 		m_master_styles = from.master;
 		m_css.share(from.css);
 		m_text_css = from.text_css;
+		if(!css().get_transitions().empty()) rare_w().m_written_props = m_style.shared_props();
 		m_layout_sig = from.layout_sig;
 		m_layout_sig_valid = from.layout_sig_valid;
+		m_structure_flags |= from.structure_flags;
 		m_styles_computed = true;
 
 		if(css().get_container_type() != container_type_normal) doc.note_container_element(this);

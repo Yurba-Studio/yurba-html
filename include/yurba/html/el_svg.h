@@ -93,9 +93,6 @@ namespace yurba::html
 			bool m_source_dirty = false;
 			bool m_restyled = false;
 
-			// serializes the children again if their styles gave them another markup; true if it did
-			bool refresh_source();
-
 			const std::vector<std::string>& get_urls(pixel_t width, pixel_t height);
 			// the document that is drawn: body_offset is where the body starts in it
 			std::string build_xml(const std::string& body, pixel_t width, pixel_t height, const web_color& color, const std::string& paint,
@@ -114,6 +111,9 @@ namespace yurba::html
 
 			// the SVG children are kept for scripts but never laid out; this re-serializes them
 			void update_source();
+
+			// serializes the children again if their styles gave them another markup; true if it did
+			bool refresh_source();
 
 			// a script changed the elements: the next style refresh of the SVG serializes them
 			void mark_source_dirty() { m_source_dirty = true; }

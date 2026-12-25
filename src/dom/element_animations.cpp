@@ -253,13 +253,13 @@ namespace yurba::html
 				std::find_if(m_transitions.begin(), m_transitions.end(), [p](const transition_state& tr) { return tr.property == p; });
 			if(running != m_transitions.end())
 			{
-				if(values_equal(p, running->to, new_base[p])) continue;
-
 				if(!def)
 				{
 					m_transitions.erase(running);
 					continue;
 				}
+
+				if(values_equal(p, running->to, new_base[p])) continue;
 			}
 			else if(!def || values_equal(p, m_has_base ? m_base[p] : old(p), new_base[p]))
 			{
