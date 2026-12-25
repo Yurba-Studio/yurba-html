@@ -281,6 +281,15 @@ namespace yurba::html
 			}
 	};
 
+	static bool cut_with_ellipsis(const line_box_item& item)
+	{
+		const element* block = item.get_el()->src_el()->parent_ptr();
+		while(block && is_one_of(block->css().get_display(), display_inline, display_inline_text))
+			block = block->parent_ptr();
+
+		return block && block->css().get_text_overflow() == text_overflow_ellipsis && block->css().get_overflow() != overflow_visible;
+	}
+
 	void line_box::finisher::align_text(bool may_justify)
 	{
 		switch(line.m_text_align)
@@ -312,6 +321,10 @@ namespace yurba::html
 		default:
 			shift_x = 0_px;
 		}
+
+		// a wide line goes past the end; the ellipsis is drawn only on the right
+		const pixel_t room = line.m_right - line.m_left + line.m_align_extra - line.m_width;
+		if(line.m_rtl && room < 0_px && !line.m_items.empty() && !cut_with_ellipsis(*line.m_items.front())) shift_x = room;
 
 		offj = static_cast<float>(spacing_x) / std::max(1.f, static_cast<float>(line.m_items.size()) - 1.f);
 	}
@@ -380,8 +393,8 @@ namespace yurba::html
 
 		counter++;
 
-		if((line.m_text_align == text_align_right || spacing_x != 0_px) && counter == static_cast<int>(line.m_items.size()) &&
-		   lbi->get_type() != line_box_item::type_inline_start)
+		if(((line.m_text_align == text_align_right && shift_x != 0_px) || spacing_x != 0_px) &&
+		   counter == static_cast<int>(line.m_items.size()) && lbi->get_type() != line_box_item::type_inline_start)
 		{
 			lbi->pos().x = line.m_right + (line.m_text_align == text_align_right ? line.m_align_extra : 0_px) - lbi->pos().width;
 		}
