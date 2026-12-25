@@ -1,10 +1,14 @@
 #pragma once
 #include "html_tag.h"
 #include "document.h"
+#include "el_before_after.h"
 #include <optional>
 
 namespace yurba::html
 {
+	// the name is a class, an id or the attribute of one: nothing of an element but its rules reads it
+	bool own_name(const std::pair<attr_select_type, string_id>& name);
+
 	namespace html_tag_detail
 	{
 		// The scratch heap for an element's cascade (html_tag::add_style). YURBA_HTML_NO_SCRATCH_CASCADE=1 turns it off.
@@ -164,6 +168,12 @@ namespace yurba::html
 
 		inline thread_local rule_context t_rule_context = context_own;
 
+		inline el_before_after_base* pseudo_element(element* el)
+		{
+			if(el->tag() != __tag_before_ && el->tag() != __tag_after_) return nullptr;
+			return dynamic_cast<el_before_after_base*>(el);
+		}
+
 		inline thread_local bool t_matching_backdrop = false;
 		inline thread_local int t_matching_scrollbar = -1;
 
@@ -205,6 +215,42 @@ namespace yurba::html
 				}
 			}
 		}
+
+		// Elements re-matched outside a walk: the ancestor names of the last parent, for the three sheets and for
+		// siblings. The tree and its names must not change while the scope is open.
+		struct rematch_scope
+		{
+				rematch_scope* saved;
+				const element* parent = nullptr;
+				css_bloom names;
+				std::vector<int> candidates;
+
+				inline static thread_local rematch_scope* t_current = nullptr;
+
+				rematch_scope() : saved(t_current) { t_current = this; }
+
+				~rematch_scope() { t_current = saved; }
+
+				rematch_scope(const rematch_scope&) = delete;
+				rematch_scope& operator=(const rematch_scope&) = delete;
+
+				const css_bloom& names_above(const element* par)
+				{
+					if(par == parent) return names;
+
+					names = css_bloom();
+					parent = par;
+					for(const element* p = par; p; p = p->parent_ptr())
+						p->add_names(names);
+
+					return names;
+				}
+		};
+
+		// YURBA_HTML_RESTYLE_CHECK: the elements restyled since the last layout, for document::check_restyled, which
+		// computes without the style cache
+		inline thread_local bool t_checking_styles = false;
+		inline thread_local std::vector<std::weak_ptr<element>> t_restyled;
 
 		// remake_presentational_hints(): the element's own hints only
 		inline thread_local bool t_own_hints_only = false;

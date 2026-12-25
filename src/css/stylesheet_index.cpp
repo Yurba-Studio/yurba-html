@@ -331,8 +331,21 @@ namespace yurba::html
 
 		auto& set = m_index.invalidations[kind][name];
 
-		if(target.siblings)
-			set.siblings = true;
+		// :is(.x .a) + b: .x is above the sibling, so what is below it is restyled too
+		if(target.nested_left)
+		{
+			set.whole = true;
+			set.whole_depth = 0;
+			set.siblings = set.siblings || target.siblings;
+			set.slotted = set.slotted || target.slotted;
+		}
+		else if(target.siblings)
+		{
+			if(target.whole)
+				set.siblings = true;
+			else
+				set.sibling_keys.insert(target.key);
+		}
 		else if(target.slotted)
 			set.slotted = true;
 		else if(target.whole)
@@ -365,10 +378,10 @@ namespace yurba::html
 		};
 
 		// nested selectors don't follow the outer combinators, so restyle the whole subtree
-		invalidation_target nested_target = target;
-		nested_target.record = true;
-		nested_target.whole = true;
-		nested_target.depth = 0;
+		invalidation_target whole_target = target;
+		whole_target.record = true;
+		whole_target.whole = true;
+		whole_target.depth = 0;
 
 		for(const auto& attr : compound.m_attrs)
 		{
@@ -427,6 +440,7 @@ namespace yurba::html
 
 				for(const auto& nested : attr.selector_list())
 				{
+					invalidation_target nested_target = whole_target;
 					if(same && !nested->has_left())
 					{
 						index_compound(nested->right(), self, target);
@@ -441,6 +455,8 @@ namespace yurba::html
 						index_compound(sel.right(), false, nested_target);
 						m_index.indexing_has_sibling = saved_sibling;
 						via_sibling = sel.combinator() == combinator_adjacent_sibling || sel.combinator() == combinator_general_sibling;
+						nested_target.nested_left = true;
+						nested_target.siblings = nested_target.siblings || via_sibling;
 					}
 				}
 			}
@@ -498,6 +514,7 @@ namespace yurba::html
 		const auto& set = it->second;
 		if(set.whole) merge_whole(set.whole_depth == -1 ? 0 : set.whole_depth);
 		if(set.siblings) out.siblings = true;
+		out.sibling_keys.insert(set.sibling_keys.begin(), set.sibling_keys.end());
 		if(set.slotted) out.slotted = true;
 		if(!out.whole || out.whole_depth > 0) out.keys.insert(set.keys.begin(), set.keys.end());
 	}

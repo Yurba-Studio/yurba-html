@@ -163,45 +163,116 @@ namespace yurba::html
 		return font_size;
 	}
 
-	void css_properties::compute_text_decoration(const html_tag* el, const document::ptr& doc, pixel_t font_size)
+	void css_properties::compute_text_decoration(const html_tag* el, const document::ptr& doc)
 	{
-		bool propagate_decoration =
+		auto& paint = g_paint();
+		paint.m_text_decoration_line =
+			el->get_property<int>(_text_decoration_line_, false, text_decoration_line_none, goffset(paint, m_text_decoration_line));
+		paint.m_text_decoration_thickness = css_length::predef_value(text_decoration_thickness_auto);
+		paint.m_text_decoration_style = text_decoration_style_solid;
+		paint.m_text_decoration_color = web_color::current_color;
+
+		if(paint.m_text_decoration_line & ~text_decoration_line_blink)
+		{
+			css_length& thickness = paint.m_text_decoration_thickness;
+			thickness =
+				el->get_property<css_length>(_text_decoration_thickness_, false, thickness, goffset(paint, m_text_decoration_thickness));
+			if(!thickness.is_predefined())
+			{
+				if(thickness.units() != css_units_percentage) doc->cvt_units(thickness, g_text().m_font_metrics, 0_px);
+				thickness = css_length((float) thickness.calc_percent(get_font_size()), css_units_px);
+			}
+
+			paint.m_text_decoration_style = static_cast<text_decoration_style>(el->get_property<int>(
+				_text_decoration_style_, false, text_decoration_style_solid, goffset(paint, m_text_decoration_style)));
+			paint.m_text_decoration_color = el->get_property<web_color>(_text_decoration_color_, false, web_color::current_color,
+			                                                            goffset(paint, m_text_decoration_color))
+			                                    .for_scheme(g_text().m_dark_scheme);
+		}
+
+		const auto parent = el->parent();
+		refresh_text_decorations(doc.get(), parent ? &parent->css() : nullptr);
+	}
+
+	void css_properties::refresh_text_decorations(document* doc, const css_properties* parent)
+	{
+		const bool gets_outer =
 			!is_one_of(m_display, display_inline_block, display_inline_table, display_inline_flex, display_inline_grid) &&
 			m_float == float_none && !is_one_of(m_el_position, element_position_absolute, element_position_fixed);
 
-		g_paint().m_text_decoration_line = el->get_property<int>(_text_decoration_line_, propagate_decoration, text_decoration_line_none,
-		                                                         goffset(paint, m_text_decoration_line));
+		text_decorations list;
+		if(gets_outer && parent && parent->get_text_decorations())
+			list = pass_text_decorations(parent->get_text_decorations(), parent->current_decoration_color(), baseline_above(*parent));
 
-		if(propagate_decoration && el->parent())
+		if(g_paint().m_text_decoration_line & ~text_decoration_line_blink) list = own_text_decoration(doc, list);
+		g_paint().m_text_decorations = std::move(list);
+	}
+
+	// how far the baseline is above the parent's
+	float css_properties::baseline_above(const css_properties& parent) const
+	{
+		if(m_display != display_inline) return 0;
+
+		switch(m_vertical_align)
 		{
-			g_paint().m_text_decoration_line |= el->parent()->css().get_text_decoration_line();
-		}
+		case va_super:
+			return parent.get_font_metrics().super_shift.value();
 
-		if(g_paint().m_text_decoration_line)
+		case va_sub:
+			return -parent.get_font_metrics().sub_shift.value();
+
+		case va_length:
+			return m_va_shift.calc_percent(line_height().computed_value).value();
+
+		default:
+			return 0;
+		}
+	}
+
+	// the computed properties and the font's metrics as the lines to draw; the numbers are Blink's
+	text_decorations css_properties::own_text_decoration(document* doc, const text_decorations& outer) const
+	{
+		const auto& paint = g_paint();
+		const font_metrics& fm = g_text().m_font_metrics;
+		const css_length& thickness = paint.m_text_decoration_thickness;
+		const css_length& offset = g_ext().m_extra.text_underline_offset;
+		const double dpr = doc && doc->container() ? doc->container()->device_pixel_ratio() : 1;
+
+		double thick = get_font_size().value() * dpr / 10;
+		if(!thickness.is_predefined())
+			thick = std::floor(thickness.val() * dpr + 0.5);
+		else if(thickness.predef() == text_decoration_thickness_from_font && fm.underline_thickness > 0_px)
+			thick = fm.underline_thickness.value() * dpr;
+		thick = std::max(1.0, thick);
+
+		const double away = offset.is_predefined() ? 0 : offset.val() * dpr;
+		double underline = std::ceil(thick / 2);
+		if(g_ext().m_extra.text_underline_position & 1)
+			underline = std::floor(fm.em_descent.value() * dpr + away) + 1;
+		else if(!offset.is_predefined())
+			underline = away;
+
+		auto own = std::make_shared<text_decoration>();
+		own->line = paint.m_text_decoration_line & ~text_decoration_line_blink;
+		own->style = paint.m_text_decoration_style;
+		own->color = paint.m_text_decoration_color;
+		own->thickness = static_cast<float>(thick / dpr);
+		own->solid_thickness = static_cast<float>(std::floor(thick) / dpr);
+		own->underline = static_cast<float>(underline / dpr);
+		own->ascent = (fm.ascent - fm.content_inset_top).value();
+		own->outer = outer;
+		return own;
+	}
+
+	web_color css_properties::current_decoration_color() const
+	{
+		const auto& text = g_text();
+		if(!text.m_text_stroke_width.is_predefined() && text.m_text_stroke_width.val() > 0)
 		{
-			g_paint().m_text_decoration_thickness = el->get_property<css_length>(_text_decoration_thickness_, propagate_decoration,
-			                                                                     css_length::predef_value(text_decoration_thickness_auto),
-			                                                                     goffset(paint, m_text_decoration_thickness));
-
-			// a percentage stays relative to 1em
-			if(!g_paint().m_text_decoration_thickness.is_predefined() &&
-			   g_paint().m_text_decoration_thickness.units() != css_units_percentage)
-			{
-				doc->cvt_units(g_paint().m_text_decoration_thickness, metrics_for_size(font_size), 0_px);
-				g_paint().m_text_decoration_thickness =
-					css_length((float) g_paint().m_text_decoration_thickness.calc_percent(font_size), css_units_px);
-			}
-
-			g_paint().m_text_decoration_style = static_cast<text_decoration_style>(el->get_property<int>(
-				_text_decoration_style_, propagate_decoration, text_decoration_style_solid, goffset(paint, m_text_decoration_style)));
-			g_paint().m_text_decoration_color = get_color_property(el, _text_decoration_color_, propagate_decoration,
-			                                                       web_color::current_color, goffset(paint, m_text_decoration_color));
+			const web_color stroke = text.m_text_stroke_color.is_current_color ? text.m_color : text.m_text_stroke_color;
+			if(stroke.alpha != 0) return stroke;
 		}
-		else
-		{
-			g_paint().m_text_decoration_thickness = css_length::predef_value(text_decoration_thickness_auto);
-			g_paint().m_text_decoration_color = web_color::current_color;
-		}
+		return text.m_text_fill_color.is_current_color ? text.m_color : text.m_text_fill_color;
 	}
 
 	void css_properties::compute_text_emphasis(const html_tag* el)
@@ -327,7 +398,6 @@ namespace yurba::html
 		g_text().m_font_style =
 			static_cast<font_style>(el->get_property<int>(_font_style_, true, font_style_normal, goffset(text, m_font_style)));
 
-		compute_text_decoration(el, doc, font_size);
 		compute_text_emphasis(el);
 		compute_font_weight(el);
 		compute_spacing(el, doc, font_size);
@@ -381,10 +451,6 @@ namespace yurba::html
 		descr.size = get_font_size().value();
 		descr.style = g_text().m_font_style;
 		descr.weight = static_cast<int>(g_text().m_font_weight.val());
-		descr.decoration_line = g_paint().m_text_decoration_line & ~text_decoration_line_blink;
-		descr.decoration_thickness = g_paint().m_text_decoration_thickness;
-		descr.decoration_style = g_paint().m_text_decoration_style;
-		descr.decoration_color = g_paint().m_text_decoration_color;
 		descr.emphasis_style = g_text().m_text_emphasis_style;
 		descr.emphasis_color = g_text().m_text_emphasis_color;
 		descr.emphasis_position = g_text().m_text_emphasis_position;
@@ -408,8 +474,6 @@ namespace yurba::html
 		}
 
 		descr.synthesis = (g_ext().m_extra.font_synthesis_weight == 0 ? 1 : 0) | (g_ext().m_extra.font_synthesis_style == 0 ? 2 : 0);
-		if(!g_ext().m_extra.text_underline_offset.is_predefined()) descr.underline_offset = g_ext().m_extra.text_underline_offset.val();
-		descr.underline_under = (g_ext().m_extra.text_underline_position & 1) != 0;
 		return descr;
 	}
 

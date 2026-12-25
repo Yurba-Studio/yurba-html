@@ -3,12 +3,13 @@
 
 #include "html_tag.h"
 #include "edit_history.h"
+#include "el_option.h"
 #include <climits>
 #include <memory>
 
 namespace yurba::html
 {
-	// <input>, <textarea> and <select>. Checkboxes and radios keep state in the "checked" attribute.
+	// <input>, <textarea> and <select>
 	class el_control : public html_tag
 	{
 			std::string m_value;
@@ -17,6 +18,8 @@ namespace yurba::html
 			int m_validity_seen = INT_MIN;
 			bool m_user_changed = false;
 			bool m_rebuilding = false;
+			bool m_text_stale = false; // a script set the value since the text was built
+			std::string m_built_value;
 			size_t m_caret = 0;  // byte offset into m_value
 			size_t m_anchor = 0; // == m_caret if nothing is selected
 			// the last user edit, for its input event: InputEvent.inputType and data (none for deletions)
@@ -29,13 +32,10 @@ namespace yurba::html
 			std::string m_change_base; // a text field's value when it got the focus or last fired change
 			// Ctrl+Z and Ctrl+Y; made at the first edit, so a field nobody typed into costs nothing
 			std::unique_ptr<edit_history> m_history;
-			// "checked" and "selected" say what is on now. What they said before the control was first changed is
-			// kept here, see keep_default().
-			bool m_default_kept = false;
-			bool m_default_checked = false;
-			std::vector<std::weak_ptr<element>> m_default_selected; // the options of a <select>
-			// how many options there were when a script chose none of them; 0: it didn't
-			size_t m_none_of = 0;
+			bool m_checked = false;
+			bool m_checked_dirty = false; // the checked attribute no longer applies
+			// the selected option of a <select> that takes one
+			std::weak_ptr<el_option> m_chosen;
 
 		public:
 			explicit el_control(const std::shared_ptr<document>& doc);
@@ -92,6 +92,10 @@ namespace yurba::html
 			}
 
 			void set_default_value(const std::string& value);
+			// a <textarea>'s default value is the text of its children
+			void read_default_value();
+			// the children may have changed: a new default value is shown, and a removed box made again
+			void text_children_changed();
 			// byte offsets, start <= end
 			void selection(size_t& start, size_t& end) const;
 			void set_selection(size_t start, size_t end);
@@ -145,7 +149,20 @@ namespace yurba::html
 			// true if it scrolled, which needs a relayout
 			bool scroll_to_caret();
 
-			bool checked() const { return get_attr("checked") != nullptr; }
+			bool checked() const override { return m_checked; }
+
+			// A user or a script turns it on or off: the attribute has no say any more. The controls whose state changed,
+			// itself or others of its radio group; the caller tells the document.
+			elements_list change_checked(bool on);
+			// turns off the others of its radio group, the ones that were on
+			elements_list uncheck_group();
+			// a clone's state
+			void copy_checked(const el_control& from);
+
+			// appearance: auto of a checkbox or a radio, over the author's background, border and padding
+			void style_checkable();
+			// what style_checkable reads besides the style: 1 on, 2 disabled, 4 a radio
+			int look_state() const;
 
 			// notify = true fires the input and change events
 			void set_checked(bool checked, bool notify);
@@ -170,27 +187,32 @@ namespace yurba::html
 			void range_end();
 
 			elements_list options() const;
+			// the first selected option, -1 without one
 			int selected_index() const;
-			// A script chose no option of a single <select> (selectedIndex = -1): it shows nothing, until one is chosen or
-			// the list changes.
-			void choose_none(bool none);
-
-			bool none_chosen() const { return m_none_of && m_none_of == options().size(); }
-
+			// Selects this option alone, or none with an index outside the list, as a script or the user does. The options
+			// whose state changed wait in document::take_changed_options().
+			void select_at(int index);
 			void select_option(int index, bool notify);
 			static std::string option_label(const std::shared_ptr<element>& option);
 
-			// Call before a user or a script changes which checkbox, radio button or option is on (not before the
-			// markup's own attribute is changed): the state of this moment is what reset() goes back to and what
-			// defaultChecked and defaultSelected read.
-			void keep_default();
-			// the kept state of this checkbox or radio button, or of an option of this <select>: 1, 0, or -1 if none
-			// is kept and the attribute is still the default
-			int default_state(const element* option = nullptr) const;
-			// false if no state is kept
-			bool set_default_state(bool on, const std::shared_ptr<element>& option = nullptr);
+			// el_option's part: this option is selected now, and with alone (or in a <select> that takes one) no other is
+			void choose(el_option* option, bool alone);
+			// el_option's part: one of the options is not selected any more
+			void option_off();
+			// el came into a <select> or into an <optgroup>, or something left it
+			static void options_added(element& parent, element& el);
+			static void options_removed(element& parent);
 
 			void rebuild_text();
+			// after a script's values: once before the next layout, not at all when the last one is shown already
+			void build_stale_text();
+
+			// its text boxes were made just now (document::add_field_text)
+			void note_built_text()
+			{
+				m_text_stale = false;
+				m_built_value = m_value;
+			}
 
 			// the same, once the control has its shown text
 			void refresh_text();
@@ -209,6 +231,8 @@ namespace yurba::html
 			bool height_is_intrinsic() const override { return from_presentational_hint(_height_); }
 
 			void set_attr(const char* name, const char* val) override;
+			void remove_attr(const char* name) override;
+			void copy_attributes(const html_tag& from) override;
 			void on_click() override;
 			void compute_styles(bool recursive = true) override;
 			void fit_rows_height();
@@ -230,6 +254,17 @@ namespace yurba::html
 			bool offset_rect(size_t offset, position& rc) const;
 			size_t offset_from_point(pixel_t x, pixel_t y) const;
 			void notify(const char* type);
+			void check_by_attribute();
+
+			bool takes_many() const { return m_tag == _select_ && get_attr("multiple"); }
+
+			// shows its options as a list, with none selected at first
+			bool is_list_box() const;
+			el_option* chosen() const;
+			// a drop-down without a selected option gets the first one that is not disabled
+			void choose_default();
+			// multiple or size was set or removed
+			void select_kind_changed(const char* name);
 			void sanitize_range();
 			double range_attr(const char* name, double fallback) const;
 			void range_limits(double& min, double& max, double& step) const;

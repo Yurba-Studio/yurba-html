@@ -2,6 +2,7 @@
 #define YURBA_HTML_LINE_BOX_H
 
 #include <memory>
+#include <string>
 #include "css_properties.h"
 #include "types.h"
 
@@ -29,6 +30,7 @@ namespace yurba::html
 			pixel_t m_run_width = 0_px;
 			pixel_t m_items_top;
 			pixel_t m_items_bottom;
+			bool m_has_items_height = false;
 
 		public:
 			// index in logical order
@@ -75,12 +77,17 @@ namespace yurba::html
 
 			virtual void y_shift(pixel_t shift);
 
-			void reset_items_height() { m_items_top = m_items_bottom = 0_px; }
+			void reset_items_height()
+			{
+				m_items_top = m_items_bottom = 0_px;
+				m_has_items_height = false;
+			}
 
 			void add_item_height(pixel_t item_top, pixel_t item_bottom)
 			{
-				m_items_top = std::min(m_items_top, item_top);
-				m_items_bottom = std::max(m_items_bottom, item_bottom);
+				m_items_top = m_has_items_height ? std::min(m_items_top, item_top) : item_top;
+				m_items_bottom = m_has_items_height ? std::max(m_items_bottom, item_bottom) : item_bottom;
+				m_has_items_height = true;
 			}
 
 			pixel_t get_items_top() const { return m_items_top; }
@@ -156,8 +163,12 @@ namespace yurba::html
 
 			struct va_context
 			{
-					pixel_t line_height;
 					pixel_t baseline;
+					// the box's extent around its baseline with the half-leading
+					pixel_t over;
+					pixel_t under;
+					// it is in the line's height
+					bool counted = false;
 					font_metrics fm;
 					line_box_item* start_lbi = nullptr;
 			};
@@ -173,6 +184,8 @@ namespace yurba::html
 			text_align m_text_align;
 			rendered_width m_rendered_width;
 			pixel_t m_align_extra = 0_px;
+			// from the block's right edge, with the indent: where a right-to-left line starts
+			pixel_t m_rtl_start = 0_px;
 
 			std::list<std::unique_ptr<line_box_item>> m_items;
 			// m_reordered: items are in visual order
@@ -187,7 +200,12 @@ namespace yurba::html
 		public:
 			void set_align_extra(pixel_t extra) { m_align_extra = extra; }
 
-			void set_rtl(bool rtl) { m_rtl = rtl; }
+			// start: see m_rtl_start
+			void set_rtl(bool rtl, pixel_t start)
+			{
+				m_rtl = rtl;
+				m_rtl_start = start;
+			}
 
 			line_box(pixel_t top, pixel_t left, pixel_t right, const css_line_height_t& line_height, const font_metrics& fm,
 			         text_align align)
@@ -220,6 +238,8 @@ namespace yurba::html
 			rendered_width get_rendered_width() const { return m_rendered_width; }
 
 			void add_item(std::unique_ptr<line_box_item> item);
+			// a tab gets the width it has at the line's end
+			void fit_tab(line_box_item& item) const;
 			// a space dropped after the one the line ends with; it still lets the line break there if it wraps
 			void collapsed_space(const std::shared_ptr<render_item>& space);
 			bool can_hold(const std::unique_ptr<line_box_item>& item, white_space ws) const;
@@ -236,11 +256,17 @@ namespace yurba::html
 			std::list<std::unique_ptr<line_box_item>> new_width(pixel_t left, pixel_t right);
 			std::shared_ptr<render_item> get_last_text_part() const;
 			std::shared_ptr<render_item> get_first_text_part() const;
+			// from the first to the last item of this text on the line, as render_item::pos() has them; false if there are none
+			bool text_extent(const element* text, pixel_t& left, pixel_t& right) const;
 
-			std::list<std::unique_ptr<line_box_item>>& items()
+			// of a finished line: from left to right
+			const std::list<std::unique_ptr<line_box_item>>& items() const { return m_items; }
+
+			// in the order of the text
+			std::list<std::unique_ptr<line_box_item>> take_items()
 			{
 				restore_logical();
-				return m_items;
+				return std::move(m_items);
 			}
 
 			// trailing words with no break before next move to the next line with it
@@ -252,6 +278,8 @@ namespace yurba::html
 			static bool break_between(const std::shared_ptr<render_item>& prev, const std::shared_ptr<render_item>& next,
 			                          const std::shared_ptr<render_item>& before = nullptr);
 			static bool junction_wraps(const std::shared_ptr<render_item>& prev, const std::shared_ptr<render_item>& next);
+			// break_between for two words of different texts; before: the word right before prev; par: next's parent
+			static bool text_breaks(std::string prev, const std::string& next, const std::string& before, const element* par);
 
 		private:
 			static bool is_atomic(const std::shared_ptr<render_item>& ri);
@@ -272,8 +300,8 @@ namespace yurba::html
 			void drop_last_line_end();
 			void carry_open_boxes(std::list<std::unique_ptr<line_box_item>>& next_line) const;
 			void show_hyphen(bool last_box);
-			static pixel_t calc_va_baseline(const va_context& current, vertical_align va, const font_metrics& new_font, pixel_t top,
-			                                pixel_t bottom, pixel_t raise = 0);
+			// over, under: the aligned box's extent around its baseline
+			static pixel_t calc_va_baseline(const va_context& current, vertical_align va, pixel_t over, pixel_t under, pixel_t raise);
 	};
 } // namespace yurba::html
 

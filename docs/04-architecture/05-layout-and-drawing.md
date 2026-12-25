@@ -46,6 +46,10 @@ stretched height, so both of its layouts stay cached.
 An image in a one-line row of a known height gets its width from the stretched height first
 (`flex_item_row_direction::stretched_ratio_width`).
 
+A parent that needs only an item's size lays it out as a measurement (`render_item::size_only_scope`). The real
+layout at the same constraints takes the measurement's result when no box inside moved since (`m_inside_moved`,
+`note_moved`); tables are laid out whole every time (`lays_out_whole`).
+
 A table cell with `vertical-align: middle` or `bottom` moves its content into place after its layout
 (`apply_vertical_align`): lines in an inline formatting context, its in-flow blocks in a block one
 (`render_item_block_context`), and the static position of its absolutely positioned boxes with them, as in Chrome. It
@@ -100,6 +104,11 @@ only when the point is on one of them.
 
 `-webkit-text-stroke` is a line along the outlines of the glyphs, drawn over their fill by the container's
 `draw_text_stroke` (a container without it leaves the text filled only).
+
+A box with `text-decoration` makes a `text_decoration` with the colour, style, thickness and position its own font
+gives, and boxes inside share it through `outer`. `el_text` draws the list with each text, underlines and overlines
+under the glyphs and line-throughs over them, as `text_line`s on whole device pixels. Dots, dashes and waves start where
+the text starts on its line, so they run on through its words.
 
 The page selection is painted by each text as it is drawn (`el_text::draw`), not over the finished page: its
 background under the text, in the line box's height (`el_text::line_extent`), and the selected part in the selection

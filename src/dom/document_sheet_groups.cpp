@@ -273,33 +273,36 @@ namespace yurba::html
 		}
 
 		std::vector<const shared_sheet*> key;
+		size_t at = 0; // its place among the tree's sheets
 		if(auto it = m_grouped.find(css.scope); it != m_grouped.end())
 		{
-			for(const auto& s : it->second.sheets)
+			const auto& sheets = it->second.sheets;
+			for(const auto& s : sheets)
 				key.push_back(s.second);
+
+			at = sheets.size();
+			if(const auto owner = style_sheet_owner(css.sheet))
+			{
+				while(at > 0 && sheet_follows(owner.get(), sheets[at - 1].first))
+					at--;
+			}
 		}
+
+		const bool last = at == key.size();
+		const auto place = key.begin() + static_cast<std::ptrdiff_t>(at);
 
 		int target = 0;
 		if(entry)
 		{
-			key.push_back(entry);
+			key.insert(place, entry);
 			target = group_for(key);
-
-			// last definition in the tree wins, as when a sheet is parsed again
-			for(const auto& [name, rule] : entry->keyframes)
-			{
-				auto& current = m_keyframes[css.scope][name];
-				if(current != rule)
-				{
-					current = rule;
-					m_new_keyframes.push_back(name);
-				}
-			}
+			use_sheet_keyframes(css.scope, *entry);
 		}
 		else
 		{
-			// new text: parse into a new group based on the group of the tree's earlier sheets
-			target = new_group_on(key.empty() ? 0 : group_for(key));
+			// new text: parse into a new group based on the group of the tree's earlier sheets, or into one of its own
+			// that the tree's group borrows from if other sheets come after it
+			target = new_group_on(last && !key.empty() ? group_for(key) : 0);
 			const int sheet = new_sheet_id();
 			const size_t first = m_styles.selectors().size();
 
@@ -339,20 +342,131 @@ namespace yurba::html
 
 			const uint64_t hash = std::hash<std::string>()(fresh.text);
 			entry = &m_shared_sheets.emplace(hash, std::move(fresh))->second;
-			key.push_back(entry);
+			key.insert(place, entry);
 
 			scope_group& g = m_groups[target];
-			g.key = key;
+			g.key = last ? key : std::vector<const shared_sheet*>{entry};
 			g.sheets.push_back(sheet);
-			m_group_by_key[key] = target;
+			m_group_by_key[g.key] = target;
 			m_sheet_home.emplace(entry, target);
 			m_styles.sort_selectors();
+
+			if(!last)
+			{
+				m_empty_groups.push_back(target); // it has no trees
+				target = group_for(key);
+			}
 		}
 
-		m_grouped[css.scope].sheets.emplace_back(css.sheet, entry);
+		auto& sheets = m_grouped[css.scope].sheets;
+		sheets.emplace(sheets.begin() + static_cast<std::ptrdiff_t>(at), css.sheet, entry);
 		m_grouped_sheets[css.sheet] = css.scope;
 		move_to_group(css.scope, target);
 		return true;
+	}
+
+	void document::use_sheet_keyframes(int scope, const shared_sheet& sheet)
+	{
+		for(const auto& [name, rule] : sheet.keyframes)
+		{
+			auto& current = m_keyframes[scope][name];
+			if(current == rule) continue;
+
+			current = rule;
+			m_new_keyframes.push_back(name);
+		}
+	}
+
+	int document::add_sheets_like(int scope, const std::vector<int>& sheets)
+	{
+		if(!m_styles_parsed || scope <= 0 || sheets.empty() || m_direct_scopes.contains(scope)) return 0;
+
+		std::vector<const shared_sheet*> entries;
+		for(const int sheet : sheets)
+		{
+			const auto home = m_grouped_sheets.find(sheet);
+			if(home == m_grouped_sheets.end()) return 0;
+
+			const auto tree = m_grouped.find(home->second);
+			if(tree == m_grouped.end()) return 0;
+
+			const shared_sheet* entry = nullptr;
+			for(const auto& [id, e] : tree->second.sheets)
+			{
+				if(id != sheet) continue;
+				if(entry) return 0; // rules added to it later are an entry of their own
+				entry = e;
+			}
+
+			if(!entry) return 0;
+			entries.push_back(entry);
+		}
+
+		clear_style_cache();
+
+		// the ids first: a sweep of old hosts drops groups
+		std::vector<int> ids;
+		for(size_t i = 0; i < entries.size(); i++)
+		{
+			ids.push_back(new_sheet_id());
+			note_sheet_host(scope, ids.back());
+		}
+
+		auto& own = m_grouped[scope].sheets;
+		for(size_t i = 0; i < entries.size(); i++)
+		{
+			own.emplace_back(ids[i], entries[i]);
+			m_grouped_sheets[ids[i]] = scope;
+			use_sheet_keyframes(scope, *entries[i]);
+		}
+
+		std::vector<const shared_sheet*> key;
+		for(const auto& s : own)
+			key.push_back(s.second);
+
+		move_to_group(scope, group_for(key));
+		m_layout_dirty = true;
+		return ids.front();
+	}
+
+	int document::add_sheets_of_tree(int scope, int first, size_t count)
+	{
+		if(!m_styles_parsed || scope <= 0 || !count || m_direct_scopes.contains(scope) || m_grouped.contains(scope)) return 0;
+
+		const auto home = m_grouped_sheets.find(first);
+		if(home == m_grouped_sheets.end()) return 0;
+
+		const auto tree = m_grouped.find(home->second);
+		if(tree == m_grouped.end() || !tree->second.group || tree->second.sheets.size() != count) return 0;
+
+		auto sheets = tree->second.sheets;
+		const int group = tree->second.group;
+		for(size_t i = 0; i < count; i++)
+		{
+			if(sheets[i].first != first + (int) i) return 0;
+		}
+
+		// no cached style was made with the rules of a tree whose host has no style yet
+		const auto host = shadow_host(scope);
+		if(!host || host->initialized()) clear_style_cache();
+
+		for(auto& [id, entry] : sheets)
+		{
+			id = new_sheet_id();
+			m_grouped_sheets[id] = scope;
+			use_sheet_keyframes(scope, *entry);
+		}
+
+		const int added = sheets.front().first;
+		m_grouped[scope].sheets = std::move(sheets);
+		move_to_group(scope, group);
+
+		// after the tree is in the group: a sweep of old hosts drops the groups without trees
+		for(size_t i = 0; i < count; i++)
+			note_sheet_host(scope, added + (int) i);
+
+		m_layout_dirty = true;
+		return added;
 	}
 
 	// a grouped tree loses a sheet: move the tree to the group of the remaining ones
@@ -364,7 +478,8 @@ namespace yurba::html
 		const int scope = at->second;
 		m_grouped_sheets.erase(at);
 
-		// a detached tree loses its sheets one by one: leave the group instead of passing through one per remaining set
+		// a detached tree loses its elements' sheets one by one: all of them go now instead of passing through a group per
+		// remaining set; the sheets a script put there stay until it takes them out
 		element::ptr host = shadow_host(scope);
 		element::ptr top = host;
 		while(top && top->parent())
@@ -372,11 +487,20 @@ namespace yurba::html
 
 		if(!host || top != m_root)
 		{
-			for(const auto& s : m_grouped[scope].sheets)
-				m_grouped_sheets.erase(s.first);
+			std::vector<const shared_sheet*> kept;
+			std::erase_if(m_grouped[scope].sheets,
+			              [&](const auto& s)
+			              {
+							  if(host && s.first != sheet && !m_sheet_owners.contains(s.first))
+							  {
+								  kept.push_back(s.second);
+								  return false;
+							  }
 
-			m_grouped[scope].sheets.clear();
-			move_to_group(scope, 0);
+							  m_grouped_sheets.erase(s.first);
+							  return true;
+						  });
+			move_to_group(scope, kept.empty() ? 0 : group_for(kept));
 			return true;
 		}
 

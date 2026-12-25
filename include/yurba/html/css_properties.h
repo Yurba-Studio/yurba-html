@@ -163,7 +163,9 @@ namespace yurba::html
 
 			// their parts
 			pixel_t compute_font_size(const html_tag* el, const std::shared_ptr<document>& doc);
-			void compute_text_decoration(const html_tag* el, const std::shared_ptr<document>& doc, pixel_t font_size);
+			void compute_text_decoration(const html_tag* el, const std::shared_ptr<document>& doc);
+			float baseline_above(const css_properties& parent) const;
+			text_decorations own_text_decoration(document* doc, const text_decorations& outer) const;
 			void compute_text_emphasis(const html_tag* el);
 			void compute_font_weight(const html_tag* el);
 			void compute_spacing(const html_tag* el, const std::shared_ptr<document>& doc, pixel_t font_size);
@@ -215,6 +217,8 @@ namespace yurba::html
 			uint64_t layout_signature() const;
 			// includes everything descendants can inherit: unchanged means they keep their styles
 			uint64_t inherit_signature() const;
+			// inherit_signature and child_signature at once
+			std::pair<uint64_t, uint64_t> inherit_signatures() const;
 			// inherit_signature minus the element's own box (size, margins, offsets, background...), which children
 			// read only through inherit/unset (see html_tag::children_style_signature)
 			uint64_t child_signature() const;
@@ -554,8 +558,10 @@ namespace yurba::html
 
 			void rotate_offsets(int dir);
 
-			// in spaces
 			int get_tab_size() const { return static_cast<int>(g_text().m_tab_size.val()); }
+
+			// a number of spaces (css_units_none) or px
+			const css_length& get_tab_stops() const { return g_text().m_tab_size; }
 
 			int get_orphans() const { return std::max(1, static_cast<int>(g_text().m_orphans.val())); }
 
@@ -622,7 +628,7 @@ namespace yurba::html
 				std::memcpy(&zoom, &m_zoom, sizeof(zoom));
 				mix((uint64_t) m_display | (uint64_t) m_legacy_box << 8 | (uint64_t) zoom << 16);
 
-				mix((uint64_t) g_paint().m_text_decoration_line);
+				if(g_paint().m_text_decorations) mix(text_decorations_print(g_paint().m_text_decorations));
 				if(!g_paint().m_list_marker.empty()) mix(std::hash<std::string>()(g_paint().m_list_marker));
 
 				return h;
@@ -663,6 +669,14 @@ namespace yurba::html
 			int get_scroll_snap_align() const { return g_rare().m_scroll_snap_align; }
 
 			const css_transform& get_transform() const { return g_xform().m_transform; }
+
+			// translate, rotate, scale and transform as the rules have them, whatever an animation makes of them
+			css_transform rule_transform(const std::shared_ptr<document>& doc) const;
+
+			void clear_transform()
+			{
+				if(!get_transform().empty()) g_xform().m_transform.clear();
+			}
 
 			const css_filter& get_filter() const { return g_rare().m_filter; }
 
@@ -758,6 +772,15 @@ namespace yurba::html
 			text_decoration_style get_text_decoration_style() const;
 			const css_length& get_text_decoration_thickness() const;
 			const web_color& get_text_decoration_color() const;
+
+			// all the lines to draw with the text; null if none
+			const text_decorations& get_text_decorations() const { return g_paint().m_text_decorations; }
+
+			// takes the parent's lines again, and the own ones with the font as it is now
+			void refresh_text_decorations(document* doc, const css_properties* parent);
+
+			// what currentcolor is in text-decoration-color: the outline's or the fill's colour of the text
+			web_color current_decoration_color() const;
 
 			const std::string& get_text_emphasis_style() const;
 			web_color get_text_emphasis_color() const;

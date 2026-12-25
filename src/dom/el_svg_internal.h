@@ -45,7 +45,8 @@ namespace yurba::html
 		// false: leave the attribute as it is; true with an empty out: invalid at computed-value time, so left out
 		bool svg_var_attribute(const element::ptr& el, const std::string& name, const std::string& value, std::string& out);
 
-		// the SVG is drawn from markup, so CSS rules are written into style attributes
+		// The SVG is drawn from markup, so CSS rules are written into style attributes: the whole style attribute of the
+		// element, with its own declarations in it
 		std::string svg_css_declarations(const element::ptr& el);
 
 		void escape_attribute(const std::string& str, std::string& out);

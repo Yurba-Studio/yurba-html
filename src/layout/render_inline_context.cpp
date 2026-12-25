@@ -4,7 +4,10 @@
 #include "inline_context_internal.h"
 #include "types.h"
 #include "el_text.h"
+#include "line_box_internal.h"
 #include "render_inline.h"
+#include "text_check.h"
+#include "text_flow.h"
 
 // clear applies to block-level boxes and <br>, not to other inline ones
 static bool clears_floats(const yurba::html::render_item& item)
@@ -12,16 +15,34 @@ static bool clears_floats(const yurba::html::render_item& item)
 	return item.is_break() || !item.src_el()->is_inline();
 }
 
+// the list item's first line, in the item itself or in the anonymous block beside its blocks
+static bool starts_with_marker(const yurba::html::render_item& ri)
+{
+	using namespace yurba::html;
+
+	const auto& css = ri.src_el()->css();
+	if(css.get_list_style_position() != list_style_position_inside || css.get_list_style_type() == list_style_type_none) return false;
+	if(css.get_display() == display_list_item) return true;
+
+	const auto parent = ri.src_el()->is_anonymous() ? ri.parent() : nullptr;
+	return parent && parent->src_el()->css().get_display() == display_list_item && parent->children().front().get() == &ri;
+}
+
 struct yurba::html::render_item_inline_context::content_builder
 {
 		struct positioned_static
 		{
 				std::shared_ptr<render_item> el;
-				// line index while nothing follows it there, else -1; lines may be rebuilt
-				int line = -1;
-				pixel_t x = 0_px;
-				pixel_t x_hanging = 0_px; // without the space before it, for the line's end
-				pixel_t y = 0_px;
+				size_t line = 0;
+				// what stands before it in the line, only compared: the line may drop or move it
+				const line_box_item* after = nullptr;
+				const line_box_item* after_word = nullptr; // without the space at the end, which hangs
+				bool followed = false;                     // more came into the line
+				bool line_empty = true;
+				empty_line room; // for a line that stays empty
+				// the text around it is right-to-left, before it: the nearest text
+				bool rtl = false;
+				bool rtl_before = false;
 		};
 
 		render_item_inline_context& owner;
@@ -36,6 +57,9 @@ struct yurba::html::render_item_inline_context::content_builder
 		void add(const std::shared_ptr<render_item>& el, iterator_item_type item_type);
 		void add_child(const std::shared_ptr<render_item>& el);
 		void note_positioned(const std::shared_ptr<render_item>& el);
+		void find_directions();
+		pixel_t edge_after(const line_box& line, const line_box_item& after, const positioned_static& st) const;
+		void place_positioned(const positioned_static& st);
 		bool collapse_space(const std::shared_ptr<render_item>& el);
 		void split_word(const std::shared_ptr<render_item>& el) const;
 };
@@ -44,36 +68,184 @@ struct yurba::html::render_item_inline_context::content_builder
 void yurba::html::render_item_inline_context::content_builder::note_positioned(const std::shared_ptr<render_item>& el)
 {
 	positioned_static st{el};
+	pixel_t top = 0_px;
 
 	if(!owner.m_line_boxes.empty())
 	{
 		const auto& line = owner.m_line_boxes.back();
-		if(el->src_el()->css().is_inline_origin())
+		const auto& items = line->items();
+
+		if(!items.empty() && items.back()->get_el()->is_break())
 		{
-			st.line = int(owner.m_line_boxes.size()) - 1;
-			st.x = st.x_hanging = line->right();
-			st.y = line->top();
-
-			const pixel_t hang =
-				!line->items().empty() && line->items().back()->get_el()->is_white_space() ? line->items().back()->width() : 0_px;
-
-			st.x_hanging -= hang;
-
-			// rtl: measured from the right edge
-			if(owner.css().get_direction() == direction_rtl)
-			{
-				const pixel_t end = line->line_right() - line->width();
-				st.x = end - self_size.render_width;
-				st.x_hanging = end + hang - self_size.render_width;
-			}
+			st.line = owner.m_line_boxes.size();
+			top = line->bottom();
 		}
 		else
 		{
-			st.y = line->is_empty() ? line->top() : line->bottom();
+			st.line = owner.m_line_boxes.size() - 1;
+			st.line_empty = line->is_empty();
+			st.room.used = line->width();
+			st.room.line = !items.empty();
+			top = line->top();
+
+			if(!items.empty()) st.after = items.back().get();
+			for(auto it = items.rbegin(); it != items.rend() && !st.after_word; ++it)
+				if(!(*it)->get_el()->is_white_space()) st.after_word = it->get();
 		}
 	}
 
+	st.room.first = st.line == 0;
+	st.room.right = self_size.render_width;
+	if(fmt_ctx->has_floats()) fmt_ctx->get_line_left_right(top, self_size.render_width, st.room.left, st.room.right);
+
 	positioned.push_back(st);
+}
+
+// As a neutral character in the text (UAX #9 W7, N1, N2): between two words of one direction it has theirs, otherwise the
+// block's.
+void yurba::html::render_item_inline_context::content_builder::find_directions()
+{
+	const bool rtl = owner.css().get_direction() == direction_rtl;
+	if(positioned.empty() || (!rtl && !owner.src_el()->get_document()->has_rtl_text())) return;
+
+	const bidi_class base = rtl ? bc_r : bc_l;
+	bidi_class strong = base;
+	bidi_class before = base;
+	size_t waiting = 0; // the first of those whose next word hasn't come
+	size_t noted = 0;
+
+	auto next_word = [&](bidi_class dir)
+	{
+		for(; waiting < noted; waiting++)
+		{
+			auto& st = positioned[waiting];
+			st.rtl = (st.rtl_before == (dir == bc_r) ? dir : base) == bc_r;
+		}
+	};
+
+	go_inside_inline go_inside_inlines_selector;
+	inline_or_positioned_selector select_inlines;
+	elements_iterator inlines_iter(true, &go_inside_inlines_selector, &select_inlines);
+
+	inlines_iter.process(owner.shared_from_this(),
+	                     [&](const std::shared_ptr<render_item>& el, iterator_item_type item_type)
+	                     {
+							 if(item_type != iterator_item_type_child) return;
+
+							 if(noted < positioned.size() && positioned[noted].el == el)
+							 {
+								 positioned[noted++].rtl_before = before == bc_r;
+								 return;
+							 }
+
+							 if(el->is_break())
+							 {
+								 next_word(base);
+								 strong = before = base;
+								 return;
+							 }
+
+							 bidi_class dir = bidi_class_of(el);
+							 if(dir == bc_n) return;
+
+							 if(dir == bc_en)
+								 dir = strong == bc_l ? bc_l : bc_r;
+							 else
+								 strong = dir;
+
+							 next_word(dir);
+							 before = dir;
+						 });
+
+	next_word(base);
+}
+
+// where the text goes on after this item of the line
+yurba::html::pixel_t yurba::html::render_item_inline_context::content_builder::edge_after(const line_box& line, const line_box_item& after,
+                                                                                          const positioned_static& st) const
+{
+	const line_box_item* last = &after;
+
+	// the edges of an inline box are placed left to right in any text
+	if(st.rtl && after.get_type() != line_box_item::type_text_part)
+	{
+		const bool end = after.get_type() == line_box_item::type_inline_end;
+		for(const auto& item : line.m_items)
+		{
+			if(item->get_el() != after.get_el() || item.get() == &after) continue;
+			if(end != (item->get_type() == line_box_item::type_inline_end)) last = item.get();
+		}
+	}
+
+	pixel_t edge = st.rtl ? last->left() : last->right();
+	if(st.rtl_before == st.rtl) return edge;
+
+	// after words of the other direction: past all of them
+	std::vector<const line_box_item*> items;
+	for(const auto& item : line.m_items)
+	{
+		if(item->m_logical <= after.m_logical && item->get_type() == line_box_item::type_text_part) items.push_back(item.get());
+	}
+
+	std::ranges::sort(items, std::ranges::greater{}, &line_box_item::m_logical);
+	for(const auto* item : items)
+	{
+		if(bidi_class_of(item->get_el()) == (st.rtl ? bc_r : bc_l)) break;
+		if(item->get_el()->is_white_space()) continue;
+
+		edge = st.rtl ? std::min(edge, item->left()) : std::max(edge, item->right());
+	}
+
+	return edge;
+}
+
+// once the lines are aligned
+void yurba::html::render_item_inline_context::content_builder::place_positioned(const positioned_static& st)
+{
+	const auto& lines = owner.m_line_boxes;
+	const bool rtl = owner.css().get_direction() == direction_rtl;
+
+	auto put = [&](pixel_t x, pixel_t y, bool other_edge = false)
+	{
+		st.el->defer_static_render(x, y, self_size, other_edge);
+	};
+
+	const pixel_t end = lines.empty() ? 0_px : lines.back()->bottom();
+
+	if(!st.el->css().is_inline_origin())
+	{
+		if(st.line >= lines.size()) return put(0_px, end);
+		return put(0_px, st.line_empty ? lines[st.line]->top() : lines[st.line]->bottom());
+	}
+
+	const line_box_item* after = st.followed ? st.after : st.after_word;
+	if(after)
+	{
+		// a float that came later may have moved it down
+		for(size_t i = st.line; i < lines.size(); i++)
+		{
+			for(const auto& item : lines[i]->items())
+			{
+				if(item.get() != after) continue;
+
+				const pixel_t edge = edge_after(*lines[i], *after, st);
+				return put(rtl ? edge - self_size.render_width : edge, lines[i]->top(), st.rtl != rtl);
+			}
+		}
+	}
+	else if(st.line < lines.size())
+	{
+		const line_box_item* first = nullptr;
+		for(const auto& item : lines[st.line]->items())
+		{
+			if(item->get_el()->is_white_space()) continue;
+			if(!first || (rtl ? item->right() > first->right() : item->left() < first->left())) first = item.get();
+		}
+
+		if(first) return put(rtl ? first->right() - self_size.render_width : first->left(), lines[st.line]->top());
+	}
+
+	put(owner.empty_line_start(st.room, self_size), st.line < lines.size() ? lines[st.line]->top() : end);
 }
 
 // true if the space is dropped after another one
@@ -144,7 +316,7 @@ void yurba::html::render_item_inline_context::content_builder::add_child(const s
 	{
 		for(auto& st : positioned)
 		{
-			if(st.line == int(owner.m_line_boxes.size()) - 1) st.line = -1;
+			if(st.line == owner.m_line_boxes.size() - 1) st.followed = true;
 		}
 	}
 }
@@ -169,11 +341,25 @@ void yurba::html::render_item_inline_context::content_builder::add(const std::sh
 	}
 }
 
+void yurba::html::render_item_inline_context::lay_out_words(content_builder& content, const containing_block_context& self_size)
+{
+	split_for_layout(false);
+	m_line_boxes.clear();
+
+	go_inside_inline go_inside_inlines_selector;
+	inline_or_positioned_selector select_inlines;
+	elements_iterator inlines_iter(true, &go_inside_inlines_selector, &select_inlines);
+
+	inlines_iter.process(shared_from_this(),
+	                     [&](const std::shared_ptr<render_item>& el, iterator_item_type item_type) { content.add(el, item_type); });
+
+	finish_last_box(true, self_size);
+}
+
 yurba::html::rendered_width yurba::html::render_item_inline_context::_render_content(pixel_t x, pixel_t y, bool second_pass,
                                                                                      const containing_block_context& self_size,
                                                                                      formatting_context* fmt_ctx)
 {
-	split_for_layout(false);
 	m_line_boxes.clear();
 	m_rendered_width.reset();
 
@@ -197,19 +383,37 @@ yurba::html::rendered_width yurba::html::render_item_inline_context::_render_con
 
 	content_builder content{*this, self_size, fmt_ctx, skip_spaces};
 
-	go_inside_inline go_inside_inlines_selector;
-	inline_or_positioned_selector select_inlines;
-	elements_iterator inlines_iter(true, &go_inside_inlines_selector, &select_inlines);
-
-	inlines_iter.process(shared_from_this(),
-	                     [&](const std::shared_ptr<render_item>& el, iterator_item_type item_type) { content.add(el, item_type); });
-
-	finish_last_box(true, self_size);
-
-	for(const auto& st : content.positioned)
+	text_flow flow;
+	if(!can_flow(flow, self_size, fmt_ctx))
 	{
-		st.el->defer_static_render(st.line >= 0 ? st.x_hanging : st.x, st.y, self_size, true);
+		lay_out_words(content, self_size);
 	}
+	else if(text_check::on())
+	{
+		formatting_context same = *fmt_ctx;
+		content_builder by_words{*this, self_size, &same, skip_spaces};
+		lay_out_words(by_words, self_size);
+		const auto words = text_check::take(m_line_boxes, m_rendered_width);
+
+		flow = {};
+		if(can_flow(flow, self_size, fmt_ctx))
+		{
+			m_line_boxes.clear();
+			m_rendered_width.reset();
+			lay_out_flow(flow, self_size, content.kids, fmt_ctx);
+		}
+
+		text_check::compare(*src_el(), static_cast<float>(self_size.render_width.value), words,
+		                    text_check::take(m_line_boxes, m_rendered_width));
+	}
+	else
+	{
+		lay_out_flow(flow, self_size, content.kids, fmt_ctx);
+	}
+
+	content.find_directions();
+	for(const auto& st : content.positioned)
+		content.place_positioned(st);
 
 	if(!m_line_boxes.empty())
 	{
@@ -241,8 +445,8 @@ yurba::html::rendered_width yurba::html::render_item_inline_context::_render_con
 		fx_set(&flow_part::m_bottom_strut, own_bottom);
 	}
 
-	fxw().m_collapsed_through =
-		m_line_boxes.empty() && m_pos.height == 0_px && margins_adjoin_children(true) && margins_adjoin_children(false, &self_size);
+	fx_set(&flow_part::m_collapsed_through,
+	       m_line_boxes.empty() && m_pos.height == 0_px && margins_adjoin_children(true) && margins_adjoin_children(false, &self_size));
 
 	// pretty is approximated by balancing when the last line is short
 	const size_t lines = m_line_boxes.size();
@@ -363,7 +567,7 @@ void yurba::html::render_item_inline_context::fix_line_width(element_float flt, 
 
 		if(!was_cleared)
 		{
-			std::list<std::unique_ptr<line_box_item>> items = std::move(m_line_boxes.back()->items());
+			std::list<std::unique_ptr<line_box_item>> items = m_line_boxes.back()->take_items();
 			m_line_boxes.pop_back();
 
 			bool saved = m_refitting;
@@ -385,17 +589,11 @@ void yurba::html::render_item_inline_context::fix_line_width(element_float flt, 
 
 			if(m_line_boxes.size() == 1)
 			{
-				if(src_el()->css().get_list_style_type() != list_style_type_none &&
-				   src_el()->css().get_list_style_position() == list_style_position_inside)
-				{
-					pixel_t sz_font = src_el()->css().get_font_size();
-					line_left += sz_font;
-				}
-
-				if(pixel_t(src_el()->css().get_text_indent().val()) != 0_px)
-				{
-					line_left += src_el()->css().get_text_indent().calc_percent(self_size.width);
-				}
+				const pixel_t space = first_line_space(self_size);
+				if(css().get_direction() == direction_rtl)
+					line_right -= space;
+				else
+					line_left += space;
 			}
 
 			auto items = m_line_boxes.back()->new_width(line_left, line_right);
@@ -434,6 +632,29 @@ yurba::html::render_item_inline_context::finish_last_box(bool end_of_render, con
 	return ret;
 }
 
+yurba::html::pixel_t yurba::html::render_item_inline_context::first_line_space(const containing_block_context& self_size) const
+{
+	pixel_t space = starts_with_marker(*this) ? css().get_font_size() : 0_px;
+	if(pixel_t(css().get_text_indent().val()) != 0_px && has_first_line())
+	{
+		space += css().get_text_indent().calc_percent(self_size.width);
+	}
+
+	return space;
+}
+
+void yurba::html::render_item_inline_context::add_line(pixel_t top, pixel_t left, pixel_t width, const containing_block_context& self_size)
+{
+	const bool rtl = css().get_direction() == direction_rtl;
+	const pixel_t space = m_line_boxes.empty() ? first_line_space(self_size) : 0_px;
+	const pixel_t right = left + width;
+
+	m_line_boxes.emplace_back(std::make_unique<line_box>(top, rtl ? left : left + space, rtl ? right - space : right, css().line_height(),
+	                                                     css().get_font_metrics(), css().get_text_align()));
+	if(m_align_extra != 0_px) m_line_boxes.back()->set_align_extra(m_align_extra);
+	m_line_boxes.back()->set_rtl(rtl, self_size.render_width.value - right + space);
+}
+
 yurba::html::pixel_t yurba::html::render_item_inline_context::new_box(const std::unique_ptr<line_box_item>& el,
                                                                       const containing_block_context& self_size,
                                                                       formatting_context* fmt_ctx)
@@ -448,36 +669,16 @@ yurba::html::pixel_t yurba::html::render_item_inline_context::new_box(const std:
 
 	if(clears_floats(*el->get_el())) line_top = fmt_ctx->get_cleared_top(el->get_el(), line_top);
 
-	pixel_t first_line_margin = 0_px;
-	pixel_t text_indent = 0_px;
-	if(m_line_boxes.empty())
-	{
-		if(src_el()->css().get_list_style_type() != list_style_type_none &&
-		   src_el()->css().get_list_style_position() == list_style_position_inside)
-		{
-			first_line_margin = src_el()->css().get_font_size();
-		}
-
-		if(pixel_t(src_el()->css().get_text_indent().val()) != 0_px)
-		{
-			text_indent = src_el()->css().get_text_indent().calc_percent(self_size.width);
-		}
-	}
-
 	formatting_context::el_position el_pos;
 	el_pos.container_width = self_size.render_width;
 	el_pos.el_pos = el->pos();
 	el_pos.el_pos.y = line_top;
 	el_pos.el_pos.x = 0;
-	el_pos.el_pos.width += text_indent + first_line_margin;
+	if(m_line_boxes.empty()) el_pos.el_pos.width += first_line_space(self_size);
 
 	auto new_pos = fmt_ctx->place_to_left(el_pos);
 
-	m_line_boxes.emplace_back(std::make_unique<line_box>(new_pos.top, new_pos.left + first_line_margin + text_indent,
-	                                                     new_pos.left + new_pos.width, css().line_height(), css().get_font_metrics(),
-	                                                     css().get_text_align()));
-	if(m_align_extra != 0_px) m_line_boxes.back()->set_align_extra(m_align_extra);
-	m_line_boxes.back()->set_rtl(css().get_direction() == direction_rtl);
+	add_line(new_pos.top, new_pos.left, new_pos.width, self_size);
 
 	for(auto& it : items)
 	{
@@ -491,6 +692,9 @@ yurba::html::pixel_t yurba::html::render_item_inline_context::new_box(const std:
 void yurba::html::render_item_inline_context::measure_atomic(line_box_item& item, const containing_block_context& self_size,
                                                              formatting_context* fmt_ctx)
 {
+	// the line reads the box's baseline
+	const size_only_scope whole(false);
+
 	pixel_t min_rendered_width;
 	const auto& el_width = item.get_el()->src_el()->css().get_width();
 
@@ -609,8 +813,6 @@ void yurba::html::render_item_inline_context::move_below_floats(const line_box_i
 
 	if(need > avail && avail < self_size.render_width)
 	{
-		pixel_t indent = m_line_boxes.size() == 1 ? line->left() : 0_px; // text-indent or an inside marker
-
 		formatting_context::el_position el_pos;
 		el_pos.container_width = self_size.render_width;
 		el_pos.el_pos = item.get_el()->pos();
@@ -621,15 +823,9 @@ void yurba::html::render_item_inline_context::move_below_floats(const line_box_i
 		auto new_pos = fmt_ctx->place_to_left(el_pos);
 		if(new_pos.top > line->top())
 		{
-			auto carried = std::move(line->items());
-			bool first = m_line_boxes.size() == 1;
+			auto carried = line->take_items();
 			m_line_boxes.pop_back();
-
-			pixel_t start = new_pos.left + (first ? std::max(0_px, indent - new_pos.left) : 0_px);
-			m_line_boxes.emplace_back(std::make_unique<line_box>(new_pos.top, start, new_pos.left + new_pos.width, css().line_height(),
-			                                                     css().get_font_metrics(), css().get_text_align()));
-			if(m_align_extra != 0_px) m_line_boxes.back()->set_align_extra(m_align_extra);
-			m_line_boxes.back()->set_rtl(css().get_direction() == direction_rtl);
+			add_line(new_pos.top, new_pos.left, new_pos.width, self_size);
 
 			for(auto& it : carried)
 				m_line_boxes.back()->add_item(std::move(it));
@@ -691,6 +887,7 @@ void yurba::html::render_item_inline_context::place_inline(std::unique_ptr<line_
 
 	if(!m_line_boxes.empty())
 	{
+		m_line_boxes.back()->fit_tab(*item);
 		if(m_line_boxes.back()->can_hold(item, src_el()->css().get_white_space()))
 		{
 			add_box = false;
@@ -722,6 +919,10 @@ void yurba::html::render_item_inline_context::place_inline(std::unique_ptr<line_
 
 		for(auto& t : tail)
 			m_line_boxes.back()->add_item(std::move(t));
+
+		// the word it took along fills the line
+		m_line_boxes.back()->fit_tab(*item);
+		if(breaks_after_itself(item->get_el()) && !m_line_boxes.back()->can_hold(item, ws)) new_box(item, self_size, fmt_ctx);
 	}
 
 	if(!item->get_el()->src_el()->is_inline())

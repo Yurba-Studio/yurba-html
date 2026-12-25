@@ -29,6 +29,8 @@ namespace yurba::html
 			bool has_placeholder;
 
 			std::shared_ptr<html_tag> internal(string_id tag, const std::vector<std::pair<string_id, std::string>>& hints);
+			// white-space: pre, which every text field has two boxes of
+			std::shared_ptr<html_tag> internal_pre(string_id tag);
 			void add_select();
 			void add_textarea();
 			void add_range();
@@ -75,6 +77,20 @@ namespace yurba::html
 		return ret;
 	}
 
+	std::shared_ptr<html_tag> document::field_parts::internal_pre(string_id tag)
+	{
+		if(!doc.m_pre_hints)
+		{
+			doc.m_pre_hints = std::make_shared<style>();
+			doc.m_pre_hints->add_property(_white_space_, "pre");
+		}
+
+		auto ret = make_element<html_tag>(doc.shared_from_this());
+		ret->set_tag_id(tag);
+		ret->share_presentational_hints(doc.m_pre_hints);
+		return ret;
+	}
+
 	void document::field_parts::add_select()
 	{
 		std::string label;
@@ -87,7 +103,7 @@ namespace yurba::html
 			label = el_control::option_label(*it);
 		}
 
-		auto box = internal(__tag_field_text_, {{_white_space_, "pre"}});
+		auto box = internal_pre(__tag_field_text_);
 		doc.add_text_children(box, label.empty() ? "\xC2\xA0" : label);
 		el->appendChild(box);
 
@@ -107,18 +123,8 @@ namespace yurba::html
 
 	void document::field_parts::add_textarea()
 	{
-		// text content is the default value; text children become the internal box
-		elements_list children(el->children().begin(), el->children().end());
-		std::string content;
-		for(const auto& child : children)
-		{
-			std::string t;
-			child->get_text(t);
-			content += t;
-			el->removeChild(child);
-		}
-
-		if(!ctl->value_dirty()) ctl->set_default_value(content);
+		// the text children stay for scripts and get no boxes; the internal box shows the value
+		ctl->read_default_value();
 
 		int rows = 2;
 		if(const char* r = el->get_attr("rows"))
@@ -141,6 +147,7 @@ namespace yurba::html
 		}
 
 		el->appendChild(box);
+		ctl->note_built_text();
 	}
 
 	void document::field_parts::add_range()
@@ -175,7 +182,7 @@ namespace yurba::html
 	void document::field_parts::add_file()
 	{
 		bool multiple = el->get_attr("multiple") != nullptr;
-		auto box = internal(__tag_field_text_, {{_white_space_, "pre"}});
+		auto box = internal_pre(__tag_field_text_);
 		auto button = internal(__tag_field_text_, {{_display_, "inline-block"},
 		                                           {_border_, "1px solid #767676"},
 		                                           {_border_radius_, "2px"},
@@ -216,7 +223,7 @@ namespace yurba::html
 			text = ctl->value();
 		}
 
-		auto box = internal(__tag_field_text_, {{_white_space_, "pre"}});
+		auto box = internal_pre(__tag_field_text_);
 		if(!text.empty())
 		{
 			doc.add_text_children(box, text);
@@ -224,11 +231,12 @@ namespace yurba::html
 		else
 		{
 			// a no-break space keeps the line height
-			auto ph = internal(__tag_placeholder_, {{_white_space_, "pre"}});
+			auto ph = internal_pre(__tag_placeholder_);
 			doc.add_text_children(ph, has_placeholder ? placeholder : "\xC2\xA0");
 			box->appendChild(ph);
 		}
 
 		el->appendChild(box);
+		ctl->note_built_text();
 	}
 } // namespace yurba::html

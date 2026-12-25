@@ -6,6 +6,7 @@
 #include "render_inline.h"
 #include "utf8_strings.h"
 #include "line_break.h"
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -161,6 +162,20 @@ namespace yurba::html
 		}
 	} // namespace
 
+	static bool cjk_language(const element* el)
+	{
+		for(; el; el = el->parent().get())
+		{
+			if(const char* l = el->get_attr("lang"))
+			{
+				const std::string lang = lowcase(l);
+				return lang.starts_with("ja") || lang.starts_with("zh");
+			}
+		}
+
+		return false;
+	}
+
 	line_break_options el_text::break_options(const element* par)
 	{
 		line_break_options opt;
@@ -168,33 +183,33 @@ namespace yurba::html
 
 		opt.line_break = par->css().get_line_break();
 		opt.word_break = par->css().get_word_break();
-
-		std::string lang;
-		for(auto el = par; el; el = el->parent().get())
-		{
-			if(const char* l = el->get_attr("lang"))
-			{
-				lang = lowcase(l);
-				break;
-			}
-		}
-
-		opt.cjk = lang.starts_with("ja") || lang.starts_with("zh");
+		opt.cjk = cjk_language(par);
 		return opt;
 	}
 
 	const std::vector<uint8_t>& el_text::line_breaks() const
 	{
 		const std::string& text = display_text();
-		const line_break_options opt = break_options(parent().get());
+		const auto par = parent();
 
-		char key[96];
-		snprintf(key, sizeof(key), "%p %zu %d %d %d %08x", (const void*) text.data(), text.size(), opt.line_break, opt.word_break,
-		         opt.cjk ? 1 : 0, (unsigned) std::hash<std::string_view>()(std::string_view(text).substr(0, 256)));
+		line_break_options opt;
+		if(par)
+		{
+			opt.line_break = par->css().get_line_break();
+			opt.word_break = par->css().get_word_break();
+		}
 
-		if(m_breaks_key == key && m_breaks.size() == text.size() + 1) return m_breaks;
+		// asked for every word; the language matters to no ASCII text
+		const bool known = m_breaks.size() == text.size() + 1;
+		if(!known) m_breaks_ascii = std::ranges::all_of(text, [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+		if(!m_breaks_ascii) opt.cjk = cjk_language(par.get());
 
-		m_breaks_key = key;
+		if(known && m_breaks_for.line_break == opt.line_break && m_breaks_for.word_break == opt.word_break && m_breaks_for.cjk == opt.cjk)
+		{
+			return m_breaks;
+		}
+
+		m_breaks_for = opt;
 
 		std::u32string cps;
 		std::vector<size_t> offsets;
@@ -238,6 +253,21 @@ namespace yurba::html
 			return;
 		}
 
+		// layout makes the words' boxes if it needs them; white space alone is often on no line
+		if(!is_white_space())
+		{
+			parent_ri->add_child(ri);
+			return;
+		}
+
+		add_piece_items(parent_ri, ri);
+	}
+
+	void el_text::add_piece_items(const std::shared_ptr<render_item>& parent_ri, const std::shared_ptr<render_item>& whole_box)
+	{
+		auto ri = whole_box;
+		const std::string& text = display_text();
+
 		struct span
 		{
 				size_t b;
@@ -255,6 +285,16 @@ namespace yurba::html
 			ri = render_text::new_piece(shared_from_this());
 			ri->parent(parent_ri);
 		}
+
+		const std::vector<uint8_t>* table = breaks_only_by_table() ? &line_breaks() : nullptr;
+
+		// most words have no break inside; one that starts the text with a hyphen may
+		auto whole = [&](size_t b, size_t e)
+		{
+			if(!table || (b == 0 && (text[0] == '-' || static_cast<unsigned char>(text[0]) == 0xE2))) return false;
+
+			return std::all_of(table->begin() + b + 1, table->begin() + e, [](uint8_t v) { return v == lb_no_break; });
+		};
 
 		bool first = true;
 		for(const auto& [b, e, space] : spans)
@@ -278,7 +318,7 @@ namespace yurba::html
 			             : c == '\n' ? render_text::piece_newline
 			                         : render_text::piece_space;
 
-			if(space)
+			if(space || whole(b, e))
 				parent_ri->add_child(item);
 			else
 				add_word_items(parent_ri, item, b, e, scratch);
@@ -328,10 +368,14 @@ namespace yurba::html
 			std::shared_ptr<render_item> child;
 			for(auto up = box; up; child = up, up = up->parent())
 			{
-				for(auto it = up->children().rbegin(); it != up->children().rend(); ++it)
-				{
-					if(*it == child) continue;
+				const auto& kids = std::as_const(*up).children();
 
+				// what follows the box isn't before it; a box being made isn't among the children yet
+				auto it = std::find(kids.rbegin(), kids.rend(), child);
+				it = it == kids.rend() ? kids.rbegin() : std::next(it);
+
+				for(; it != kids.rend(); ++it)
+				{
 					if(auto c = last_character(*it)) return *c;
 				}
 
@@ -432,6 +476,15 @@ namespace yurba::html
 
 		// a soft hyphen that ends the text shows its hyphen when it ends the block's last line, as in Chrome
 		return hyphens != hyphens_none && !cps.empty() && cps.back().c == 0xAD;
+	}
+
+	// no hyphenation, no breaks between any two characters: line_breaks() has every opportunity inside the words
+	bool el_text::breaks_only_by_table() const
+	{
+		const auto par = parent();
+		if(!par || par->css().get_word_break() == word_break_break_all) return false;
+
+		return !m_has_shy && (par->css().get_hyphens() != hyphens_auto || !hyphenation_language(element_lang(par)));
 	}
 
 	void el_text::add_word_items(const std::shared_ptr<render_item>& parent_ri, std::shared_ptr<render_item> ri, size_t begin, size_t end,

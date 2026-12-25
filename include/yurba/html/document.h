@@ -23,7 +23,9 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <optional>
 #include <set>
+#include <span>
 #include <vector>
 
 struct lxb_html_document;
@@ -33,6 +35,7 @@ namespace yurba::html
 	// Called on a pool thread going idle, so the host can release its allocator heap.
 	void set_worker_done_hook(void (*hook)());
 
+	class el_control;
 	class el_svg;
 
 	class document : public std::enable_shared_from_this<document>
@@ -61,12 +64,23 @@ namespace yurba::html
 			bool m_has_rtl_text = false;
 			uint64_t m_positioned_token = ~0ull;
 			uint64_t m_positioned_changes = 0;
+			uint64_t m_hit_lists_key = 0;
 			bool m_has_positioned = false;
+			bool m_positioned_all = true; // the next walk visits every box
 			bool fetch_positioned_cached(bool force);
+			void check_positioned_lists();
 
 			void invalidate_positioned() { m_positioned_token = ~0ull; }
 
+			// layers came or went without a style change that says which
+			void invalidate_all_positioned()
+			{
+				m_positioned_all = true;
+				invalidate_positioned();
+			}
+
 			std::vector<std::weak_ptr<render_item>> m_sb_shown;
+			std::set<std::string> m_sb_shapes; // tags with classes of the boxes laid out with a vertical scrollbar
 			std::weak_ptr<render_item> m_sb_hover;
 			int m_sb_hover_part = 0;
 
@@ -101,6 +115,41 @@ namespace yurba::html
 			// still used by elements styled before their @font-face rules changed
 			std::vector<uint_ptr> m_retired_fonts;
 			void retire_fonts(const std::vector<std::string>& families);
+
+		public:
+			// The style of an anonymous box: it reads its parent's style and its own declarations only, and each layout of a
+			// changed block makes new boxes. The parent's style is held, so that a change of it is always another object.
+			struct anonymous_style
+			{
+					std::shared_ptr<css_properties> parent;
+					std::shared_ptr<style> declared;
+					std::shared_ptr<css_properties> css;
+					uint64_t layout_sig = 0;
+			};
+
+			const anonymous_style* find_anonymous_style(const css_properties* parent, const std::string& text) const
+			{
+				auto it = m_anonymous_styles.find({parent, text});
+				return it == m_anonymous_styles.end() ? nullptr : &it->second;
+			}
+
+			void keep_anonymous_style(const std::string& text, anonymous_style&& made)
+			{
+				if(m_anonymous_styles.size() >= 64) m_anonymous_styles.clear();
+
+				const css_properties* parent = made.parent.get();
+				m_anonymous_styles.insert_or_assign({parent, text}, std::move(made));
+			}
+
+			// where styles change with no new object: fonts, the screen's scale, the colour scheme
+			void clear_anonymous_styles()
+			{
+				m_anonymous_styles.clear();
+				clear_share_sources();
+			}
+
+		private:
+			std::map<std::pair<const css_properties*, std::string>, anonymous_style> m_anonymous_styles;
 
 		public:
 			// Deferred web fonts arrived: elements styled with a fallback restyle at the next update.
@@ -140,6 +189,29 @@ namespace yurba::html
 			};
 
 			std::map<std::string, share_source> m_share_sources;
+
+			// the styles of a subtree without pseudo-elements, in the order of the tree
+			struct share_template;
+			std::unordered_map<std::string, std::shared_ptr<const share_template>> m_share_templates;
+
+			// compounds of the author's and the browser's rules, looked for once per version of the sheets
+			std::vector<css_compound_ref> m_edge_compounds;    // with :first-child, :last-child or :only-child
+			std::vector<css_compound_ref> m_context_compounds; // can match an ancestor differently with no attribute changed
+			std::unordered_map<uint64_t, std::vector<css_compound_ref>> m_edge_matches; // of these, by an element's names
+			std::unordered_map<uint64_t, std::vector<css_compound_ref>> m_context_matches;
+
+			void clear_share_sources()
+			{
+				m_share_sources.clear();
+				m_share_templates.clear();
+			}
+
+			struct new_siblings;
+			std::shared_ptr<const share_template> make_share_template(const std::shared_ptr<element>& root) const;
+			bool take_share_template(const share_template& from, size_t& next, const std::shared_ptr<element>& el);
+			std::string share_place(const std::shared_ptr<element>& parent) const;
+			bool context_can_change(const element* parent);
+			static bool left_can_match(css_compound_ref c, const element* el);
 			void collect_share_context(const std::shared_ptr<element>& parent, share_context& context) const;
 			void add_share_names(const element* e, std::set<string_id>& names) const;
 			bool sibling_sensitive(const std::shared_ptr<element>& root, const share_context& context);
@@ -150,6 +222,7 @@ namespace yurba::html
 			position::vector m_fixed_boxes;
 			std::vector<bool> m_fixed_overlay;
 			std::vector<std::weak_ptr<render_item>> m_fixed_items;
+			std::vector<std::weak_ptr<render_item>> m_fixed_hidden; // they had nothing to show
 			// clip of promoted boxes inside overflow: hidden boxes, document coordinates
 			std::unordered_map<const render_item*, position> m_promoted_clip;
 			std::vector<std::weak_ptr<render_item>> m_sticky;
@@ -181,12 +254,14 @@ namespace yurba::html
 
 			media_features m_media;
 			mutable bool m_viewport_units = false;
+			mutable bool m_scheme_styles = false; // a style has read prefers_dark()
 			mutable bool m_container_units = false;
 			std::string m_lang;
 			std::string m_culture;
 			std::string m_text;
 			html::encoding m_encoding = encoding::utf_8;
 			document_mode m_mode = no_quirks_mode;
+			std::optional<doctype_names> m_doctype;
 			bool m_finalized = false;
 			bool m_styles_parsed = false;
 			bool m_container_queries = false;
@@ -276,6 +351,10 @@ namespace yurba::html
 			const shared_sheet* find_shared_sheet(const std::string& text, const std::string& baseurl, const std::string& media) const;
 			bool add_grouped_sheet(const media_query_list_list::ptr& media_list);
 			bool remove_grouped_sheet(int sheet);
+			// last definition in the tree wins, as when a sheet is parsed again
+			void use_sheet_keyframes(int scope, const shared_sheet& sheet);
+			// a sheet without an owner goes with the host of its tree
+			void note_sheet_host(int scope, int sheet);
 			int group_for(const std::vector<const shared_sheet*>& key);
 			int new_group(const std::vector<const shared_sheet*>& key);
 			// an empty group whose trees also match base's rules (and borrowed's, as its own)
@@ -333,10 +412,47 @@ namespace yurba::html
 					std::weak_ptr<element> el;
 					invalidation_set set;
 					std::string why; // YURBA_HTML_RESTYLE_STATS: the names that queued it
+					// with by_names nothing but these changed: only rules that name them can switch
+					name_changes names;
+					bool by_names = false;
 			};
 
 			std::vector<pending_restyle> m_pending_restyles;
 			std::unordered_map<uint64_t, style_cache_entry> m_style_cache;
+			std::vector<rule_changes> m_rule_changes;
+			std::vector<known_restyle> m_known_restyles;
+
+			// css_properties::inherit_signatures of styles several elements share; held, so a write to one makes a copy
+			struct shared_signatures
+			{
+					std::shared_ptr<css_properties> css;
+					std::pair<uint64_t, uint64_t> value;
+			};
+
+			std::unordered_map<const css_properties*, shared_signatures> m_shared_signatures;
+
+			// el_control::style_checkable by the cached style it was made from (held) and the control's state
+			struct checkable_style
+			{
+					std::shared_ptr<css_properties> from;
+					int state = 0;
+					std::shared_ptr<css_properties> made;
+			};
+
+			std::vector<checkable_style> m_checkable_styles;
+
+			// refresh_checked: from the style a control had (held) to the one it has in the state (el_control::look_state)
+			struct checked_style
+			{
+					std::shared_ptr<css_properties> before;
+					int state = 0;
+					std::shared_ptr<css_properties> after;
+			};
+
+			std::vector<checked_style> m_checked_styles;
+			// lent to a restyle for its lists (borrowed_list)
+			std::vector<intptr_t> m_display_lists[2];
+			std::vector<element*> m_display_els;
 			style_pool m_style_pool;
 
 			// style attributes parsed, by text (inline_style). Bounded; cleared when the media change, as values like
@@ -373,6 +489,9 @@ namespace yurba::html
 			};
 
 			std::vector<state_note> m_state_notes;
+			std::vector<std::weak_ptr<el_control>> m_stale_fields;
+			std::vector<std::weak_ptr<el_control>> m_checked_radios; // checked by their attribute, see join_radio_groups()
+			std::vector<std::weak_ptr<element>> m_changed_options;   // see take_changed_options()
 
 			struct pending_structure
 			{
@@ -406,10 +525,18 @@ namespace yurba::html
 			bool m_has_shadow = false;
 			std::unordered_map<int, std::weak_ptr<element>> m_shadow_hosts;
 			std::vector<std::weak_ptr<element>> m_pending_inserts; // queue_inserted()
+			std::vector<std::weak_ptr<element>> m_undrawn_inserts; // before the first frame: for note_layout_read()
 			std::vector<std::weak_ptr<element>> m_pending_slotted;
+
 			// queue_inline_style(); the weak pointer guards against reused addresses
-			std::vector<std::weak_ptr<element>> m_pending_inline;
-			std::unordered_map<const element*, std::weak_ptr<element>> m_pending_inline_index;
+			struct pending_inline
+			{
+					std::weak_ptr<element> el;
+					bool checked_only = false; // nothing but its checkedness changed
+			};
+
+			std::vector<pending_inline> m_pending_inline;
+			std::unordered_map<const element*, size_t> m_pending_inline_index;
 
 			// queue_paint_style(): layer_only stays set only if every write to the element was a layer property
 			struct pending_paint
@@ -486,6 +613,7 @@ namespace yurba::html
 			std::vector<std::weak_ptr<element>> m_effect_changes;
 			const char* m_restyle_reason = "other";
 			bool m_counter_text = false;
+			std::unordered_set<string_id> m_content_attrs; // attributes shown by content: attr()
 			bool m_counters_dirty = false;
 			// the texts of counter() and counters(), counted in tree order
 			void update_counters();
@@ -496,6 +624,13 @@ namespace yurba::html
 			struct old_box_list;
 			void adopt_damage(const std::shared_ptr<render_item>& fresh, const std::shared_ptr<render_item>& parent_ri,
 			                  const old_box_list& old);
+			// Children came into or left owner: its box and the boxes of the children that stay are kept. false, with nothing
+			// changed, when the block has to be rebuilt.
+			bool update_block_children(const std::shared_ptr<element>& owner);
+			// YURBA_HTML_BOX_CHECK=<file>: writes where owner's boxes differ from boxes made anew
+			void check_block_children(const std::shared_ptr<element>& owner);
+			// the boxes of an element taken out of the document
+			void drop_renders(const std::shared_ptr<render_item>& ri);
 			void collect_reusable_renders(const std::shared_ptr<element>& target, const std::shared_ptr<render_item>& old_ri,
 			                              const std::vector<std::shared_ptr<element>>& changed);
 			void rebuild_root_render(const std::vector<std::shared_ptr<element>>& changed);
@@ -574,7 +709,12 @@ namespace yurba::html
 
 			document_container* container() const { return m_container; }
 
-			bool prefers_dark() const { return m_media.dark_color_scheme; }
+			// for styles: media_changed() restyles once it was asked
+			bool prefers_dark() const
+			{
+				m_scheme_styles = true;
+				return m_media.dark_color_scheme;
+			}
 
 			// for a container that goes away while scripts still hold the document; deletes its fonts now
 			void detach_container(document_container* replacement = nullptr);
@@ -593,6 +733,8 @@ namespace yurba::html
 			html::encoding source_encoding() const { return m_encoding; }
 
 			document_mode mode() const { return m_mode; }
+
+			const std::optional<doctype_names>& doctype() const { return m_doctype; }
 
 			uint_ptr get_font(const font_description& descr, font_metrics* fm);
 			pixel_t render(pixel_t max_width, render_type rt = render_all);
@@ -657,6 +799,12 @@ namespace yurba::html
 
 			bool has_counter_text() const { return m_counter_text; }
 
+			// a ::before or ::after shows attr(name)
+			void note_content_attr(string_id name) { m_content_attrs.insert(name); }
+
+			// does a rule of the page or the user test the attribute, or a state it makes
+			bool sheets_read_attr(string_id name) const;
+
 			// update_counters() counts again before the next layout
 			void counters_changed() { m_counters_dirty = m_layout_dirty = true; }
 
@@ -704,7 +852,30 @@ namespace yurba::html
 				m_style_cache.clear();
 				m_text_style_cache.clear();
 				m_text_style_by_fields.clear();
+				m_rule_changes.clear();
+				m_known_restyles.clear();
+				m_shared_signatures.clear();
+				m_checkable_styles.clear();
+				m_checked_styles.clear();
 			}
+
+			std::shared_ptr<css_properties> find_checkable_style(const css_properties* from, int state) const
+			{
+				for(const auto& s : m_checkable_styles)
+				{
+					if(s.from.get() == from && s.state == state) return s.made;
+				}
+
+				return nullptr;
+			}
+
+			void keep_checkable_style(const std::shared_ptr<css_properties>& from, int state, const std::shared_ptr<css_properties>& made)
+			{
+				if(m_checkable_styles.size() < 16) m_checkable_styles.push_back({from, state, made});
+			}
+
+			// inherit_signature and child_signature; the first is 0 when it is not wanted and not known
+			std::pair<uint64_t, uint64_t> style_signatures(const std::shared_ptr<css_properties>& css, bool whole);
 
 			// A style attribute's declarations as compute_styles adds them (author, attached to the element), parsed once
 			// per text: a restyle combines them instead of parsing again. Leaflet restyles each of its ~440 markers and
@@ -748,6 +919,18 @@ namespace yurba::html
 			bool has_rtl_text() const { return m_has_rtl_text; }
 
 			void scrollbar_shown(const std::shared_ptr<render_item>& ri) { m_sb_shown.push_back(ri); }
+
+			void note_scrollbar_shape(const std::string& shape, bool on)
+			{
+				if(!on)
+					m_sb_shapes.erase(shape);
+				else if(m_sb_shapes.size() < 64)
+					m_sb_shapes.insert(shape);
+			}
+
+			bool scrollbar_shape_known(const std::string& shape) const { return m_sb_shapes.contains(shape); }
+
+			bool has_scrollbar_shapes() const { return !m_sb_shapes.empty(); }
 
 			std::vector<std::shared_ptr<element>> take_user_scrolled();
 
@@ -862,7 +1045,9 @@ namespace yurba::html
 			void show_cursor(pixel_t x, pixel_t y);
 			// range_box, range_rects, page_text_box: document coordinates
 			position range_box(const text_range& range) const;
-			void range_rects(const text_range& range, position::vector& rects) const;
+			// texts: the text of each rect
+			void range_rects(const text_range& range, position::vector& rects,
+			                 std::vector<std::shared_ptr<element>>* texts = nullptr) const;
 			// reading order; includes user-select: none text but not form control text
 			void page_text(std::vector<page_text_run>& out, const std::shared_ptr<element>& within = nullptr) const;
 			position page_text_box(const page_text_run& run, size_t from, size_t to) const;
@@ -881,6 +1066,8 @@ namespace yurba::html
 			}
 
 			std::shared_ptr<element> create_element(const char* tag_name, const string_map& attributes);
+			// one with the tag and the attributes of from, which may be another document's
+			std::shared_ptr<element> copy_element(const html_tag& from);
 			std::shared_ptr<element> root();
 			std::shared_ptr<render_item> root_render();
 			// the element's boxes move to the end of the root's, outside its ancestors' clips and stacking contexts
@@ -895,6 +1082,9 @@ namespace yurba::html
 			void append_top_layer(const std::shared_ptr<render_item>& root_ri);
 			// nullptr: create a new one
 			std::shared_ptr<render_item> take_reusable_render(const element* el);
+			// prepare_box makes and removes pseudo-elements below the element being built: the boxes kept from owner up to it are
+			// made anew
+			void forget_reusable_renders(const element* owner, const element* built);
 
 			// attached or not
 			const std::unordered_set<el_image*>& image_elements() const { return m_image_elements; }
@@ -913,6 +1103,12 @@ namespace yurba::html
 			void elements_in_area(const position& area, const std::function<void(const std::shared_ptr<element>&)>& cb);
 			void get_fixed_boxes(position::vector& fixed_boxes, bool without_overlay = false);
 			void add_fixed_box(const position& pos, bool overlay = false, const std::shared_ptr<render_item>& ri = nullptr);
+
+			void add_hidden_fixed_box(const std::shared_ptr<render_item>& ri) { m_fixed_hidden.push_back(ri); }
+
+			// Before a repaint: hidden fixed boxes that show something now join the others. true: there were some
+			bool show_fixed_boxes();
+			void clear_fixed_boxes();
 			void add_sticky(const std::shared_ptr<render_item>& ri);
 			// viewport coordinates, approximate
 			void get_sticky_boxes(position::vector& boxes, bool without_overlay = false, bool viewport_only = false);
@@ -1218,6 +1414,10 @@ namespace yurba::html
 
 			bool drawn() const { return m_drawn; }
 
+			// A script read a layout before the first frame: a change of an inserted element's style from here on starts its
+			// transitions. The parser's elements wait for the frame or a read of their own.
+			void note_layout_read();
+
 			// The generation is global so an element can read it without locking its document.
 			bool has_shadow_trees() const { return m_has_shadow; }
 
@@ -1235,6 +1435,14 @@ namespace yurba::html
 			// shadow tree scope -> host; a sheet added to the scope restyles only the host's subtree
 			void note_shadow_host(int scope, const std::shared_ptr<element>& host) { m_shadow_hosts[scope] = host; }
 
+			// Adds the sheets that other shadow trees have under these ids to the tree. The first of their new ids, which
+			// follow each other; 0 when one of them is not a sheet of a group any more: nothing is added then.
+			int add_sheets_like(int scope, const std::vector<int>& sheets);
+
+			// The same for a tree without sheets and all the sheets of another tree: count of them, with ids from first
+			// on. 0 when the other tree has something else by now.
+			int add_sheets_of_tree(int scope, int first, size_t count);
+
 			std::shared_ptr<element> shadow_host(int scope) const
 			{
 				auto it = m_shadow_hosts.find(scope);
@@ -1247,7 +1455,10 @@ namespace yurba::html
 			int paint_generation() const { return m_paint_generation; }
 
 			// the z-index lists: also new after a block rebuild, which keeps the ink of the rest of the page
-			int z_generation() const { return m_paint_generation + m_rebuild_generation; }
+			int z_generation() const { return m_paint_generation + m_rebuild_generation + static_cast<int>(m_positioned_changes); }
+
+			// a style change without a layout may have changed what a hit test walks
+			void update_lists_for_hit();
 
 			// not bumped by animations
 			int content_generation() const { return m_content_generation; }
@@ -1274,6 +1485,9 @@ namespace yurba::html
 
 			void mark_layout_dirty(const std::shared_ptr<element>& el);
 
+			// el's style changed: the anonymous boxes that inherit from it take theirs again
+			static void refresh_anonymous_boxes(const std::shared_ptr<element>& el);
+
 			// A transform changed inside the scroll container ri: its scroll extent is measured again at the next pass, with
 			// no layout (Chrome lays nothing out for a transform)
 			void note_scroll_extent(const std::shared_ptr<render_item>& ri) { m_scroll_extents.push_back(ri); }
@@ -1290,7 +1504,12 @@ namespace yurba::html
 
 		private:
 			bool update_changed_styles(const std::function<void(const position&)>& redraw_box);
-			bool apply_state_notes(std::vector<std::shared_ptr<element>>* svgs);
+			bool apply_state_notes();
+
+			// Elements of an inline <svg> have no boxes: when one is restyled alone, the <svg> draws them again
+			std::vector<std::weak_ptr<element>> m_restyled_svgs;
+			void note_svg_restyled(element* el);
+			void refresh_restyled_svgs(const std::function<void(const position&)>& redraw_box);
 
 		public:
 			bool media_changed();
@@ -1368,8 +1587,10 @@ namespace yurba::html
 
 			void media_attached(const std::shared_ptr<element>& el);
 			std::vector<std::shared_ptr<element>> media_elements();
-			void restyle_invalidated(const std::shared_ptr<element>& el, const invalidation_set& set);
-			void restyle_targets(const std::vector<std::shared_ptr<element>>& targets, const element* stop);
+			// names: what changed, when that is all; null: every rule is matched again
+			void restyle_invalidated(const std::shared_ptr<element>& el, const invalidation_set& set, const name_changes* names = nullptr);
+			void restyle_targets(const std::vector<std::shared_ptr<element>>& targets, const element* stop,
+			                     const name_changes* names = nullptr);
 			void restyle_container_rules(const std::shared_ptr<element>& container);
 			// A backdrop filter reads surrounding content, so repainting part of its box must repaint all of it.
 			void note_backdrop(const void* key, const position& box_in_draw_coordinates);
@@ -1410,7 +1631,13 @@ namespace yurba::html
 			// Call after the attribute changed. 0: nothing depends on it, 1: el was restyled, 2: its subtree was.
 			int attribute_changed(const std::shared_ptr<element>& el, const std::string& name, const std::string& old_value,
 			                      const std::string& new_value);
-			void restyle_element(const std::shared_ptr<element>& el);
+			void restyle_element(const std::shared_ptr<element>& el, const name_changes* names = nullptr);
+			// html_tag::changed_rules; null without names
+			std::shared_ptr<const matched_rules> rules_after(html_tag* tag, const name_changes* names);
+			const known_restyle* find_known_restyle(const html_tag* tag, const std::shared_ptr<const matched_rules>& rules) const;
+			// before: the style the element had, which was plain (html_tag::style_is_plain)
+			void keep_known_restyle(html_tag* tag, const std::shared_ptr<const matched_rules>& rules,
+			                        const std::shared_ptr<css_properties>& before);
 			// true if el is inside a display: none subtree whose restyles wait (el is then left as it is)
 			bool defer_hidden(const std::shared_ptr<element>& el);
 			// tag became display: none in a restyle: true if its descendants are left with their old styles instead of
@@ -1593,10 +1820,24 @@ namespace yurba::html
 			{
 				return m_tree_dirty || m_layout_dirty || m_restyle_all || !m_new_selectors.empty() || !m_pending_children.empty() ||
 				       !m_pending_inserts.empty() || !m_pending_slotted.empty() || !m_pending_inline.empty() || !m_pseudo_owners.empty() ||
-				       !m_pending_restyles.empty() || !m_state_notes.empty() || !m_pending_structure.empty() ||
-				       !m_structure_restyles.empty() || !m_scroll_extents.empty() || !m_rendered;
+				       !m_pending_restyles.empty() || !m_state_notes.empty() || !m_stale_fields.empty() || !m_pending_structure.empty() ||
+				       !m_structure_restyles.empty() || !m_scroll_extents.empty() || !m_changed_options.empty() || !m_rendered;
 			}
 
+			// a field whose text is built before the next layout (el_control::build_stale_text)
+			void add_stale_field(const std::shared_ptr<el_control>& field);
+
+			void add_checked_radio(const std::shared_ptr<el_control>& radio) { m_checked_radios.push_back(radio); }
+
+			void add_changed_option(const std::shared_ptr<element>& option);
+			// The options of the document that were selected or stopped being it since the last call. Who takes them calls
+			// attribute_changed for each; those nobody took are told before the next styles.
+			elements_list take_changed_options();
+			void tell_changed_options();
+
+			// The radio buttons their attribute checked turn off the others of their groups once they are in the document,
+			// the last one first.
+			void join_radio_groups();
 			void flush_restyles();
 			// Script-inserted subtrees are styled together at the next style read or render, as in browsers, not per insert.
 			void queue_inserted(const std::vector<std::shared_ptr<element>>& roots);
@@ -1604,7 +1845,9 @@ namespace yurba::html
 			// A styled light child moved into a slot: restyled alone (::slotted(), inheritance from the slot), not as a new
 			// subtree. Matching uses the light tree, so its descendants keep their styles.
 			void queue_slotted(const std::shared_ptr<element>& el);
-			void queue_inline_style(const std::shared_ptr<element>& el);
+			void queue_inline_style(const std::shared_ptr<element>& el, bool checked_only = false);
+			// restyles a checkbox or a radio of which only the checkedness changed
+			void refresh_checked(const std::shared_ptr<element>& el);
 			void flush_inline_styles();
 			// An inline style write that changes no layout (transform, opacity, z-index, colors): the element restyles
 			// once, at the end of the script task or before a style or layout read, instead of once per write. Leaflet
@@ -1631,6 +1874,15 @@ namespace yurba::html
 
 			// must be set before any element is created
 			void set_document_mode(document_mode mode);
+
+			// document.open() and write(): the page starts again as from starts
+			void start_again(const document& from)
+			{
+				m_mode = from.m_mode;
+				m_doctype = from.m_doctype;
+				m_layout_dirty = true;
+			}
+
 			// for a tree built with create_element() instead of parsed; only the first call does anything
 			void finalize_from_external_root(const std::shared_ptr<element>& root, const std::string& master_styles = html::master_css,
 			                                 const std::string& user_styles = {});
@@ -1653,15 +1905,18 @@ namespace yurba::html
 
 			int early_sheet_place(int scope, int sheet) const;
 			void add_early_sheet();
-			pending_restyle& pending_restyle_for(const std::shared_ptr<element>& el);
+			// by_names: the caller adds the names that changed
+			pending_restyle& pending_restyle_for(const std::shared_ptr<element>& el, bool by_names = false);
 			void refresh_inline_style(const std::shared_ptr<element>& el, html_tag* tag);
 			std::shared_ptr<element> kept_share_source(const std::string& sig);
 			void flush_pseudo_owners();
 			void settle_container_sizes(pixel_t max_width, pixel_t& ret);
 			void settle_first_lines(pixel_t max_width, pixel_t& ret);
+			void check_restyled(pixel_t max_width, pixel_t& ret); // YURBA_HTML_RESTYLE_CHECK
 
 			// node: lxb_dom_node_t*
 			void create_element_node(void* node, elements_list& elements, bool parse_text);
+			std::shared_ptr<element> make_by_tag(string_id tag_id, const std::shared_ptr<document>& self);
 			void create_flat(void* node, elements_list& elements, bool parse_text);
 			void create_svg(void* node, const std::shared_ptr<element>& ret, el_svg& svg);
 
@@ -1676,13 +1931,15 @@ namespace yurba::html
 			elements_list parse_html_fragment(const char* context, const char* html, size_t size, int ns = 0);
 			// node is an lxb_dom_node_t*
 			void create_node(void* node, elements_list& elements, bool parseTextNode, bool process_root);
+			std::shared_ptr<element> create_text_node(void* node, bool parseTextNode);
+			std::shared_ptr<style> m_pre_hints; // of the boxes in text fields
 			bool update_media_lists(const media_features& features);
 			void rebuild_render_tree();
 			void update_tree();
 			void restyle_all();
 			void restyle_new_selectors();
 			// queues the restyles selectors with these names need; name is for the layout log
-			int names_changed(const std::shared_ptr<element>& el, const std::vector<std::pair<attr_select_type, string_id>>& changed,
+			int names_changed(const std::shared_ptr<element>& el, std::span<const std::pair<attr_select_type, string_id>> changed,
 			                  const std::string& name);
 			pixel_t render_pass(pixel_t max_width, render_type rt);
 			bool update_container_sizes(std::vector<std::shared_ptr<element>>* changed = nullptr);
@@ -1703,6 +1960,8 @@ namespace yurba::html
 			void layout_changed(const std::shared_ptr<element>& el, const std::vector<intptr_t>& display_before,
 			                    const std::vector<std::shared_ptr<const element>>* pseudo_before = nullptr, bool deep = true,
 			                    int display_depth = -1, bool computed_subtree = true, bool box_only = false);
+			// after a restyle whose rebuild may keep boxes: lays out again those with another style, as layout_changed does
+			void mark_restyled(const std::shared_ptr<element>& el, bool computed_subtree, bool box_only);
 			void fix_tables_layout();
 			void draw_focus(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip);
 			void draw_text_highlights(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip);

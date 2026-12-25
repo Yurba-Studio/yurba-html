@@ -28,14 +28,6 @@ namespace yurba::html
 
 	namespace
 	{
-		enum bidi_class
-		{
-			bc_n,  // neutral
-			bc_l,  // strong left-to-right
-			bc_r,  // strong right-to-left
-			bc_en, // number
-		};
-
 		bidi_class classify_text(const std::string& s)
 		{
 			bool digits = false;
@@ -72,6 +64,19 @@ namespace yurba::html
 			return digits ? bc_en : bc_n;
 		}
 
+	} // namespace
+
+	bidi_class bidi_class_of(const std::shared_ptr<render_item>& item)
+	{
+		const auto& src = item->src_el();
+		if(!src->is_text() || item->is_white_space()) return bc_n;
+
+		const auto* text = dynamic_cast<const el_text*>(src.get());
+		return text ? classify_text(text->piece_text(item.get())) : bc_n;
+	}
+
+	namespace
+	{
 		using item_vector = std::vector<std::unique_ptr<line_box_item>>;
 
 		// true if there is right-to-left text
@@ -81,16 +86,9 @@ namespace yurba::html
 
 			for(size_t i = 0; i < items.size(); i++)
 			{
-				const auto& lbi = items[i];
-				if(lbi->get_type() != line_box_item::type_text_part) continue;
+				if(items[i]->get_type() != line_box_item::type_text_part) continue;
 
-				const auto& src = lbi->get_el()->src_el();
-				if(!src->is_text()) continue; // atomic inlines are neutral
-
-				auto* t = dynamic_cast<const el_text*>(src.get());
-				if(!t || lbi->get_el()->is_white_space()) continue;
-
-				cls[i] = classify_text(t->piece_text(lbi->get_el().get()));
+				cls[i] = bidi_class_of(items[i]->get_el());
 				if(cls[i] == bc_r) any_r = true;
 			}
 
@@ -137,6 +135,21 @@ namespace yurba::html
 					cls[k] = set == bc_l ? -bc_l : -bc_r;
 
 				i = j;
+			}
+		}
+
+		// L1: a kept tab and the spaces before it are at the line's level
+		void set_tab_levels(const item_vector& items, std::vector<int>& level, int base)
+		{
+			bool before_tab = false;
+			for(size_t i = items.size(); i-- > 0;)
+			{
+				if(items[i]->get_type() != line_box_item::type_text_part) continue;
+
+				const auto& ri = items[i]->get_el();
+				const auto* t = ri->as_text();
+				before_tab = ri->is_space() && !ri->is_white_space() && (before_tab || (t && t->m_piece == render_text::piece_tab));
+				if(before_tab) level[i] = base;
 			}
 		}
 
@@ -273,6 +286,7 @@ namespace yurba::html
 			max_level = std::max(max_level, level[i]);
 		}
 
+		set_tab_levels(items, level, base);
 		set_edge_levels(items, level);
 
 		std::vector<size_t> order = visual_order(level, max_level);

@@ -15,10 +15,12 @@ namespace yurba::html::grid
 
 		el->calc_outlines(self_size.render_width);
 
-		// css-grid-1 §6.6: a scroll container's automatic minimum is 0
+		// css-grid-1 §6.6: a scroll container's automatic minimum is 0; a percentage of the track's own size counts as auto
+		const css_length& width = el->src_el()->css().get_width();
+		const bool auto_width = width.is_predefined() || width.has_percentage();
+
 		item.min_contribution = item.min_width;
-		if(el->src_el()->css().get_min_width().is_predefined() && el->src_el()->css().scrolls_x() &&
-		   el->src_el()->css().get_width().is_predefined())
+		if(el->src_el()->css().get_min_width().is_predefined() && el->src_el()->css().scrolls_x() && auto_width)
 		{
 			item.min_contribution = static_cast<float>(el->render_offset_width());
 		}
@@ -26,7 +28,7 @@ namespace yurba::html::grid
 		// A set min-width replaces the automatic, content-based minimum: with min-width: 0 an auto track can
 		// be as narrow as the grid needs, and a long nowrap text no longer makes it as wide as itself.
 		const auto& min_w = el->src_el()->css().get_min_width();
-		if(!min_w.is_predefined() && el->src_el()->css().get_width().is_predefined())
+		if(!min_w.is_predefined() && auto_width)
 		{
 			const float set_min = static_cast<float>(el->render_offset_width()) +
 			                      (min_w.units() == css_units_percentage ? 0.0f : static_cast<float>(min_w.calc_percent(0_px)));

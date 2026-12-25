@@ -63,20 +63,35 @@ std::string yurba::html::render_item::positioned_list_text(const render_item* ow
 	return s;
 }
 
-bool yurba::html::render_item::fetch_positioned()
+bool yurba::html::render_item::fetch_positioned(bool all)
 {
 	bool ret = false;
+	bool none = true;
 
 	if(has_flow()) m_box->m_flow->m_positioned.clear();
 
 	for(auto& el : m_children)
 	{
+		if(!all && el->m_none_positioned && el->m_not_listed) continue;
+
 		yurba::html::element_position el_pos = el->src_el()->css().get_position();
+
+		// most items are words
+		if(el_pos == element_position_static && el->as_text())
+		{
+			el->m_none_positioned = el->m_not_listed = true;
+			continue;
+		}
+
+		// a z-index counts once the parent becomes a flex or grid container
+		el->m_not_listed = el->src_el()->css().is_z_index_auto();
 
 		if(el_pos != element_position_static || el->is_layer() || el->is_z_index_item() || el->src_el()->css().contains_layout() ||
 		   el->src_el()->css().extra_stacking_context())
 		{
 			add_positioned(el);
+			el->m_not_listed = false;
+			none = false;
 		}
 
 		if(!ret && (el_pos == element_position_absolute || el_pos == element_position_fixed))
@@ -84,12 +99,13 @@ bool yurba::html::render_item::fetch_positioned()
 			ret = true;
 		}
 
-		if(el->fetch_positioned())
-		{
-			ret = true;
-		}
+		if(!all && el->m_none_positioned) continue;
+
+		if(el->fetch_positioned(all)) ret = true;
+		if(!el->m_none_positioned) none = false;
 	}
 
+	m_none_positioned = none;
 	return ret;
 }
 
@@ -205,7 +221,10 @@ void yurba::html::render_item::render_positioned(render_type rt)
 			position fixed_pos;
 			bool any = false;
 			el->painted_bounds(fixed_pos, any, 0_px, 0_px);
-			if(any) src_el()->get_document()->add_fixed_box(fixed_pos, el->is_overlay_box(), el);
+			if(any)
+				src_el()->get_document()->add_fixed_box(fixed_pos, el->is_overlay_box(), el);
+			else
+				src_el()->get_document()->add_hidden_fixed_box(el);
 		}
 	}
 

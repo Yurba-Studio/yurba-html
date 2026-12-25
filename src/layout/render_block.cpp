@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstring>
+#include <typeinfo>
 #include <vector>
 
 yurba::html::rendered_width yurba::html::render_item_block::place_float(const std::shared_ptr<render_item>& el, pixel_t top,
@@ -234,7 +235,22 @@ namespace
 			e->set_list_index(val, pass);
 		}
 	}
+
+	bool is_numbered(const element* el)
+	{
+		return is_list_item(el) && el->css().get_list_style_type() >= yurba::html::list_style_type_armenian;
+	}
 } // namespace
+
+void yurba::html::render_item_block::renumber(const std::shared_ptr<render_item>& box)
+{
+	element* item = box->src_el().get();
+	if(!is_numbered(item)) return;
+
+	const int before = item->list_index();
+	number_list_item(item);
+	if(item->list_index() != before) box->note_restyled();
+}
 
 std::shared_ptr<yurba::html::render_item> yurba::html::render_item_block::init()
 {
@@ -244,12 +260,10 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_block::init()
 		return shared_from_this();
 	}
 
-	std::shared_ptr<render_item> ret;
+	// a flex or grid box makes its items ready before it puts them in anonymous blocks
+	if(m_ready) return shared_from_this();
 
-	if(src_el()->css().get_display() == display_list_item && src_el()->css().get_list_style_type() >= list_style_type_armenian)
-	{
-		number_list_item(src_el().get());
-	}
+	if(is_numbered(src_el().get())) number_list_item(src_el().get());
 
 	auto iter = m_children.begin();
 	while(iter != m_children.end())
@@ -309,69 +323,71 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_block::init()
 		}
 	}
 
-	if(has_block_level)
-	{
-		ret = new_render<render_item_block_context>(src_el());
-		ret->parent(parent());
+	const auto self = std::static_pointer_cast<render_item_block>(shared_from_this());
+	std::shared_ptr<render_item_block> ret;
 
+	if(typeid(*this) == (has_block_level ? typeid(render_item_block_context) : typeid(render_item_inline_context)))
+		ret = self;
+	else if(has_block_level)
+		ret = new_render<render_item_block_context>(src_el());
+	else
+		ret = new_render<render_item_inline_context>(src_el());
+
+	if(ret != self) ret->parent(parent());
+
+	if(has_block_level && std::any_of(m_children.begin(), m_children.end(), inline_level))
+	{
 		decltype(m_children) new_children;
 		decltype(m_children) inlines;
-		bool not_ws_added = false;
+
+		auto end_run = [&]
+		{
+			const bool any = std::any_of(inlines.begin(), inlines.end(), [](const auto& el) { return !el->is_white_space(); });
+			const bool lines = std::any_of(inlines.begin(), inlines.end(),
+			                               [&](const auto& el) { return !out_of_flow(el) && !el->src_el()->is_dropped_space(); });
+
+			if(any && lines)
+			{
+				auto anon_ri = new_render<render_item_inline_context>(std::make_shared<html_tag>(src_el()));
+				for(const auto& inl : inlines)
+					anon_ri->add_child(inl);
+
+				new_children.push_back(anon_ri);
+				anon_ri->parent(ret);
+			}
+			else if(any)
+			{
+				// positioned boxes alone make no line: the block's flow gives them their static position
+				for(const auto& inl : inlines)
+				{
+					if(!out_of_flow(inl)) continue;
+
+					new_children.push_back(inl);
+					inl->parent(ret);
+				}
+			}
+
+			inlines.clear();
+		};
 
 		for(const auto& el : m_children)
 		{
 			if(inline_level(el))
 			{
 				inlines.push_back(el);
-				if(!el->is_white_space())
-				{
-					not_ws_added = true;
-				}
+				continue;
 			}
-			else
-			{
-				if(not_ws_added)
-				{
-					auto anon_el = std::make_shared<html_tag>(src_el());
-					auto anon_ri = new_render<render_item_block>(anon_el);
 
-					for(const auto& inl : inlines)
-					{
-						anon_ri->add_child(inl);
-					}
-
-					not_ws_added = false;
-					new_children.push_back(anon_ri);
-					anon_ri->parent(ret);
-				}
-
-				new_children.push_back(el);
-				el->parent(ret);
-				inlines.clear();
-			}
+			end_run();
+			new_children.push_back(el);
+			el->parent(ret);
 		}
 
-		if(!inlines.empty() && not_ws_added)
-		{
-			auto anon_el = std::make_shared<html_tag>(src_el());
-			auto anon_ri = new_render<render_item_block>(anon_el);
-
-			for(const auto& inl : inlines)
-			{
-				anon_ri->add_child(inl);
-			}
-
-			new_children.push_back(anon_ri);
-			anon_ri->parent(ret);
-		}
-
-		ret->children() = new_children;
+		end_run();
+		ret->children() = std::move(new_children);
 	}
-
-	if(!ret)
+	else if(ret != self)
 	{
-		ret = new_render<render_item_inline_context>(src_el());
-		ret->parent(parent());
 		ret->children() = children();
 
 		for(const auto& el : ret->children())
@@ -380,6 +396,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_block::init()
 		}
 	}
 
+	ret->m_ready = true;
 	ret->src_el()->add_render(ret);
 
 	for(auto& el : ret->children())
@@ -502,6 +519,49 @@ void yurba::html::render_item_block::render_columns(pixel_t x, pixel_t y, const 
 
 	layout_columns(m_pos.height, n, width, gap, max_height, css().get_column_fill() != column_fill_auto);
 	m_pos.height = fx().m_multicol->height;
+}
+
+bool yurba::html::render_item_block::content_ignores_height() const
+{
+	const auto& c = css();
+	const auto& el = src_el();
+
+	if(!is_one_of(c.get_display(), display_block, display_inline_block) || c.get_aspect_ratio() > 0 || c.is_multicol() ||
+	   is_one_of(c.overflow_x(), overflow_auto, overflow_scroll) || is_one_of(c.overflow_y(), overflow_auto, overflow_scroll) ||
+	   el->is_replaced() || is_button_like(el) || dynamic_cast<const el_control*>(el.get()))
+	{
+		return false;
+	}
+
+	auto no_limit = [](const css_length& l)
+	{
+		return l.is_predefined() ? !is_content_keyword(l) : !l.calc() && l.val() == 0;
+	};
+
+	if(!no_limit(c.get_min_height()) || !c.get_max_height().is_predefined() || is_content_keyword(c.get_max_height())) return false;
+
+	// a box without a percentage of this height has an auto or own height, and hides this one from its content
+	auto free_of_it = [](const auto& self, const render_item& ri) -> bool
+	{
+		for(const auto& child : ri.children())
+		{
+			const auto& cel = child->src_el();
+			if(cel->is_text()) continue;
+
+			const auto& cc = child->css();
+			for(const css_length* l : {&cc.get_height(), &cc.get_min_height(), &cc.get_max_height()})
+			{
+				if(l->has_percentage() || is_stretch(*l)) return false;
+			}
+
+			if(cc.has_calc_size() || cc.vertical_direction() != 0) return false;
+			if((cel->is_anonymous() || cc.get_display() == display_inline) && !self(self, *child)) return false;
+		}
+
+		return true;
+	};
+
+	return free_of_it(free_of_it, *this);
 }
 
 void yurba::html::render_item_block::set_height(const containing_block_context& containing_block_size,
@@ -631,6 +691,60 @@ yurba::html::rendered_width yurba::html::render_item_block::outer_width(const co
 	return ret;
 }
 
+bool yurba::html::render_item_block::has_first_line() const
+{
+	const render_item* par = src_el()->is_anonymous() ? parent_ptr() : nullptr;
+	if(!par || src_el()->css().get_display() != display_block) return true;
+
+	if(is_one_of(par->css().get_display(), display_flex, display_inline_flex, display_grid, display_inline_grid)) return true;
+
+	for(const auto& el : par->children())
+	{
+		if(el.get() == this) break;
+
+		const auto& c = el->css();
+		if(c.get_float() == float_none && c.get_display() != display_none &&
+		   !is_one_of(c.get_position(), element_position_absolute, element_position_fixed) && !el->src_el()->is_text())
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+yurba::html::pixel_t yurba::html::render_item_block::empty_line_start(const empty_line& room,
+                                                                      const containing_block_context& self_size) const
+{
+	const bool rtl = css().get_direction() == direction_rtl;
+	pixel_t indent = room.first ? css().get_text_indent().calc_percent(self_size.width) : 0_px;
+	if(indent != 0_px && !has_first_line()) indent = 0_px;
+
+	const pixel_t space = std::max(0_px, room.right - room.left - room.used - (room.line ? indent : 0_px));
+
+	pixel_t before = 0_px;
+	switch(css().get_text_align())
+	{
+	case text_align_center:
+		before = space / 2;
+		break;
+
+	case text_align_left:
+		if(rtl) before = space;
+		break;
+
+	case text_align_right:
+		if(!rtl) before = space;
+		break;
+
+	default:
+		break;
+	}
+
+	before += room.used + indent;
+	return rtl ? room.right - self_size.render_width - before : room.left + before;
+}
+
 yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, pixel_t y,
                                                                     const containing_block_context& containing_block_size,
                                                                     formatting_context* fmt_ctx, bool second_pass)
@@ -646,6 +760,9 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 
 		m_content_shift = 0_px;
 	}
+
+	// the clamp walks the lines inside
+	const size_only_scope scope(s_size_only && css().get_line_clamp() <= 0);
 
 	auto [ret_width, ret_min_width] = _render_content(x, y, second_pass, self_size, fmt_ctx);
 
@@ -670,7 +787,8 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 
 	if(src_el()->css().get_display() == display_list_item)
 	{
-		if(m_pos.height == 0_px)
+		// only a marker makes a line of an empty item
+		if(m_pos.height == 0_px && (css().get_list_style_type() != list_style_type_none || !css().get_list_style_image().empty()))
 		{
 			m_pos.height = css().line_height().computed_value;
 		}
@@ -838,12 +956,16 @@ void yurba::html::render_item_block::line_clamp::end_at(const std::vector<std::u
 	found_path = path;
 
 	std::shared_ptr<render_item> last;
+	int last_logical = -1;
 	for(const auto& item : lbs[i]->items())
 	{
-		if(item->get_type() != line_box_item::type_text_part) continue;
+		if(item->get_type() != line_box_item::type_text_part || item->m_logical < last_logical) continue;
 
 		const auto& src = item->get_el()->src_el();
-		if(src->is_text() && !item->get_el()->is_white_space()) last = item->get_el();
+		if(!src->is_text() || item->get_el()->is_white_space()) continue;
+
+		last = item->get_el();
+		last_logical = item->m_logical;
 	}
 
 	bool lines_after = false;

@@ -1,8 +1,10 @@
 #ifndef YURBA_HTML_TYPES_H
 #define YURBA_HTML_TYPES_H
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <new>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -11,6 +13,7 @@
 #include <list>
 #include <variant>
 #include <algorithm>
+#include <utility>
 #include "css_values.h"
 #include "pixel_type.h"
 
@@ -21,85 +24,150 @@ namespace yurba::html
 	class document;
 	class element;
 
-	// source order matters to the DOM and serialization
+	// An element's attributes, in source order: it matters to the DOM and serialization. A copy (cloneNode()) shares the block
+	// until either is written to. The count is atomic: a copy may outlive its source's document, and documents are also taken
+	// apart on other threads. Iterators are valid until the next write.
 	class string_map
 	{
 		public:
 			using value_type = std::pair<std::string, std::string>;
-			using container_type = std::vector<value_type>;
-			using iterator = container_type::iterator;
-			using const_iterator = container_type::const_iterator;
+			using const_iterator = const value_type*;
 
-			iterator begin() { return items.begin(); }
+			string_map() = default;
 
-			iterator end() { return items.end(); }
-
-			const_iterator begin() const { return items.begin(); }
-
-			const_iterator end() const { return items.end(); }
-
-			// by a view: get_attr("id") made a std::string of the name for each look-up
-			iterator find(std::string_view key)
+			string_map(const string_map& o) : m(o.m)
 			{
-				for(auto it = items.begin(); it != items.end(); ++it)
-				{
-					if(it->first == key) return it;
-				}
-
-				return items.end();
+				if(m) m->refs.fetch_add(1, std::memory_order_relaxed);
 			}
 
+			string_map(string_map&& o) noexcept : m(std::exchange(o.m, nullptr)) {}
+
+			string_map& operator=(string_map o) noexcept
+			{
+				std::swap(m, o.m);
+				return *this;
+			}
+
+			~string_map() { clear(); }
+
+			const_iterator begin() const { return m ? m->items() : nullptr; }
+
+			const_iterator end() const { return m ? m->items() + m->size : nullptr; }
+
+			// by a view: get_attr("id") made a std::string of the name for each look-up
 			const_iterator find(std::string_view key) const
 			{
-				for(auto it = items.begin(); it != items.end(); ++it)
-				{
-					if(it->first == key) return it;
-				}
-
-				return items.end();
+				return std::find_if(begin(), end(), [key](const value_type& item) { return item.first == key; });
 			}
 
 			size_t count(std::string_view key) const { return find(key) == end() ? 0 : 1; }
 
 			bool contains(std::string_view key) const { return find(key) != end(); }
 
-			std::string& operator[](const std::string& key)
+			// key and value may be parts of this map
+			void set(std::string_view key, std::string_view value)
 			{
-				auto it = find(key);
-				if(it != items.end()) return it->second;
+				if(const auto it = find(key); it != end())
+				{
+					if(it->second == value) return;
 
-				items.emplace_back(key, std::string());
-				return items.back().second;
+					const size_t at = it - begin();
+					std::string text(value);
+					own(0);
+					m->items()[at].second = std::move(text);
+					return;
+				}
+
+				value_type item(key, value);
+				own(1);
+				std::construct_at(m->items() + m->size, std::move(item));
+				m->size++;
 			}
 
-			std::pair<iterator, bool> emplace(const std::string& key, const std::string& value)
+			// false if there is one already
+			bool emplace(const std::string& key, const std::string& value)
 			{
-				auto it = find(key);
-				if(it != items.end()) return {it, false};
+				if(contains(key)) return false;
 
-				items.emplace_back(key, value);
-				return {items.end() - 1, true};
+				set(key, value);
+				return true;
 			}
 
-			size_t erase(const std::string& key)
+			// the item keeps its place
+			void rename(std::string_view from, std::string to)
 			{
-				auto it = find(key);
-				if(it == items.end()) return 0;
+				const auto it = find(from);
+				if(it == end() || contains(to)) return;
 
-				items.erase(it);
+				const size_t at = it - begin();
+				own(0);
+				m->items()[at].first = std::move(to);
+			}
+
+			size_t erase(std::string_view key)
+			{
+				const auto it = find(key);
+				if(it == end()) return 0;
+
+				const size_t at = it - begin();
+				own(0);
+
+				value_type* items = m->items();
+				std::move(items + at + 1, items + m->size, items + at);
+				m->size--;
+				std::destroy_at(items + m->size);
 				return 1;
 			}
 
-			iterator erase(const_iterator pos) { return items.erase(pos); }
+			size_t size() const { return m ? m->size : 0; }
 
-			size_t size() const { return items.size(); }
+			bool empty() const { return size() == 0; }
 
-			bool empty() const { return items.empty(); }
+			void clear()
+			{
+				block* b = std::exchange(m, nullptr);
+				if(!b || b->refs.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
 
-			void clear() { items.clear(); }
+				std::destroy_n(b->items(), b->size);
+				::operator delete(b);
+			}
 
 		private:
-			container_type items;
+			// the items follow it
+			struct alignas(value_type) block
+			{
+					std::atomic<uint32_t> refs{1};
+					uint32_t size = 0;
+					uint32_t cap;
+
+					explicit block(uint32_t n) : cap(n) {}
+
+					value_type* items() { return reinterpret_cast<value_type*>(this + 1); }
+			};
+
+			block* m = nullptr;
+
+			// a block of its own with room for so many more
+			void own(uint32_t more)
+			{
+				const uint32_t size = m ? m->size : 0;
+				const bool shared = m && m->refs.load(std::memory_order_acquire) != 1;
+				if(m && !shared && size + more <= m->cap) return;
+
+				const uint32_t cap = std::max(size + more, shared ? 0 : size + size / 2);
+				string_map made;
+				made.m = new(::operator new(sizeof(block) + cap * sizeof(value_type))) block(cap);
+				for(; made.m->size < size; made.m->size++)
+				{
+					value_type& item = m->items()[made.m->size];
+					if(shared)
+						std::construct_at(made.m->items() + made.m->size, item);
+					else
+						std::construct_at(made.m->items() + made.m->size, std::move(item));
+				}
+
+				std::swap(m, made.m);
+			}
 	};
 
 	using elements_list = std::list<std::shared_ptr<element>>;
@@ -428,6 +496,10 @@ namespace yurba::html
 			// the line gap's parts in ascent and descent: an inline box covers the font's content area without them
 			pixel_t content_inset_top{};
 			pixel_t content_inset_bottom{};
+			// 0: the font has none
+			pixel_t underline_thickness{};
+			// the em box's bottom, below the baseline
+			pixel_t em_descent{};
 
 			pixel_t base_line() const { return descent; }
 	};

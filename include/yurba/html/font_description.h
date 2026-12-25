@@ -28,10 +28,6 @@ namespace yurba::html
 			pixel_t size;
 			font_style style = font_style_normal;
 			int weight;
-			int decoration_line = text_decoration_line_none; // bitset of text_decoration_line flags
-			css_length decoration_thickness;                 // px, or a predefined text_decoration_thickness value
-			text_decoration_style decoration_style = text_decoration_style_solid;
-			web_color decoration_color = web_color::current_color;
 			std::string emphasis_style;
 			web_color emphasis_color = web_color::current_color;
 			int emphasis_position = text_emphasis_position_over;
@@ -46,9 +42,6 @@ namespace yurba::html
 			std::string features;
 			// bit 1 allows synthetic bold, bit 2 synthetic italic
 			int synthesis = 3;
-			// px from the alphabetic baseline; NaN means auto
-			float underline_offset = std::numeric_limits<float>::quiet_NaN();
-			bool underline_under = false;
 
 			// from raw field bytes: runs for every styled element
 			std::string hash() const
@@ -73,22 +66,6 @@ namespace yurba::html
 				raw(static_cast<int>(style));
 				raw(weight);
 				raw(script);
-				raw(decoration_line);
-
-				if(decoration_thickness.units() == css_units_calc)
-				{
-					out += decoration_thickness.to_string();
-					out += '\0';
-				}
-				else
-				{
-					raw(decoration_thickness.is_predefined() ? decoration_thickness.predef() : 0);
-					raw(decoration_thickness.is_predefined() ? 0.0f : decoration_thickness.val());
-					raw(static_cast<int>(decoration_thickness.units()));
-				}
-
-				raw(static_cast<int>(decoration_style));
-				color(decoration_color);
 				out += emphasis_style;
 				out += '\0';
 				color(emphasis_color);
@@ -101,8 +78,6 @@ namespace yurba::html
 				out += features;
 				out += '\0';
 				raw(synthesis);
-				raw(underline_offset);
-				raw(underline_under);
 				return out;
 			}
 	};

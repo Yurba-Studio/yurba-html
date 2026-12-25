@@ -50,6 +50,8 @@ namespace yurba::html
 				add(display_list::text_cmd{text ? text : "", font, color, pos, width});
 			}
 
+			void draw_text_line(uint_ptr, const text_line& line) override { add(display_list::text_line_cmd{line}); }
+
 			void draw_list_marker(uint_ptr, const list_marker& marker) override
 			{
 				display_list::marker_cmd c{marker, marker.baseurl ? marker.baseurl : ""};
@@ -468,6 +470,10 @@ namespace yurba::html
 					c->draw_text(cur, t.text.c_str(), t.font, t.color, t.pos);
 				break;
 			}
+
+			case cmd_index<text_line_cmd>:
+				c->draw_text_line(cur, std::get<text_line_cmd>(cmd).line);
+				break;
 
 			case cmd_index<marker_cmd>:
 			{

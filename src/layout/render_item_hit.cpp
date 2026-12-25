@@ -458,6 +458,8 @@ yurba::html::render_item::get_element_by_point(pixel_t x, pixel_t y, pixel_t cli
 		return nullptr;
 	}
 
+	if(is_root()) src_el()->get_document()->update_lists_for_hit();
+
 	element::ptr ret;
 
 	// the hit test follows paint order
@@ -726,15 +728,9 @@ void yurba::html::render_item::get_rendering_boxes(const std::function<void(cons
 			position box_ = box;
 			scroll_box(box_);
 
-			// glyphs extend past the line box
-			pixel_t gy = css().get_font_size() * 0.35f;
-			pixel_t gx = css().get_font_size() * 0.2f;
-
-			box_.x += add_x - gx;
-			box_.y += add_y - gy;
-			box_.width += gx * 2;
-			box_.height += gy * 2;
-			redraw_box(box_);
+			box_.x += add_x;
+			box_.y += add_y;
+			redraw_box(text_ink(box_));
 
 			return true;
 		});

@@ -9,9 +9,13 @@
   counting the breaks from the last piece that has a box.
 - `rows` of a `<textarea>` is the height of its content: under `box-sizing: border-box` the padding and the border are
   added to the hint (`fit_rows_height`).
-- `checked` and `selected` say what is on now. What they said before a user or a script first changed the control is
-  kept by `el_control::keep_default`: a form reset goes back to it, and `defaultChecked` and `defaultSelected` read
-  it.
+- Whether a checkbox or a radio button is on is a state of `el_control` (`checked()`). The `checked` attribute is the
+  default: it sets the state until a user or a script does, and a form reset goes back to it. A radio button checked by
+  its attribute turns off the others of its group when it comes into the document (`document::join_radio_groups`).
+- Whether an option is selected is a state of `el_option`, with the `selected` attribute as its default in the same way.
+  The `<select>` keeps the rest right as options come and go: one that takes a single option has at most one selected,
+  the last one that came in selected, and a drop-down with none selects its first option that is not disabled. Options
+  whose state changed wait in the document (`document::take_changed_options`) for their restyle.
 
 ## Progress and meter
 

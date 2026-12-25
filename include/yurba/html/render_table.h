@@ -25,6 +25,8 @@ namespace yurba::html
 
 			std::shared_ptr<render_item> clone() override { return new_render<render_item_table>(src_el()); }
 
+			bool lays_out_whole() const override { return true; }
+
 			void draw_children(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, draw_flag flag, int zindex) override;
 			pixel_t get_draw_vertical_offset() override;
 			std::shared_ptr<render_item> init() override;

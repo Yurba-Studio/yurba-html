@@ -4,6 +4,7 @@
 #include "document_container.h"
 #include "render_item.h"
 #include "render_inline.h"
+#include "html_tag_internal.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -133,13 +134,16 @@ namespace yurba::html
 	{
 		html_tag::parse_attributes();
 
-		if(!m_value_dirty && m_tag == _input_)
+		if(!t_own_hints_only)
 		{
-			m_value = get_attr("value", "");
-			m_caret = m_anchor = m_value.size();
-		}
+			if(!m_value_dirty && m_tag == _input_)
+			{
+				m_value = get_attr("value", "");
+				m_caret = m_anchor = m_value.size();
+			}
 
-		sanitize_range();
+			sanitize_range();
+		}
 
 		// size/cols characters of 7px plus padding; a hint, so an author width wins
 		const char* type_attr = get_attr("type");
@@ -175,6 +179,48 @@ namespace yurba::html
 		{
 			m_value = val ? val : "";
 			m_caret = m_anchor = m_value.size();
+		}
+
+		if(val && name && t_strcasecmp(name, "checked") == 0) check_by_attribute();
+		if(m_tag == _select_) select_kind_changed(name);
+
+		sanitize_range();
+	}
+
+	void el_control::remove_attr(const char* name)
+	{
+		html_tag::remove_attr(name);
+
+		if(!m_checked_dirty && name && t_strcasecmp(name, "checked") == 0) m_checked = false;
+		if(m_tag == _select_) select_kind_changed(name);
+	}
+
+	void el_control::check_by_attribute()
+	{
+		if(m_checked_dirty || m_tag != _input_) return;
+
+		m_checked = true;
+
+		// the type may be set after this attribute
+		if(type() == "checkbox") return;
+		if(auto doc = get_document()) doc->add_checked_radio(std::static_pointer_cast<el_control>(shared_from_this()));
+	}
+
+	void el_control::copy_checked(const el_control& from)
+	{
+		m_checked = from.m_checked;
+		m_checked_dirty = from.m_checked_dirty;
+	}
+
+	void el_control::copy_attributes(const html_tag& from)
+	{
+		html_tag::copy_attributes(from);
+
+		if(m_tag == _input_)
+		{
+			m_value = get_attr("value", "");
+			m_caret = m_anchor = m_value.size();
+			if(get_attr("checked")) check_by_attribute();
 		}
 
 		sanitize_range();
@@ -410,113 +456,79 @@ namespace yurba::html
 		if(doc && doc->container()) doc->container()->on_control_event(shared_from_this(), type);
 	}
 
-	// a radio group is the same name and the same form owner
-	static elements_list checked_group_radios(const el_control* ctl)
+	// a radio group is the same name, the same form owner and the same tree, in a document or not
+	static std::vector<std::shared_ptr<el_control>> checked_group_radios(const el_control* ctl)
+	{
+		std::vector<std::shared_ptr<el_control>> ret;
+		const char* name = ctl->get_attr("name");
+		if(ctl->type() != "radio" || !name || !*name) return ret;
+
+		const element* top = ctl;
+		while(const element* up = top->parent_ptr())
+			top = up;
+
+		const auto owner = ctl->form();
+		const int scope = ctl->tree_scope();
+
+		auto look = [&](auto& self, const element* from) -> void
+		{
+			for(const auto& child : from->children())
+			{
+				if(const html_tag* tag = child->tag() == _input_ ? child->as_html_tag() : nullptr)
+				{
+					if(tag == ctl || !tag->checked() || strcmp(name, tag->get_attr("name", "")) != 0) continue;
+
+					auto radio = std::dynamic_pointer_cast<el_control>(child);
+					if(radio && radio->type() == "radio" && radio->tree_scope() == scope && radio->form() == owner) ret.push_back(radio);
+				}
+				else
+				{
+					self(self, child.get());
+				}
+			}
+		};
+		look(look, top);
+
+		return ret;
+	}
+
+	elements_list el_control::uncheck_group()
 	{
 		elements_list ret;
-		const char* name = ctl->get_attr("name");
-		auto doc = ctl->get_document();
-		if(ctl->type() != "radio" || !name || !doc || !doc->root()) return ret;
-
-		auto owner = ctl->form();
-		for(const auto& el : doc->root()->select_all("input[type=radio]"))
+		for(const auto& radio : checked_group_radios(this))
 		{
-			if(el.get() == ctl || !el->get_attr("checked")) continue;
-
-			const char* other = el->get_attr("name");
-			if(!other || strcmp(name, other) != 0) continue;
-
-			auto radio = std::dynamic_pointer_cast<el_control>(el);
-			if(radio && radio->form() == owner) ret.push_back(el);
+			radio->m_checked = false;
+			ret.push_back(radio);
 		}
 
 		return ret;
 	}
 
-	void el_control::keep_default()
+	elements_list el_control::change_checked(bool on)
 	{
-		if(m_default_kept) return;
+		elements_list ret;
+		if(on) ret = uncheck_group();
 
-		if(is_checkable())
+		m_checked_dirty = true;
+		if(m_checked != on)
 		{
-			m_default_checked = checked();
-		}
-		else if(is_select())
-		{
-			for(const auto& option : options())
-			{
-				if(option->get_attr("selected")) m_default_selected.push_back(option);
-			}
-		}
-		else
-		{
-			return;
+			m_checked = on;
+			ret.push_back(shared_from_this());
 		}
 
-		m_default_kept = true;
-	}
-
-	int el_control::default_state(const element* option) const
-	{
-		if(!m_default_kept) return -1;
-		if(!option) return m_default_checked ? 1 : 0;
-
-		for(const auto& kept : m_default_selected)
-		{
-			if(kept.lock().get() == option) return 1;
-		}
-
-		return 0;
-	}
-
-	bool el_control::set_default_state(bool on, const std::shared_ptr<element>& option)
-	{
-		if(!m_default_kept) return false;
-
-		if(!option)
-		{
-			m_default_checked = on;
-			return true;
-		}
-
-		std::erase_if(m_default_selected,
-		              [&](const std::weak_ptr<element>& kept)
-		              {
-						  auto el = kept.lock();
-						  return !el || el == option;
-					  });
-
-		if(on) m_default_selected.push_back(option);
-		return true;
+		return ret;
 	}
 
 	void el_control::set_checked(bool checked, bool notify_scripts)
 	{
+		const bool was = m_checked;
 		auto doc = get_document();
-		keep_default();
-
-		if(checked)
+		for(const auto& el : change_checked(checked))
 		{
-			for(const auto& el : checked_group_radios(this))
-			{
-				if(auto radio = dynamic_cast<el_control*>(el.get())) radio->keep_default();
-				el->remove_attr("checked");
-				if(doc) doc->attribute_changed(el, "checked", "", "");
-			}
-
-			if(get_attr("checked")) return;
-
-			set_attr("checked", "");
-		}
-		else
-		{
-			if(!get_attr("checked")) return;
-
-			remove_attr("checked");
+			if(doc) doc->attribute_changed(el, "checked", "", "");
 		}
 
-		if(doc) doc->attribute_changed(shared_from_this(), "checked", "", "");
-		if(notify_scripts)
+		if(notify_scripts && was != checked)
 		{
 			notify("input");
 			notify("change");
@@ -551,60 +563,157 @@ namespace yurba::html
 		}
 	}
 
+	static void collect_options(const element* el, elements_list& out)
+	{
+		for(const auto& child : el->children())
+		{
+			if(child->tag() == _option_)
+				out.push_back(child);
+			else if(child->tag() != _select_)
+				collect_options(child.get(), out);
+		}
+	}
+
+	static el_option* option_of(const element::ptr& el)
+	{
+		return dynamic_cast<el_option*>(el.get());
+	}
+
 	elements_list el_control::options() const
 	{
 		elements_list ret;
-		if(!is_select()) return ret;
-
-		for(const auto& child : m_children)
-		{
-			if(child->tag() == _option_)
-			{
-				ret.push_back(child);
-			}
-			else if(child->tag() == _optgroup_)
-			{
-				for(const auto& sub : child->children())
-				{
-					if(sub->tag() == _option_) ret.push_back(sub);
-				}
-			}
-		}
-
+		if(is_select()) collect_options(this, ret);
 		return ret;
 	}
 
-	// a single select shows its last selected option (the parser keeps only the last one in Chrome), or with none
-	// the first that is not disabled; a multiple select reports its first
 	int el_control::selected_index() const
 	{
-		const bool multiple = get_attr("multiple") != nullptr;
 		int index = 0;
-		int found = -1;
-		int enabled = -1;
-		for(const auto& option : options())
+		for(const auto& el : options())
 		{
-			if(option->get_attr("selected"))
-			{
-				found = index;
-				if(multiple) return index;
-			}
+			const auto option = option_of(el);
+			if(option && option->m_selected) return index;
 
-			if(enabled < 0 && !option->get_attr("disabled")) enabled = index;
 			index++;
 		}
 
-		if(found >= 0 || multiple) return found;
-		return none_chosen() ? -1 : enabled;
+		return -1;
 	}
 
-	void el_control::choose_none(bool none)
+	bool el_control::is_list_box() const
 	{
-		const size_t of = none ? options().size() : 0;
-		if(of == m_none_of) return;
+		return takes_many() || std::atoi(get_attr("size", "0")) > 1;
+	}
 
-		m_none_of = of;
-		if(none) refresh_text();
+	el_option* el_control::chosen() const
+	{
+		const auto option = m_chosen.lock();
+		return option && option->m_selected && option->select() == this ? option.get() : nullptr;
+	}
+
+	void el_control::choose(el_option* option, bool alone)
+	{
+		if(takes_many())
+		{
+			if(alone)
+			{
+				for(const auto& el : options())
+				{
+					if(auto other = option_of(el); other && other != option) other->set_state(false);
+				}
+			}
+		}
+		else
+		{
+			if(auto before = chosen(); before && before != option) before->set_state(false);
+
+			m_chosen.reset();
+			if(option) m_chosen = std::static_pointer_cast<el_option>(option->shared_from_this());
+		}
+
+		if(option) option->set_state(true);
+	}
+
+	void el_control::choose_default()
+	{
+		if(is_list_box() || chosen()) return;
+
+		for(const auto& el : options())
+		{
+			auto option = option_of(el);
+			if(!option || option->disabled()) continue;
+
+			choose(option, false);
+			return;
+		}
+	}
+
+	void el_control::option_off()
+	{
+		if(takes_many()) return;
+
+		m_chosen.reset();
+		choose_default();
+	}
+
+	void el_control::select_kind_changed(const char* name)
+	{
+		if(!name || (t_strcasecmp(name, "multiple") != 0 && t_strcasecmp(name, "size") != 0)) return;
+
+		m_chosen.reset();
+		if(takes_many()) return;
+
+		// of many the first stays
+		el_option* first = nullptr;
+		for(const auto& el : options())
+		{
+			auto option = option_of(el);
+			if(!option || !option->m_selected) continue;
+
+			if(first)
+				option->set_state(false);
+			else
+				first = option;
+		}
+
+		if(first)
+			choose(first, false);
+		else
+			choose_default();
+	}
+
+	void el_control::options_added(element& parent, element& el)
+	{
+		// the text and the arrow the control shows, a text between two options
+		if(el.tag() != _option_ && el.children().empty()) return;
+
+		elements_list added;
+		if(el.tag() == _option_)
+			added.push_back(el.shared_from_this());
+		else
+			collect_options(&el, added);
+
+		if(added.empty()) return;
+
+		auto owner = option_of(added.front()) ? option_of(added.front())->select() : dynamic_cast<el_control*>(&parent);
+		if(!owner) return;
+
+		for(const auto& one : added)
+		{
+			auto option = option_of(one);
+			if(option && option->m_selected) owner->choose(option, false);
+		}
+
+		owner->choose_default();
+	}
+
+	void el_control::options_removed(element& parent)
+	{
+		element* el = &parent;
+		while(el && el->tag() != _select_)
+			el = el->parent_ptr();
+
+		if(auto owner = dynamic_cast<el_control*>(el)) owner->choose_default();
 	}
 
 	std::string el_control::option_label(const std::shared_ptr<element>& option)
@@ -637,33 +746,25 @@ namespace yurba::html
 		return out;
 	}
 
-	void el_control::select_option(int index, bool notify_scripts)
+	void el_control::select_at(int index)
 	{
-		auto doc = get_document();
-		keep_default();
-
+		el_option* option = nullptr;
 		int i = 0;
-		bool same = false;
-		for(const auto& option : options())
+		for(const auto& el : options())
 		{
-			bool selected = i == index;
-			bool was = option->get_attr("selected") != nullptr;
-			if(selected && was) same = true;
-
-			if(selected != was)
-			{
-				if(selected)
-					option->set_attr("selected", "");
-				else
-					option->remove_attr("selected");
-
-				if(doc) doc->attribute_changed(option, "selected", "", "");
-			}
-
-			i++;
+			if(i++ == index) option = option_of(el);
 		}
 
-		m_none_of = 0;
+		choose(option, true);
+		if(option) option->m_dirty = true;
+	}
+
+	void el_control::select_option(int index, bool notify_scripts)
+	{
+		const bool same = selected_index() == index;
+		select_at(index);
+
+		if(auto doc = get_document()) doc->tell_changed_options();
 		rebuild_text();
 
 		if(notify_scripts && !same)
@@ -685,6 +786,9 @@ namespace yurba::html
 	{
 		auto doc = get_document();
 		if(!doc || m_rebuilding) return;
+
+		m_text_stale = false;
+		m_built_value = m_value;
 
 		struct guard
 		{
@@ -741,6 +845,14 @@ namespace yurba::html
 		doc->children_changed(shared_from_this());
 	}
 
+	void el_control::build_stale_text()
+	{
+		if(!m_text_stale) return;
+
+		m_text_stale = false;
+		if(m_built_value != m_value) rebuild_text();
+	}
+
 	bool el_control::attribute_changed(const std::string& name)
 	{
 		bool value = name == "value" && m_tag == _input_ && !m_value_dirty;
@@ -788,38 +900,32 @@ namespace yurba::html
 		m_value_dirty = false;
 		mark_user_changed(false);
 
-		auto doc = get_document();
-		auto put = [&](const element::ptr& el, const char* name, bool on)
-		{
-			if((el->get_attr(name) != nullptr) == on) return;
-
-			if(on)
-				el->set_attr(name, "");
-			else
-				el->remove_attr(name);
-
-			if(doc) doc->attribute_changed(el, name, "", "");
-		};
-
 		if(is_checkable())
 		{
-			// checkedness lives in the attribute: it goes back to what the attribute was before the first change
-			if(m_default_kept) put(shared_from_this(), "checked", m_default_checked);
-			m_default_kept = false;
+			set_checked(get_attr("checked") != nullptr, false);
+			m_checked_dirty = false;
 			return;
 		}
 
 		if(is_select())
 		{
-			if(m_default_kept)
+			const bool many = takes_many();
+			el_option* last = nullptr;
+			for(const auto& el : options())
 			{
-				for(const auto& option : options())
-					put(option, "selected", default_state(option.get()) == 1);
+				auto option = option_of(el);
+				if(!option) continue;
+
+				const bool on = option->get_attr("selected") != nullptr;
+				option->m_dirty = false;
+				if(on) last = option;
+				if(many) option->set_state(on);
 			}
 
-			m_default_kept = false;
-			m_default_selected.clear();
-			m_none_of = 0;
+			if(!many) choose(last, true);
+			choose_default();
+
+			if(auto doc = get_document()) doc->tell_changed_options();
 			if(initialized()) rebuild_text();
 			return;
 		}
@@ -932,6 +1038,66 @@ namespace yurba::html
 		container->pop_layer(hdc);
 	}
 
+	int el_control::look_state() const
+	{
+		return (checked() || is_mixed() ? 1 : 0) | (disabled() ? 2 : 0) | (type() == "radio" ? 4 : 0);
+	}
+
+	void el_control::style_checkable()
+	{
+		const int state = look_state();
+		const bool on = state & 1;
+		const bool off = state & 2;
+		const bool radio = state & 4;
+
+		// this element, this copy and the style cache: a style of its own would be kept for nothing
+		const document::ptr doc = get_document();
+		const std::shared_ptr<css_properties> from = css_shared();
+		const bool shared = doc && doc->style_cache_on() && from.use_count() > 2;
+		if(shared)
+		{
+			if(const auto made = doc->find_checkable_style(from.get(), state))
+			{
+				m_css.share(made);
+				return;
+			}
+		}
+
+		web_color accent = css().get_accent_color();
+		if(accent.alpha == 0) accent = web_color(0x00, 0x75, 0xff);
+
+		web_color edge =
+			off ? (on ? web_color(0xa0, 0xc4, 0xff) : web_color(0xc0, 0xc0, 0xc0)) : (on ? accent : web_color(0x76, 0x76, 0x76));
+		web_color fill =
+			off ? (on ? web_color(0xa0, 0xc4, 0xff) : web_color(0xf5, 0xf5, 0xf5)) : (on ? accent : web_color(0xff, 0xff, 0xff));
+
+		css_borders borders = css().get_borders();
+		for(css_border* side : {&borders.left, &borders.top, &borders.right, &borders.bottom})
+		{
+			side->width = css_length(1, css_units_px);
+			side->style = border_style_solid;
+			side->color = edge;
+		}
+
+		css_length radius = radio ? css_length(50, css_units_percentage) : css_length(2, css_units_px);
+		borders.radius.top_left_x = borders.radius.top_left_y = radius;
+		borders.radius.top_right_x = borders.radius.top_right_y = radius;
+		borders.radius.bottom_right_x = borders.radius.bottom_right_y = radius;
+		borders.radius.bottom_left_x = borders.radius.bottom_left_y = radius;
+		css_w().set_borders(borders);
+
+		background bg = css().get_bg();
+		bg.m_color = fill;
+		bg.m_image.clear();
+		css_w().set_bg(bg);
+
+		css_margins padding;
+		padding.left = padding.right = padding.top = padding.bottom = css_length(0, css_units_px);
+		css_w().set_padding(padding);
+
+		if(shared) doc->keep_checkable_style(from, state, css_shared());
+	}
+
 	void el_control::compute_styles(bool recursive)
 	{
 		html_tag::compute_styles(recursive);
@@ -940,43 +1106,7 @@ namespace yurba::html
 
 		if(is_text_field() && css().get_overflow() == overflow_visible) css_w().clip_text_field(m_tag == _textarea_);
 
-		// appearance: auto ignores author background, border and padding
-		if(is_checkable() && css().get_appearance() != appearance_none)
-		{
-			bool on = checked() || is_mixed();
-			bool off = disabled();
-			web_color accent = css().get_accent_color();
-			if(accent.alpha == 0) accent = web_color(0x00, 0x75, 0xff);
-
-			web_color edge =
-				off ? (on ? web_color(0xa0, 0xc4, 0xff) : web_color(0xc0, 0xc0, 0xc0)) : (on ? accent : web_color(0x76, 0x76, 0x76));
-			web_color fill =
-				off ? (on ? web_color(0xa0, 0xc4, 0xff) : web_color(0xf5, 0xf5, 0xf5)) : (on ? accent : web_color(0xff, 0xff, 0xff));
-
-			css_borders borders = css().get_borders();
-			for(css_border* side : {&borders.left, &borders.top, &borders.right, &borders.bottom})
-			{
-				side->width = css_length(1, css_units_px);
-				side->style = border_style_solid;
-				side->color = edge;
-			}
-
-			css_length radius = type() == "radio" ? css_length(50, css_units_percentage) : css_length(2, css_units_px);
-			borders.radius.top_left_x = borders.radius.top_left_y = radius;
-			borders.radius.top_right_x = borders.radius.top_right_y = radius;
-			borders.radius.bottom_right_x = borders.radius.bottom_right_y = radius;
-			borders.radius.bottom_left_x = borders.radius.bottom_left_y = radius;
-			css_w().set_borders(borders);
-
-			background bg = css().get_bg();
-			bg.m_color = fill;
-			bg.m_image.clear();
-			css_w().set_bg(bg);
-
-			css_margins padding;
-			padding.left = padding.right = padding.top = padding.bottom = css_length(0, css_units_px);
-			css_w().set_padding(padding);
-		}
+		if(is_checkable() && css().get_appearance() != appearance_none) style_checkable();
 
 		if(is_select())
 		{

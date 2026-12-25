@@ -13,6 +13,10 @@
 
 namespace yurba::html
 {
+	// the lines drawn before the glyphs, and after them
+	static constexpr int under_text = text_decoration_line_underline | text_decoration_line_overline;
+	static constexpr int over_text = text_decoration_line_line_through;
+
 	// Draws a text item with the page selection and the find marks on it. The selection is painted as Chrome does: its
 	// background the height of the line under the selected text, that text in the selection colour, and a space's width more
 	// where a selected line ends. Vertical text keeps the overlay of document::draw_text_highlights.
@@ -31,6 +35,7 @@ namespace yurba::html
 					bool shown;
 					bool last; // nothing of this item follows it on the line
 					const std::shared_ptr<render_item>& placed;
+					text_span span;
 			};
 
 			// each a background and a text colour
@@ -84,6 +89,26 @@ namespace yurba::html
 			void draw_pieces(const render_text& line, pixel_t x, pixel_t y);
 	};
 
+	// The lines, shadows and long glyphs of a text are drawn past its box, and its selection is as high as the line.
+	// box: ri's or that of a part of it, in drawing coordinates.
+	static bool text_in_clip(render_item& ri, const position& box, const position* clip)
+	{
+		if(box.does_intersect(clip)) return true;
+
+		position ink = ri.text_ink(box);
+		if(ink.does_intersect(clip)) return true;
+
+		pixel_t top;
+		pixel_t bottom;
+		if(!ri.src_el()->get_document()->has_selection() || !el_text::line_extent(&ri, top, bottom)) return false;
+
+		const position doc_box = ri.placement_of(ri.pos());
+		const pixel_t up = std::max(doc_box.top() - top, 0_px);
+		const pixel_t down = std::max(bottom - doc_box.bottom(), 0_px);
+		ink = position(box.x, box.y - up, box.width + box.height, box.height + up + down);
+		return ink.does_intersect(clip);
+	}
+
 	bool el_text::marked_text::find_color()
 	{
 		color = el_parent->css().get_color();
@@ -97,7 +122,7 @@ namespace yurba::html
 			if(!fill.is_current_color) color = fill;
 
 			// text with no fill may still have its outline drawn
-			if(color.alpha == 0 && el_parent->css().get_text_stroke_width().val() <= 0)
+			if(color.alpha == 0 && el_parent->css().get_text_stroke_width().val() <= 0 && !el_parent->css().get_text_decorations())
 			{
 				if(!doc->has_selection()) return false;
 				invisible = true;
@@ -256,7 +281,7 @@ namespace yurba::html
 		if(parts.size() == 1)
 		{
 			if(parts[0].drawn)
-				self.draw_placed(hdc, u.text, font, parts[0].text, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css());
+				self.draw_placed(hdc, u.text, font, parts[0].text, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css(), u.span);
 			return;
 		}
 
@@ -273,7 +298,7 @@ namespace yurba::html
 			const pixel_t right = i + 1 == parts.size() ? u.pos.right() + far : u.pos.x + x_at(u, parts[i].b);
 
 			container->set_clip(position(left, ctop, right - left, cht), border_radiuses());
-			self.draw_placed(hdc, u.text, font, parts[i].text, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css());
+			self.draw_placed(hdc, u.text, font, parts[i].text, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css(), u.span);
 			container->del_clip();
 		}
 	}
@@ -285,7 +310,7 @@ namespace yurba::html
 		if(marks.empty())
 		{
 			if(u.shown && !invisible && pass != 1)
-				self.draw_placed(hdc, u.text, font, color, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css());
+				self.draw_placed(hdc, u.text, font, color, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css(), u.span);
 			return;
 		}
 
@@ -308,11 +333,36 @@ namespace yurba::html
 		pixel_t unused;
 		const bool ellipsis = self.get_ellipsis_limit(position(), position(), unused);
 
+		const text_decorations& decorations = el_parent->css().get_text_decorations();
+		const bool draw_spaces = self.m_draw_spaces || decorations;
+		const bool pattern = has_line_pattern(decorations);
+
+		auto drawn_at = [&](const text_line_piece& p)
+		{
+			position at = line.line_piece_pos(p);
+			at.x += x;
+			at.y += y;
+			at.round();
+			return at;
+		};
+
 		const text_line_piece* last_piece = nullptr;
+		text_span whole{};
 		for(const auto& p : *pieces)
 		{
-			if(!p.skip) last_piece = &p;
+			if(p.skip) continue;
+
+			if(pattern)
+			{
+				const position at = drawn_at(p);
+				whole.left = last_piece ? std::min(whole.left, at.left()) : at.left();
+				whole.right = last_piece ? std::max(whole.right, at.right()) : at.right();
+			}
+			last_piece = &p;
 		}
+
+		// the text may have more boxes on the line: one per height
+		if(pattern && last_piece) whole = self.span_on_line(line, position(whole.left, 0_px, whole.right - whole.left, 0_px), x);
 
 		for(pass = selected || finds ? 1 : 0; pass <= 2; pass++)
 		{
@@ -321,18 +371,18 @@ namespace yurba::html
 				if(p.skip) continue;
 
 				const bool white = p.kind != render_text::piece_word && collapsible;
-				if(white && !self.m_draw_spaces && !selected && !finds) continue;
+				if(white && !draw_spaces && !selected && !finds) continue;
 
 				const position at = line.line_piece_pos(p);
-				position ppos = at;
-				ppos.x += x;
-				ppos.y += y;
-				ppos.round();
-				if(!ppos.does_intersect(clip)) continue;
+				const position ppos = drawn_at(p);
+				if(!text_in_clip(*ri, ppos, clip)) continue;
+
+				text_span span = pattern ? whole : text_span{ppos.left(), ppos.right()};
+				span.cut_y = at.y + y - ppos.y;
 
 				const position doc_at = ri->placement_of(at);
-				draw_unit({self.line_piece_text(p), ppos, doc_at, ellipsis ? doc_at : at, p.begin, p.end, white,
-				           !white || self.m_draw_spaces, &p == last_piece, nullptr});
+				draw_unit({self.line_piece_text(p), ppos, doc_at, ellipsis ? doc_at : at, p.begin, p.end, white, !white || draw_spaces,
+				           &p == last_piece, nullptr, span});
 			}
 
 			if(pass == 0) break;
@@ -345,7 +395,13 @@ namespace yurba::html
 		const auto* pieces = line ? line->line_pieces() : nullptr;
 
 		// a space between words isn't drawn, but its selection is
-		const bool bare_space = !pieces && ri->is_white_space() && !m_draw_spaces;
+		bool bare_space = !pieces && ri->is_white_space() && !m_draw_spaces;
+		if(bare_space)
+		{
+			const element::ptr around = parent();
+			bare_space = !around || !around->css().get_text_decorations();
+		}
+
 		if((bare_space && !get_document()->has_selection() && !get_document()->find_marks(this)) || ri->m_clamp_hidden)
 		{
 			return;
@@ -354,6 +410,7 @@ namespace yurba::html
 		position pos = ri->pos();
 		pos.x += x;
 		pos.y += y;
+		const pixel_t exact_y = pos.y;
 
 		if(pieces)
 		{
@@ -363,12 +420,12 @@ namespace yurba::html
 			box.y -= 1_px;
 			box.width += 2_px;
 			box.height += 2_px;
-			if(!box.does_intersect(clip)) return;
+			if(!text_in_clip(*ri, box, clip)) return;
 		}
 		else
 		{
 			pos.round();
-			if(!pos.does_intersect(clip)) return;
+			if(!text_in_clip(*ri, pos, clip)) return;
 		}
 
 		element::ptr el_parent = parent();
@@ -411,58 +468,82 @@ namespace yurba::html
 
 		if(end == SIZE_MAX) end = begin + text.size();
 
-		marked.draw_unit({text, pos, ri->get_placement(), ri->get_placement(), begin, end, ri->is_white_space(), !bare_space, true, ri});
+		text_span span =
+			has_line_pattern(el_parent->css().get_text_decorations()) ? span_on_line(*ri, pos, x) : text_span{pos.left(), pos.right()};
+		span.cut_y = exact_y - pos.y;
+		marked.draw_unit(
+			{text, pos, ri->get_placement(), ri->get_placement(), begin, end, ri->is_white_space(), !bare_space, true, ri, span});
 	}
+
+	namespace
+	{
+		// the line a text item is on; base: its inline context's top
+		const line_box* line_of(const render_item* ri, pixel_t& base)
+		{
+			if(!ri) return nullptr;
+
+			std::shared_ptr<render_item> p = ri->parent();
+			while(p && dynamic_cast<render_item_inline*>(p.get()))
+				p = p->parent();
+
+			auto* ic = p ? dynamic_cast<render_item_inline_context*>(p.get()) : nullptr;
+			if(!ic) return nullptr;
+
+			const position at = ri->get_placement();
+			base = ic->get_placement().y;
+			const pixel_t mid = at.y + at.height / 2 - base;
+			const auto& lines = ic->line_boxes();
+
+			// the lines go down the page, but vertical-lr ones were mirrored: then the search falls back to a scan
+			size_t lo = 0;
+			size_t hi = lines.size();
+			while(lo < hi)
+			{
+				size_t m = (lo + hi) / 2;
+				if(lines[m]->bottom() <= mid)
+					lo = m + 1;
+				else
+					hi = m;
+			}
+
+			if(lo < lines.size() && mid >= lines[lo]->top() && mid < lines[lo]->bottom()) return lines[lo].get();
+
+			for(const auto& lb : lines)
+			{
+				if(mid >= lb->top() && mid < lb->bottom()) return lb.get();
+			}
+			return nullptr;
+		}
+	} // namespace
 
 	bool el_text::line_extent(const render_item* ri, pixel_t& top, pixel_t& bottom, bool* last)
 	{
-		if(!ri) return false;
+		pixel_t base;
+		const line_box* line = line_of(ri, base);
+		if(!line) return false;
 
-		std::shared_ptr<render_item> p = ri->parent();
-		while(p && dynamic_cast<render_item_inline*>(p.get()))
-			p = p->parent();
+		top = base + line->top();
+		bottom = base + line->bottom();
+		if(last) *last = line->get_last_text_part().get() == ri;
+		return true;
+	}
 
-		auto* ic = p ? dynamic_cast<render_item_inline_context*>(p.get()) : nullptr;
-		if(!ic) return false;
+	el_text::text_span el_text::span_on_line(const render_item& ri, const position& pos, pixel_t x) const
+	{
+		pixel_t base;
+		pixel_t left;
+		pixel_t right;
+		const line_box* line = line_of(&ri, base);
+		if(!line || !line->text_extent(this, left, right)) return {pos.left(), pos.right()};
 
-		const position at = ri->get_placement();
-		const position base = ic->get_placement();
-		const pixel_t mid = at.y + at.height / 2 - base.y;
-		const auto& lines = ic->line_boxes();
-
-		auto found = [&](const line_box& lb)
-		{
-			top = base.y + lb.top();
-			bottom = base.y + lb.bottom();
-
-			if(last) *last = lb.get_last_text_part().get() == ri;
-			return true;
-		};
-
-		// the lines go down the page, but vertical-lr ones were mirrored: then the search falls back to a scan
-		size_t lo = 0;
-		size_t hi = lines.size();
-		while(lo < hi)
-		{
-			size_t m = (lo + hi) / 2;
-			if(lines[m]->bottom() <= mid)
-				lo = m + 1;
-			else
-				hi = m;
-		}
-
-		if(lo < lines.size() && mid >= lines[lo]->top() && mid < lines[lo]->bottom()) return found(*lines[lo]);
-
-		for(const auto& lb : lines)
-		{
-			if(mid >= lb->top() && mid < lb->bottom()) return found(*lb);
-		}
-
-		return false;
+		position run(left + x, 0_px, right - left, 0_px);
+		run.round();
+		return {std::min(run.left(), pos.left()), std::max(run.right(), pos.right())};
 	}
 
 	void el_text::draw_placed(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-	                          const position& doc_pos, bool white, const std::shared_ptr<render_item>& ri, const css_properties& css) const
+	                          const position& doc_pos, bool white, const std::shared_ptr<render_item>& ri, const css_properties& css,
+	                          const text_span& span) const
 	{
 		pixel_t limit;
 		if(get_ellipsis_limit(doc_pos, pos, limit))
@@ -477,7 +558,7 @@ namespace yurba::html
 			{
 				if(!white)
 				{
-					draw_with_ellipsis(hdc, text, font, color, pos, limit, css);
+					draw_with_ellipsis(hdc, text, font, color, pos, limit, css, span);
 				}
 				return;
 			}
@@ -494,23 +575,23 @@ namespace yurba::html
 
 				if(pos.right() + ew <= line_right + 1_px)
 				{
-					draw_text_run(hdc, text, font, color, pos, css);
+					draw_text_run(hdc, text, font, color, pos, css, span);
 
 					position epos = pos;
 					epos.x = pos.right();
 					epos.width = ew;
-					draw_text_run(hdc, ellipsis, font, color, epos, css);
+					draw_text_run(hdc, ellipsis, font, color, epos, css, {epos.left(), epos.right(), span.cut_y});
 				}
 				else
 				{
-					draw_with_ellipsis(hdc, text, font, color, pos, line_right, css);
+					draw_with_ellipsis(hdc, text, font, color, pos, line_right, css, span);
 				}
 
 				return;
 			}
 		}
 
-		draw_text_run(hdc, text, font, color, pos, css);
+		draw_text_run(hdc, text, font, color, pos, css, span);
 	}
 
 	// in drawing coordinates
@@ -653,10 +734,23 @@ namespace yurba::html
 	}
 
 	// the last shadow first, so the first is on top; blur sigma is half the radius
-	static void draw_text_shadows(document_container* container, uint_ptr hdc, const std::string& text, uint_ptr font, const position& pos,
-	                              const css_properties& css, const void* owner)
+	void el_text::draw_shadows(uint_ptr hdc, const std::string& text, uint_ptr font, const position& pos, const css_properties& css,
+	                           const text_span& span) const
 	{
 		const auto& shadows = css.get_text_shadows();
+		if(shadows.empty()) return;
+
+		auto* container = get_document()->container();
+		const text_decorations& decorations = css.get_text_decorations();
+
+		auto draw_one = [&](uint_ptr to, const css_text_shadow& shadow, const position& at)
+		{
+			const text_span moved{span.left + at.x - pos.x, span.right + at.x - pos.x, span.cut_y};
+			if(decorations) draw_decorations(to, under_text, shadow.color, true, at, css, moved);
+			container->draw_text(to, text.c_str(), font, shadow.color, at);
+			if(decorations) draw_decorations(to, over_text, shadow.color, true, at, css, moved);
+		};
+
 		for(auto it = shadows.rbegin(); it != shadows.rend(); ++it)
 		{
 			position shifted = pos;
@@ -666,7 +760,7 @@ namespace yurba::html
 			pixel_t blur = it->blur.calc_percent(0_px);
 			if(blur <= 0_px)
 			{
-				container->draw_text(hdc, text.c_str(), font, it->color, shifted);
+				draw_one(hdc, *it, shifted);
 				continue;
 			}
 
@@ -680,6 +774,12 @@ namespace yurba::html
 			bounds.y -= blur * 3_px;
 			bounds.width += blur * 6_px;
 			bounds.height += blur * 6_px;
+			if(decorations)
+			{
+				const pixel_t reach = text_decorations_reach(decorations);
+				bounds.y -= reach;
+				bounds.height += reach * 2_px;
+			}
 
 			// The shadow is the text, font, colour and blur and nothing else, so the container may keep it: the time
 			// over YouTube's player was blurred again on every repaint of the controls. The key only spreads the
@@ -698,15 +798,24 @@ namespace yurba::html
 			memcpy(&bb, &fb, sizeof(bb));
 			mix(bb);
 
+			if(decorations)
+			{
+				mix(text_decorations_print(decorations));
+				for(pixel_t v : {pos.width, span.left - pos.x, span.right - pos.x, span.cut_y})
+				{
+					const float place = v.value();
+					uint32_t bits = 0;
+					memcpy(&bits, &place, sizeof(bits));
+					mix(bits);
+				}
+			}
+
 			if(!version) version = 1;
 
-			const void* key = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(owner) ^ (version & 0xfff0));
+			const void* key = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(this) ^ (version & 0xfff0));
 			filter_draw draw = filter_draw_clip;
 			uint_ptr layer = container->push_filter(hdc, filter, bounds, key, version, draw);
-			if(draw != filter_draw_none)
-			{
-				container->draw_text(layer, text.c_str(), font, it->color, shifted);
-			}
+			if(draw != filter_draw_none) draw_one(layer, *it, shifted);
 			container->pop_filter(hdc, layer);
 		}
 	}
@@ -731,17 +840,50 @@ namespace yurba::html
 		return color;
 	}
 
+	void el_text::draw_decorations(uint_ptr hdc, int lines, web_color color, bool whole, const position& pos, const css_properties& css,
+	                               const text_span& span) const
+	{
+		const document::ptr doc = get_document();
+		const font_metrics& fm = css.get_font_metrics();
+
+		decorated_box box;
+		box.left = pos.left().value();
+		box.right = pos.right().value();
+		box.top = (pos.top() + fm.content_inset_top).value();
+		box.baseline = (pos.bottom() - fm.descent).value();
+		box.baseline_cut = span.cut_y.value();
+		box.run_left = span.left.value();
+		box.run_right = span.right.value();
+		box.dpr = device_pixel_ratio();
+
+		const bool economy = doc->print_economy() && css.get_print_color_adjust() != print_color_adjust_exact;
+		const bool stroked = css.get_text_stroke_width().val() > 0;
+
+		draw_text_decorations(*doc->container(), hdc, *css.get_text_decorations(), lines, box,
+		                      [&](const text_decoration& decoration)
+		                      {
+								  if(whole) return color;
+								  // color may be the selection's
+								  if(decoration.color.is_current_color) return stroked ? css.current_decoration_color() : color;
+								  return economy ? print_economy_color(decoration.color) : decoration.color;
+							  });
+	}
+
 	void el_text::draw_text_run(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-	                            const css_properties& css) const
+	                            const css_properties& css, const text_span& span) const
 	{
 		auto* container = get_document()->container();
 
-		if(!get_document()->text_mask_mode()) draw_text_shadows(container, hdc, text, font, pos, css, this);
+		const bool mask = get_document()->text_mask_mode();
+		if(!mask) draw_shadows(hdc, text, font, pos, css, span);
 
 		if(get_document()->print_economy() && css.get_print_color_adjust() != print_color_adjust_exact)
 		{
 			color = print_economy_color(color);
 		}
+
+		const bool decorated = css.get_text_decorations() != nullptr;
+		if(decorated) draw_decorations(hdc, under_text, color, mask, pos, css, span);
 
 		if(css.vertical_direction() > 0 && css.get_writing_mode() != writing_mode_sideways_rl &&
 		   css.get_text_orientation() < text_orientation_sideways)
@@ -754,13 +896,17 @@ namespace yurba::html
 				turned = ri && ri->vertical_flow() != 0;
 			}
 
-			if(turned && draw_vertical_text(container, hdc, text, font, color, pos, css)) return;
+			if(turned && draw_vertical_text(container, hdc, text, font, color, pos, css))
+			{
+				if(decorated) draw_decorations(hdc, over_text, color, mask, pos, css, span);
+				return;
+			}
 		}
 
 		if(color.alpha != 0) container->draw_text(hdc, text.c_str(), font, color, pos);
 
 		const css_length& stroke = css.get_text_stroke_width();
-		if(!stroke.is_predefined() && stroke.val() > 0 && !get_document()->text_mask_mode())
+		if(!stroke.is_predefined() && stroke.val() > 0 && !mask)
 		{
 			web_color line = css.get_text_stroke_color();
 			if(line.is_current_color) line = css.get_color();
@@ -768,10 +914,12 @@ namespace yurba::html
 
 			if(line.alpha != 0 && width > 0_px) container->draw_text_stroke(hdc, text.c_str(), font, line, width, pos);
 		}
+
+		if(decorated) draw_decorations(hdc, over_text, color, mask, pos, css, span);
 	}
 
 	void el_text::draw_with_ellipsis(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-	                                 pixel_t limit, const css_properties& css) const
+	                                 pixel_t limit, const css_properties& css, const text_span& span) const
 	{
 		auto* container = get_document()->container();
 		const std::string ellipsis = "\xE2\x80\xA6"; // U+2026
@@ -800,6 +948,8 @@ namespace yurba::html
 
 		std::string truncated = (lo ? text.substr(0, boundaries[lo - 1]) : std::string()) + ellipsis;
 
-		draw_text_run(hdc, truncated, font, color, pos, css);
+		position shown = pos;
+		if(css.get_text_decorations()) shown.width = container->text_width(truncated.c_str(), font);
+		draw_text_run(hdc, truncated, font, color, shown, css, span);
 	}
 } // namespace yurba::html

@@ -1,7 +1,10 @@
 #include "render_inline_context.h"
 #include "document.h"
 #include "inline_context_internal.h"
+#include "text_check.h"
+#include "text_flow.h"
 #include "el_text.h"
+#include "line_box_internal.h"
 #include "render_inline.h"
 
 namespace yurba::html
@@ -56,6 +59,17 @@ namespace yurba::html
 				void add_float(const std::shared_ptr<render_item>& el);
 				void add_atomic(const std::shared_ptr<render_item>& el);
 				void add_space(const std::shared_ptr<render_item>& el);
+
+				struct space_widths
+				{
+						pixel_t on_line; // on the only line
+						pixel_t in_run;  // with a line break at every opportunity
+				};
+
+				space_widths tab_widths(const el_text& text, bool breaks) const;
+				// false: collapsed
+				bool add_space(bool white, bool breaks, white_space ws, const space_widths& width);
+				void add_flow(const text_flow& flow);
 				void add_word(const std::shared_ptr<render_item>& el);
 				void finish();
 		};
@@ -225,12 +239,35 @@ namespace yurba::html
 			const white_space ws = src->css().get_white_space();
 
 			size sz;
-			if(auto* t = dynamic_cast<el_text*>(src.get()))
+			auto* t = dynamic_cast<el_text*>(src.get());
+			if(t)
 				t->piece_size(el, sz);
 			else
 				src->get_content_size(sz, 0_px);
 
-			if(el->is_white_space())
+			const bool breaks = breaks_after_itself(el);
+			space_widths width{sz.width, sz.width};
+			if(t && !el->is_white_space() && el->as_text() && el->as_text()->m_piece == render_text::piece_tab)
+				width = tab_widths(*t, breaks);
+
+			if(add_space(el->is_white_space(), breaks, ws, width)) prev_word.reset();
+		}
+
+		inline_measurer::space_widths inline_measurer::tab_widths(const el_text& text, bool breaks) const
+		{
+			return {text.tab_width(line + pending_space), text.tab_width(breaks && break_before ? 0_px : run)};
+		}
+
+		bool inline_measurer::add_space(bool white, bool breaks, white_space ws, const space_widths& width)
+		{
+			if(breaks)
+			{
+				add(width.on_line, width.in_run, break_before);
+				break_before = space_break = true;
+				return true;
+			}
+
+			if(white)
 			{
 				// a wrapping space after a non-wrapping one still breaks
 				if(!line_content || edges_only || after_space)
@@ -243,11 +280,11 @@ namespace yurba::html
 						pending_run = 0_px;
 					}
 
-					return;
+					return false;
 				}
 
 				after_space = true;
-				pending_space += sz.width;
+				pending_space += width.on_line;
 				nowrap_space = !wraps(ws);
 
 				if(wraps(ws))
@@ -257,13 +294,13 @@ namespace yurba::html
 				}
 				else
 				{
-					pending_run += sz.width;
+					pending_run += width.in_run;
 					break_before = false;
 				}
 			}
 			else
 			{
-				line += pending_space + sz.width;
+				line += pending_space + width.on_line;
 				pending_space = 0_px;
 				line_content = true;
 				edges_only = false;
@@ -271,11 +308,11 @@ namespace yurba::html
 				// spaces at a line start don't break
 				if(ws == white_space_pre || !nonspace)
 				{
-					run += sz.width;
+					run += width.in_run;
 					if(ws == white_space_pre)
 						min_w = std::max(min_w, run);
 					else
-						lead_hang += sz.width;
+						lead_hang += width.in_run;
 
 					break_before = false;
 				}
@@ -288,7 +325,45 @@ namespace yurba::html
 				nowrap_space = ws == white_space_pre;
 			}
 
-			prev_word.reset();
+			return true;
+		}
+
+		// as item() for each box
+		void inline_measurer::add_flow(const text_flow& flow)
+		{
+			size_t prev = text_flow::none;
+			size_t before = text_flow::none;
+
+			for(size_t i = 0; i < flow.tokens.size(); i++)
+			{
+				const auto& t = flow.tokens[i];
+				switch(t.type)
+				{
+				case text_flow::box_start:
+				case text_flow::box_end:
+					add_edge(flow.inlines[t.source], t.type == text_flow::box_start);
+					break;
+
+				case text_flow::line_break:
+					end_line();
+					break;
+
+				case text_flow::space:
+				{
+					const bool breaks = flow.breaks_after_itself(t);
+					const auto width = flow.is_tab(t) ? tab_widths(*flow.texts[t.source].el, breaks) : space_widths{t.width, t.width};
+					if(add_space(t.white, breaks, flow.spaces, width)) prev = text_flow::none;
+					break;
+				}
+
+				case text_flow::word:
+					add(t.width, t.width, break_before || (prev != text_flow::none && flow.wraps() && flow.break_between(prev, i, before)));
+					break_before = false;
+					before = prev;
+					prev = i;
+					break;
+				}
+			}
 		}
 
 		void inline_measurer::add_word(const std::shared_ptr<render_item>& el)
@@ -430,9 +505,12 @@ namespace yurba::html
 	void render_item_inline_context::compute_intrinsic(const containing_block_context& cb, formatting_context* fmt_ctx,
 	                                                   pixel_t& min_content, pixel_t& max_content, pixel_t& content_min)
 	{
-		split_for_layout();
+		text_flow flow;
+		const bool vertical = css().get_writing_mode() != writing_mode_horizontal_tb || vertical_flow() != 0 || fx().m_in_vertical;
+		const bool flows = !vertical && text_flow::enabled() && !intrinsic_trace() && flow.collect(shared_from_this());
+		if(!flows) split_for_layout();
 
-		if(css().get_writing_mode() != writing_mode_horizontal_tb || vertical_flow() != 0 || fx().m_in_vertical)
+		if(vertical)
 		{
 			render_item::compute_intrinsic(cb, fmt_ctx, min_content, max_content, content_min);
 			return;
@@ -477,15 +555,31 @@ namespace yurba::html
 		}
 
 		inline_measurer m{inner, fmt_ctx, trace};
-		m.add_indent(css().get_text_indent());
+		const bool indented = has_first_line();
+		if(indented) m.add_indent(css().get_text_indent());
 
 		go_inside_inline go_inside;
 		inline_or_positioned_selector select;
 		elements_iterator iter(true, &go_inside, &select);
 
-		iter.process(shared_from_this(), [&](const std::shared_ptr<render_item>& el, iterator_item_type type) { m.item(el, type); });
+		if(flows)
+			m.add_flow(flow);
+		else
+			iter.process(shared_from_this(), [&](const std::shared_ptr<render_item>& el, iterator_item_type type) { m.item(el, type); });
 
 		m.finish();
+
+		if(flows && text_check::on())
+		{
+			split_for_layout();
+			inline_measurer words{inner, fmt_ctx, false};
+			if(indented) words.add_indent(css().get_text_indent());
+			iter.process(shared_from_this(),
+			             [&](const std::shared_ptr<render_item>& el, iterator_item_type type) { words.item(el, type); });
+
+			words.finish();
+			text_check::compare_widths(*src_el(), words.min_w, words.max_w, m.min_w, m.max_w);
+		}
 
 		finish_intrinsic(m.min_w, m.max_w, min_content, max_content, content_min);
 	}

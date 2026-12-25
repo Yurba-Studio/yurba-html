@@ -1,10 +1,17 @@
+#include <cstring>
 #include <set>
+#include "attr_key.h"
 #include "document.h"
+#include "document_container.h"
+#include "el_control.h"
+#include "el_image.h"
+#include "el_media.h"
 #include "html_tag.h"
 #include "render_item.h"
 #include "stylesheet.h"
 #include "types.h"
 #include "document_internal.h"
+#include "html_tag_internal.h"
 
 namespace yurba::html
 {
@@ -74,6 +81,93 @@ namespace yurba::html
 			return false;
 		}
 
+		// compounds that match by the place among the siblings, and those that hold one
+		bool collect_edges(css_compound_ref c, std::vector<css_compound_ref>& out)
+		{
+			bool found = false;
+			for(const auto& a : c.attrs())
+			{
+				if(a.type == select_pseudo_class && is_one_of(a.name, _first_child_, _last_child_, _only_child_)) found = true;
+
+				for(const auto& sub : a.selector_list())
+				{
+					for(css_compound_ref s = sub->chain(); s; s = s.left())
+						found |= collect_edges(s, out);
+				}
+			}
+
+			if(found) out.push_back(c);
+			return found;
+		}
+
+		// asks for more than names, attributes and what they say: a state, a place, the content
+		bool reads_state(const css_compound_ref& c)
+		{
+			if(c.has_left() && (c.combinator() == combinator_adjacent_sibling || c.combinator() == combinator_general_sibling)) return true;
+
+			for(const auto& a : c.attrs())
+			{
+				if(a.type == select_pseudo_class && !is_one_of(a.name, _root_, _host_, _is_, _where_, _not_, _link_, _any_link_))
+					return true;
+
+				for(const auto& sub : a.selector_list())
+				{
+					for(css_compound_ref s = sub->chain(); s; s = s.left())
+					{
+						if(reads_state(s)) return true;
+					}
+				}
+			}
+
+			return false;
+		}
+
+		// what a selector asks of the ancestors of the element it matches
+		void collect_context(css_compound_ref c, bool subject, std::vector<css_compound_ref>& out)
+		{
+			for(; c; c = c.left())
+			{
+				if(!subject && reads_state(c)) out.push_back(c);
+
+				if(subject)
+				{
+					for(const auto& a : c.attrs())
+					{
+						for(const auto& sub : a.selector_list())
+							collect_context(sub->chain(), true, out);
+					}
+				}
+
+				subject = false;
+			}
+		}
+
+		uint64_t mix_names(uint64_t h, uint64_t v)
+		{
+			return (h ^ v) * 1099511628211ull;
+		}
+
+		// the compounds whose tag, id and classes fit
+		const std::vector<css_compound_ref>& fitting(const std::vector<css_compound_ref>& compounds,
+		                                             std::unordered_map<uint64_t, std::vector<css_compound_ref>>& known, string_id tag,
+		                                             string_id id, const id_list& classes)
+		{
+			uint64_t key = mix_names(mix_names(1469598103934665603ull, static_cast<uint64_t>(tag)), static_cast<uint64_t>(id));
+			for(string_id c : classes)
+				key = mix_names(key, static_cast<uint64_t>(c));
+
+			auto [it, fresh] = known.try_emplace(key);
+			if(fresh)
+			{
+				for(const auto& c : compounds)
+				{
+					if(compound_can_match(c.right(), tag, id, classes)) it->second.push_back(c);
+				}
+			}
+
+			return it->second;
+		}
+
 		void collect_selector_attrs(const css_element_selector& c, std::set<std::string>& out)
 		{
 			for(const auto& a : c.m_attrs)
@@ -96,7 +190,9 @@ namespace yurba::html
 
 		m_share_cache_key = key;
 		m_sibling_sensitive.clear();
-		m_share_sources.clear();
+		m_edge_matches.clear();
+		m_context_matches.clear();
+		clear_share_sources();
 
 		// added author selectors only add attributes, so no full rescan per insert; a removal or a UA/user sheet
 		// change starts over
@@ -109,6 +205,8 @@ namespace yurba::html
 			m_selector_attrs.clear();
 			m_selector_attrs.insert("");
 			m_positional_selectors.clear();
+			m_edge_compounds.clear();
+			m_context_compounds.clear();
 		}
 
 		for(const css* sheet : {&m_master_css, &m_styles, &m_user_css})
@@ -134,6 +232,12 @@ namespace yurba::html
 				}
 
 				if(positional) m_positional_selectors.push_back(sel.get());
+
+				for(css_compound_ref s = sel->chain(); s; s = s.left())
+					collect_edges(s, m_edge_compounds);
+
+				// the compound of ::part() is the host's, above the element
+				collect_context(sel->chain(), !sel->m_cross_scope, m_context_compounds);
 			}
 		}
 	}
@@ -245,6 +349,14 @@ namespace yurba::html
 		return sensitive;
 	}
 
+	// Can a custom element's styles depend on this attribute's value without a selector or attr() naming it?
+	static bool styles_read_value(const std::string& name)
+	{
+		static const std::set<std::string, std::less<>> names{"class",    "id",     "style", "dir",  "lang",
+		                                                      "xml:lang", "hidden", "slot",  "part", "exportparts"};
+		return attr_key::encoded(name) || names.contains(name);
+	}
+
 	// what the subtree's styles depend on besides the ancestors
 	void document::shape_signature(const element::ptr& el, std::string& out) const
 	{
@@ -264,11 +376,26 @@ namespace yurba::html
 			return;
 		}
 
+		// a slotted child and the slot's fallback have different rules, and so has a light child no slot took
+		if(el->is_slotted())
+			out += 's';
+		else if(el->unslotted())
+			out += 'u';
+
 		const std::type_info* type = &typeid(*el);
 		out += '(';
 		out.append(reinterpret_cast<const char*>(&type), sizeof(type));
 		out += el->get_tagName();
 
+		// the rules of its shadow tree: its group, or the tree itself when it has selectors of its own
+		if(const int scope = el->shadow_scope())
+		{
+			const int group = scope_class(scope);
+			out += '#';
+			out += std::to_string(group != scope || m_direct_scopes.contains(scope) ? group : 0);
+		}
+
+		const bool custom = strchr(el->get_tagName(), '-') != nullptr;
 		for(const auto& [name, value] : tag->m_attrs)
 		{
 			bool skip = (name.starts_with("data-") || name.starts_with("aria-") || (name.size() > 2 && name[0] == 'o' && name[1] == 'n')) &&
@@ -277,6 +404,13 @@ namespace yurba::html
 
 			out += ' ';
 			out += name;
+
+			// <my-row text="...">: that it's there is enough
+			if(custom && !styles_read_value(name) && m_selector_attrs.find(name) == m_selector_attrs.end() &&
+			   !m_content_attrs.contains(_id(name)))
+			{
+				continue;
+			}
 
 			// only emptiness of a field's value matters (:placeholder-shown)
 			if(name == "value" && (tag->tag() == _input_ || tag->tag() == _textarea_) &&
@@ -297,11 +431,42 @@ namespace yurba::html
 			out += _s(pc);
 		}
 
+		if(tag->tag() == _option_ && tag->checked()) out += 'c';
+
+		// a new field has no inner box yet, the one it is compared with has
+		const auto* field = is_one_of(tag->tag(), _input_, _select_, _textarea_) ? dynamic_cast<const el_control*>(tag) : nullptr;
+		if(field)
+		{
+			// a slider's parts are sized by its value
+			out += '~';
+			out += field->is_range() ? field->value() : field->value().empty() ? "0" : "1";
+			if(field->checked()) out += 'c';
+		}
+
 		out += '{';
 		for(const auto& child : el->children())
+		{
+			// nor does the text of a <textarea> matter
+			if(field && (child->is_text() || is_one_of(child->tag(), __tag_field_text_, __tag_select_arrow_))) continue;
+
 			shape_signature(child, out);
+		}
 
 		out += "})";
+	}
+
+	// what compute_styles() starts besides the styles: an element that takes ready ones needs it as well (load events)
+	static void start_loads(html_tag* tag)
+	{
+		if(tag->tag() == _img_)
+		{
+			if(auto img = dynamic_cast<el_image*>(tag)) img->request_image();
+		}
+		else if(tag->tag() == _video_)
+		{
+			auto media = dynamic_cast<el_media*>(tag);
+			if(media && !media->poster().empty()) tag->get_document()->container()->load_image(media->poster().c_str(), nullptr, true);
+		}
 	}
 
 	// false if the shapes differ
@@ -318,6 +483,7 @@ namespace yurba::html
 		}
 
 		d->share_styles_from(*s);
+		start_loads(d);
 		d->share_pseudo_elements_from(*s, [this](const element::ptr& e) { apply_styles(e); });
 
 		auto si = s->children().begin();
@@ -376,20 +542,282 @@ namespace yurba::html
 		return nullptr;
 	}
 
+	struct document::share_template
+	{
+			std::weak_ptr<element> parent;
+			std::vector<html_tag::kept_styles> styles;
+	};
+
+	std::shared_ptr<const document::share_template> document::make_share_template(const element::ptr& root) const
+	{
+		static const bool off = getenv("YURBA_HTML_NO_SHARE_TEMPLATES") != nullptr;
+		if(off) return nullptr;
+
+		auto made = std::make_shared<share_template>();
+		made->parent = root->parent();
+
+		std::vector<const element*> stack{root.get()};
+		while(!stack.empty())
+		{
+			const element* el = stack.back();
+			stack.pop_back();
+
+			const html_tag* tag = el->as_html_tag();
+			if(!tag) continue;
+			if(!tag->can_share_styles() || is_one_of(tag->tag(), __tag_before_, __tag_after_, _meter_, _progress_)) return nullptr;
+
+			made->styles.push_back(tag->keep_styles());
+
+			const auto& children = el->children();
+			for(auto it = children.rbegin(); it != children.rend(); ++it)
+				stack.push_back(it->get());
+		}
+
+		return made;
+	}
+
+	// false if the trees differ
+	bool document::take_share_template(const share_template& from, size_t& next, const element::ptr& el)
+	{
+		auto tag = el->as_html_tag();
+		if(!tag)
+		{
+			el->compute_styles(false);
+			return true;
+		}
+
+		if(next >= from.styles.size() || from.styles[next].tag != tag->tag()) return false;
+
+		tag->take_styles(from.styles[next++], *this);
+		start_loads(tag);
+
+		for(const auto& child : el->children())
+		{
+			if(!take_share_template(from, next, child)) return false;
+		}
+
+		return true;
+	}
+
+	// where rows go and all above them that can change their styles, but for what context_can_change finds
+	std::string document::share_place(const element::ptr& parent) const
+	{
+		uint64_t hash = 1469598103934665603ull;
+		const std::hash<std::string_view> text;
+		const bool reads_style = m_selector_attrs.contains("style");
+
+		for(const element* p = parent.get(); p; p = p->parent_ptr())
+		{
+			const html_tag* tag = p->as_html_tag();
+			if(!tag) continue;
+
+			hash = mix_names(hash, static_cast<uint64_t>(p->tag()));
+			hash = mix_names(hash, tag->m_style_epoch);
+
+			for(const auto& [name, value] : tag->m_attrs)
+			{
+				const std::string_view name_text = name;
+				if(name_text == "style" && !reads_style) continue;
+
+				hash = mix_names(hash, text(name_text));
+				hash = mix_names(hash, text(value));
+			}
+
+			if(const int scope = p->shadow_scope()) hash = mix_names(hash, static_cast<uint64_t>(scope_class(scope)));
+		}
+
+		char buf[128];
+		snprintf(buf, sizeof(buf), "%p/%p/%llx/%zu/", static_cast<const void*>(parent.get()), static_cast<const void*>(&parent->css()),
+		         static_cast<unsigned long long>(hash), m_registered_properties.size());
+		return buf;
+	}
+
+	// by names alone: c fits el, and what stands left of c fits el's ancestors
+	bool document::left_can_match(css_compound_ref c, const element* el)
+	{
+		for(const auto& a : c.attrs())
+		{
+			if(a.type == select_pseudo_class && a.name == _host_ && !el->shadow_scope()) return false;
+		}
+
+		if(!c.has_left()) return true;
+
+		const css_combinator combinator = c.combinator();
+		if(combinator != combinator_child && combinator != combinator_descendant) return true;
+
+		const css_compound_ref left = c.left();
+		for(const element* p = el->parent_ptr(); p; p = p->parent_ptr())
+		{
+			const html_tag* tag = p->as_html_tag();
+			if(tag && compound_can_match(left.right(), tag->tag(), tag->m_id, tag->m_classes) && left_can_match(left, p)) return true;
+			if(combinator == combinator_child) break;
+		}
+
+		return false;
+	}
+
+	// something above rows in parent can match differently with no attribute changed: styles of earlier rows don't hold
+	bool document::context_can_change(const element* parent)
+	{
+		if(m_container_queries || m_container_units) return true;
+
+		for(; parent; parent = parent->parent_ptr())
+		{
+			const html_tag* tag = parent->as_html_tag();
+			if(!tag) continue;
+
+			for(const auto& c : fitting(m_context_compounds, m_context_matches, tag->tag(), tag->m_id, tag->m_classes))
+			{
+				if(left_can_match(c, parent)) return true;
+			}
+		}
+
+		return false;
+	}
+
+	struct document::new_siblings
+	{
+			struct shape
+			{
+					element::ptr source; // with pseudo-elements: the row itself
+					std::shared_ptr<const share_template> styles;
+			};
+
+			document& doc;
+			std::unordered_map<std::string, shape> shapes; // neither: these are styled one by one
+
+			element::ptr parent;
+			std::string place;
+			std::optional<share_context> context;
+			std::optional<bool> can_change;
+			const element* first_child = nullptr;
+			const element* last_child = nullptr;
+
+			explicit new_siblings(document& d) : doc(d) {}
+
+			void enter(const element::ptr& to);
+			std::string signature(const element::ptr& el, const html_tag* tag, std::string& body);
+			void style_first(const element::ptr& el, const html_tag* tag, const std::string& sig, const std::string& body);
+			bool take(const element::ptr& el, const std::string& sig);
+	};
+
+	void document::new_siblings::enter(const element::ptr& to)
+	{
+		if(to == parent) return;
+
+		parent = to;
+		place = doc.share_place(parent);
+		context.reset();
+		can_change.reset();
+		first_child = last_child = nullptr;
+	}
+
+	std::string document::new_siblings::signature(const element::ptr& el, const html_tag* tag, std::string& body)
+	{
+		std::string sig = place;
+
+		if(!fitting(doc.m_edge_compounds, doc.m_edge_matches, tag->tag(), tag->m_id, tag->m_classes).empty())
+		{
+			auto counts = [](const element::ptr& e)
+			{
+				return e->as_html_tag() && e->tag() != __tag_before_ && e->tag() != __tag_after_;
+			};
+
+			if(!first_child)
+			{
+				const auto& all = parent->children();
+				if(auto it = std::find_if(all.begin(), all.end(), counts); it != all.end()) first_child = it->get();
+				if(auto it = std::find_if(all.rbegin(), all.rend(), counts); it != all.rend()) last_child = it->get();
+			}
+
+			sig += first_child == el.get() ? 'F' : 'f';
+			sig += last_child == el.get() ? 'L' : 'l';
+		}
+		else
+		{
+			sig += '-';
+		}
+
+		doc.shape_signature(el, body);
+		sig += body;
+		return sig;
+	}
+
+	// the first of its shape in this call: with styles kept from an earlier one, or styled in full
+	void document::new_siblings::style_first(const element::ptr& el, const html_tag* tag, const std::string& sig, const std::string& body)
+	{
+		shape& made = shapes[sig];
+
+		if(!context) doc.collect_share_context(parent, context.emplace());
+		if(doc.sibling_sensitive(el, *context))
+		{
+			doc.restyle(el);
+			return;
+		}
+
+		if(!can_change) can_change = doc.context_can_change(parent.get());
+
+		// a slotted element has a shadow tree above it too
+		const bool lasting = !*can_change && !el->is_slotted();
+		if(lasting)
+		{
+			auto it = doc.m_share_templates.find(sig);
+			if(it != doc.m_share_templates.end() && it->second->parent.lock() == parent)
+				made.styles = it->second;
+			else
+				made.source = doc.kept_share_source(sig);
+
+			if((made.styles || made.source) && take(el, sig)) return;
+		}
+
+		doc.restyle(el);
+		made = {};
+
+		const bool ok = tag->can_share_styles();
+		if(getenv("YURBA_HTML_SHARE_DEBUG")) fprintf(stderr, "share: new shape <%s> shareable %d\n", el->get_tagName(), ok ? 1 : 0);
+		if(!ok) return;
+
+		made.styles = doc.make_share_template(el);
+		if(!made.styles) made.source = el;
+		if(!lasting) return;
+
+		if(doc.m_share_sources.size() + doc.m_share_templates.size() >= 64) doc.clear_share_sources();
+
+		if(made.styles)
+			doc.m_share_templates[sig] = made.styles;
+		else
+			doc.m_share_sources[sig] = share_source{el, body, tag->m_style_epoch};
+	}
+
+	// false if it has to be styled in full
+	bool document::new_siblings::take(const element::ptr& el, const std::string& sig)
+	{
+		const shape from = shapes[sig];
+		if(!from.styles && !from.source) return false;
+
+		auto tag = el->as_html_tag();
+		el->parse_attributes();
+		tag->save_presentational_hints();
+		add_field_texts(&doc, el);
+		mark_initialized(el);
+		note_styled("shared", el, true);
+
+		size_t next = 0;
+		const bool taken = from.styles ? doc.take_share_template(*from.styles, next, el) && next == from.styles->styles.size()
+		                               : doc.share_subtree_styles(from.source, el);
+
+		static const bool check = getenv("YURBA_HTML_RESTYLE_CHECK") != nullptr;
+		if(check && taken && !t_checking_styles) t_restyled.push_back(el);
+		return taken;
+	}
+
 	void document::restyle_new_siblings(const std::vector<element::ptr>& roots)
 	{
 		style_cache_scope cache(this);
 		if(!m_finalized || !m_root) return;
 
 		update_share_cache();
-
-		// nullptr if the shape's styles can't be shared
-		std::map<std::string, element::ptr> styled;
-		element::ptr last_parent;
-		const element* first_child = nullptr;
-		const element* last_child = nullptr;
-		share_context context;
-		std::string where;
+		new_siblings rows(*this);
 
 		for(const auto& el : roots)
 		{
@@ -411,82 +839,15 @@ namespace yurba::html
 				continue;
 			}
 
-			if(parent != last_parent)
-			{
-				last_parent = parent;
-				collect_share_context(parent, context);
-
-				first_child = last_child = nullptr;
-				for(const auto& sib : parent->children())
-				{
-					if(!sib->as_html_tag()) continue;
-
-					if(!first_child) first_child = sib.get();
-					last_child = sib.get();
-				}
-
-				char buf[96];
-				auto ptag = parent->as_html_tag();
-				snprintf(buf, sizeof(buf), "%p/%p/%u/", static_cast<const void*>(parent.get()), static_cast<const void*>(&parent->css()),
-				         ptag ? ptag->m_style_epoch : 0u);
-				where = buf;
-			}
-
-			if(sibling_sensitive(el, context))
-			{
-				restyle(el);
-				continue;
-			}
+			rows.enter(parent);
 
 			std::string body;
-			shape_signature(el, body);
+			const std::string sig = rows.signature(el, tag, body);
 
-			std::string sig = where;
-			sig += first_child == el.get() ? 'F' : 'f';
-			sig += last_child == el.get() ? 'L' : 'l';
-			sig += body;
-
-			auto it = styled.find(sig);
-			if(it == styled.end())
-			{
-				if(element::ptr source = kept_share_source(sig))
-				{
-					it = styled.emplace(sig, source).first;
-				}
-				else
-				{
-					restyle(el);
-
-					bool ok = tag->can_share_styles();
-					styled[sig] = ok ? el : nullptr;
-					if(ok)
-					{
-						if(m_share_sources.size() >= 64) m_share_sources.clear();
-						m_share_sources[sig] = share_source{el, body, tag->m_style_epoch};
-					}
-
-					if(getenv("YURBA_HTML_SHARE_DEBUG"))
-						fprintf(stderr, "share: new shape <%s> shareable %d\n", el->get_tagName(), ok ? 1 : 0);
-					continue;
-				}
-			}
-
-			if(!it->second)
-			{
+			if(!rows.shapes.contains(sig))
+				rows.style_first(el, tag, sig, body);
+			else if(!rows.take(el, sig))
 				restyle(el);
-				continue;
-			}
-
-			el->parse_attributes();
-			tag->save_presentational_hints();
-			add_field_texts(this, el);
-			mark_initialized(el);
-			note_styled("shared", el, true);
-
-			if(!share_subtree_styles(it->second, el))
-			{
-				restyle(el);
-			}
 		}
 
 		m_layout_dirty = true;

@@ -509,13 +509,21 @@ namespace yurba::html
 	void document::new_rules::refresh_fonts()
 	{
 		doc.clear_style_cache();
+		doc.clear_anonymous_styles();
 		for(const auto& el : matched)
 		{
 			auto tag = el->as_html_tag();
 			if(!tag || !tag->initialized() || !tag->m_styles_computed) continue;
 
 			// in place: elements that share the style object have the same font description
-			const_cast<css_properties&>(tag->css()).refresh_font(&doc);
+			auto& css = const_cast<css_properties&>(tag->css());
+			css.refresh_font(&doc);
+			if(css.get_text_decorations())
+			{
+				const auto parent = el->parent();
+				css.refresh_text_decorations(&doc, parent ? &parent->css() : nullptr);
+			}
+
 			el->m_text_css.reset();
 
 			auto dirty = [](const std::shared_ptr<render_item>& ri)
@@ -526,6 +534,7 @@ namespace yurba::html
 			};
 
 			el->run_on_renderers(dirty);
+			refresh_anonymous_boxes(el);
 
 			for(const auto& child : el->children())
 			{

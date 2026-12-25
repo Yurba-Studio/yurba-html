@@ -508,6 +508,25 @@ namespace yurba::html
 		{"device-aspect-ratio", {_range_, _ratio_}},
 	};
 
+	static css_units own_font_units(css_units units)
+	{
+		switch(units)
+		{
+		case css_units_rem:
+			return css_units_em;
+		case css_units_rex:
+			return css_units_ex;
+		case css_units_rch:
+			return css_units_ch;
+		case css_units_rcap:
+			return css_units_cap;
+		case css_units_ric:
+			return css_units_ic;
+		default:
+			return units;
+		}
+	}
+
 	bool convert_units(const mf_info& mfi, css_token val[2], const std::shared_ptr<document>& doc)
 	{
 		switch(mfi.value_type)
@@ -529,25 +548,13 @@ namespace yurba::html
 			}
 
 			// the initial font, for the root units too: the query must not depend on the style it chooses
-			switch(length.units())
+			if(length.units() == css_units_calc)
 			{
-			case css_units_rem:
-				length.set_value(length.val(), css_units_em);
-				break;
-			case css_units_rex:
-				length.set_value(length.val(), css_units_ex);
-				break;
-			case css_units_rch:
-				length.set_value(length.val(), css_units_ch);
-				break;
-			case css_units_rcap:
-				length.set_value(length.val(), css_units_cap);
-				break;
-			case css_units_ric:
-				length.set_value(length.val(), css_units_ic);
-				break;
-			default:
-				break;
+				length.set_calc(length.calc()->map_leaves([](float v, css_units units) { return std::pair(v, own_font_units(units)); }));
+			}
+			else
+			{
+				length.set_value(length.val(), own_font_units(length.units()));
 			}
 
 			font_metrics fm;
@@ -555,7 +562,7 @@ namespace yurba::html
 			fm.x_height = fm.font_size * 0.5f;
 			fm.ch_width = fm.x_height;
 			doc->cvt_units(length, fm, 0_px);
-			val[0].n.number = length.val();
+			val[0] = css_token(NUMBER, (float) length.calc_percent(0_px), css_number_number);
 			return true;
 		}
 
@@ -781,7 +788,8 @@ namespace yurba::html
 		const css_token& b = at(tokens, index + 1);
 		const css_token& c = at(tokens, index + 2);
 
-		if(!is_one_of(a.type, NUMBER, DIMENSION, IDENT))
+		const bool math = a.type == CV_FUNCTION && calc_expr::is_math_function(a.name());
+		if(!math && !is_one_of(a.type, NUMBER, DIMENSION, IDENT))
 		{
 			return false;
 		}

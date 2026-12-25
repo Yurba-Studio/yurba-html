@@ -5,6 +5,8 @@
 #include "document_container.h"
 #include <cstring>
 #include "css_properties_internal.h"
+#include "web_color_internal.h"
+#include "css_parser.h"
 
 namespace yurba::html
 {
@@ -568,6 +570,29 @@ namespace yurba::html
 		}
 	}
 
+	css_transform css_properties::rule_transform(const document::ptr& doc) const
+	{
+		const style_xform& x = g_xform();
+		css_token_vector all = x.m_translate_tokens;
+		all.insert(all.end(), x.m_rotate_tokens.begin(), x.m_rotate_tokens.end());
+		all.insert(all.end(), x.m_scale_tokens.begin(), x.m_scale_tokens.end());
+
+		const auto& transform = x.m_transform_tokens;
+		const bool none = transform.size() == 1 && transform[0].ident() == "none";
+		if(!none) all.insert(all.end(), transform.begin(), transform.end());
+
+		css_transform ret;
+		if(all.empty() || !parse_transform(all, ret)) return {};
+
+		for(auto& fn : ret)
+		{
+			doc->cvt_units(fn.tx, g_text().m_font_metrics, 0_px);
+			doc->cvt_units(fn.ty, g_text().m_font_metrics, 0_px);
+		}
+
+		return ret;
+	}
+
 	void css_properties::compute_transform_origin(const html_tag* el, const document::ptr& doc)
 	{
 		// an animation can add a transform (read through const: the groups stay shared)
@@ -601,6 +626,20 @@ namespace yurba::html
 		m_z_index = el->get_property<css_length>(_z_index_, false, css_length::predef_value(0), offset(m_z_index));
 	}
 
+	void resolve_svg_color(std::string& text, const web_color& current, bool dark, document_container* container)
+	{
+		css_token_vector tokens = normalize(text, f_componentize | f_remove_whitespace);
+		web_color color;
+		if(tokens.size() != 1 || !parse_color(tokens[0], color, container)) return;
+
+		color = color.is_current_color ? current : color.for_scheme(dark);
+
+		char alpha[32];
+		snprintf(alpha, sizeof(alpha), "%g", color.alpha / 255.0);
+		text =
+			"rgba(" + std::to_string(color.red) + "," + std::to_string(color.green) + "," + std::to_string(color.blue) + "," + alpha + ")";
+	}
+
 	// inherited SVG paint as ";name:value" declarations for the SVG renderer
 	void css_properties::compute_svg_paint(const html_tag* el)
 	{
@@ -614,10 +653,13 @@ namespace yurba::html
 		for(string_id id : ids)
 		{
 			const property_value& value = el->get_declared_property(id);
-			if(!value.is<std::string>())
-			{
+			std::string val;
+			if(value.is<std::string>())
+				val = value.get<std::string>();
+			else if(value.is<css_token_vector>())
+				val = get_repr(value.get<css_token_vector>());
+			else
 				continue; // not set, or inherit
-			}
 
 			std::string decl = ";" + _s(id) + ":";
 
@@ -628,7 +670,12 @@ namespace yurba::html
 				g_text().m_svg_paint.erase(pos, end == std::string::npos ? std::string::npos : end - pos);
 			}
 
-			std::string val = value.get<std::string>();
+			if(val.contains('('))
+			{
+				auto doc = el->get_document();
+				resolve_svg_color(val, get_color(), is_dark_scheme(), doc ? doc->container() : nullptr);
+			}
+
 			std::string lower_val = lowcase(val);
 
 			if(lower_val == "initial" || lower_val == "unset" || lower_val == "revert" || val.empty())

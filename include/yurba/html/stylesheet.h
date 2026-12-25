@@ -85,11 +85,14 @@ namespace yurba::html
 			bool whole = false;
 			// with whole: descendant levels that can match (.a > * is 1); 0 means all
 			int whole_depth = -1;
-			bool siblings = false;
-			bool self = false; // the name is in the element's own compound
+			bool siblings = false; // everything in the later siblings
+			bool self = false;     // the name is in the element's own compound
 			// slot or ancestor compound of a ::slotted() rule: only slotted elements in the subtree are affected
 			bool slotted = false;
 			key_set keys;
+			key_set sibling_keys; // the subjects in the later siblings and below them (input:checked + label)
+
+			bool only_self() const { return self && !whole && !siblings && !slotted && keys.empty() && sibling_keys.empty(); }
 	};
 
 	class css
@@ -151,6 +154,7 @@ namespace yurba::html
 					bool whole = false;
 					bool siblings = false;
 					bool slotted = false;
+					bool nested_left = false; // left of the subject in a selector inside :is(), :not() or :where()
 					uint64_t key = 0;
 					int depth = 0; // with whole: child combinators up to the subject, 0 for a descendant combinator
 			};

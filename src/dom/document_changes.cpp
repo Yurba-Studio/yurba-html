@@ -1,7 +1,9 @@
 #include <atomic>
 #include <chrono>
+#include <ranges>
 #include "document.h"
 #include "document_container.h"
+#include "el_control.h"
 #include "element_animations.h"
 #include "el_image.h"
 #include "el_media.h"
@@ -11,12 +13,13 @@
 #include "stylesheet.h"
 #include "types.h"
 #include "document_internal.h"
+#include "html_tag_internal.h"
 
 namespace yurba::html
 {
 	static bool is_element_node(const element::ptr& e)
 	{
-		return e->as_html_tag() && !e->is_text() && !e->is_comment();
+		return e->as_html_tag() && !e->is_text() && !e->is_comment() && e->tag() != __tag_before_ && e->tag() != __tag_after_;
 	}
 
 	void document::child_list_changed(const element::ptr& parent, const element::ptr& first, const element::ptr& last)
@@ -342,6 +345,9 @@ namespace yurba::html
 
 	void document::queue_inserted(const std::vector<element::ptr>& roots)
 	{
+		join_radio_groups();
+		if(!m_drawn) m_undrawn_inserts.insert(m_undrawn_inserts.end(), roots.begin(), roots.end());
+
 		// before the first render, finalize() styles the whole tree anyway
 		if(!m_finalized || !m_root) return;
 
@@ -360,6 +366,36 @@ namespace yurba::html
 		}
 
 		m_layout_dirty = true;
+	}
+
+	void document::note_layout_read()
+	{
+		if(m_undrawn_inserts.empty()) return;
+
+		const auto list = std::exchange(m_undrawn_inserts, {});
+		if(m_drawn) return;
+
+		auto mark = [this](const auto& again, const element::ptr& el) -> void
+		{
+			if(auto tag = el->as_html_tag())
+			{
+				// nothing in it has a style yet: again when it is shown
+				if(!tag->styles_computed() || tag->css().get_display() == display_none)
+				{
+					m_undrawn_inserts.push_back(el);
+					return;
+				}
+				tag->note_style_read();
+			}
+
+			for(const auto& child : el->children())
+				again(again, child);
+		};
+
+		for(const auto& w : list)
+		{
+			if(auto el = w.lock()) mark(mark, el);
+		}
 	}
 
 	void document::queue_slotted(const element::ptr& el)
@@ -421,6 +457,28 @@ namespace yurba::html
 			}
 		}
 
+		// The trees that changed groups before this and whose hosts are styled for the first time here, with the new rules.
+		// An older element inside a new one keeps its styles (document::restyle), and so do the trees below it.
+		if(!m_regrouped.empty() && !todo.empty())
+		{
+			std::unordered_set<const element*> tops;
+			for(const auto& el : todo)
+				tops.insert(el.get());
+
+			std::erase_if(m_regrouped,
+			              [&](int scope)
+			              {
+							  for(auto p = shadow_host(scope); p && !p->initialized(); p = p->parent())
+							  {
+								  if(tops.contains(p.get())) return true;
+							  }
+
+							  return false;
+						  });
+
+			if(m_regrouped.empty()) std::erase(m_new_selectors, regroup_marker());
+		}
+
 		style_source_scope src("insert");
 		if(!todo.empty()) restyle_new_siblings(todo);
 
@@ -446,7 +504,7 @@ namespace yurba::html
 		}
 	}
 
-	void document::queue_inline_style(const element::ptr& el)
+	void document::queue_inline_style(const element::ptr& el, bool checked_only)
 	{
 		if(!el) return;
 
@@ -454,10 +512,14 @@ namespace yurba::html
 		if(!m_finalized || !el->initialized()) return;
 
 		auto it = m_pending_inline_index.find(el.get());
-		if(it != m_pending_inline_index.end() && it->second.lock() == el) return;
+		if(it != m_pending_inline_index.end() && m_pending_inline[it->second].el.lock() == el)
+		{
+			m_pending_inline[it->second].checked_only &= checked_only;
+			return;
+		}
 
-		m_pending_inline_index[el.get()] = el;
-		m_pending_inline.push_back(el);
+		m_pending_inline_index[el.get()] = m_pending_inline.size();
+		m_pending_inline.push_back({el, checked_only});
 		m_layout_dirty = true;
 	}
 
@@ -512,22 +574,106 @@ namespace yurba::html
 		m_pending_inline_index.clear();
 
 		style_cache_scope cache(this);
-		for(const auto& w : list)
+		for(const auto& pending : list)
 		{
-			auto el = w.lock();
+			auto el = pending.el.lock();
 			if(!el) continue;
 
-			element::ptr top = el;
-			while(top->parent())
-				top = top->parent();
+			const element* top = el.get();
+			while(top->parent_ptr())
+				top = top->parent_ptr();
 
-			if(top == m_root) refresh_style(el, true, false, true);
+			if(top != m_root.get()) continue;
+
+			if(pending.checked_only)
+				refresh_checked(el);
+			else
+				refresh_style(el, true, false, true);
 		}
+	}
+
+	void document::add_stale_field(const std::shared_ptr<el_control>& field)
+	{
+		m_stale_fields.push_back(field);
+	}
+
+	void document::join_radio_groups()
+	{
+		if(m_checked_radios.empty() || !m_root) return;
+
+		std::vector<std::weak_ptr<el_control>> outside;
+		const auto waiting = std::exchange(m_checked_radios, {});
+		for(const auto& weak : std::views::reverse(waiting))
+		{
+			const auto radio = weak.lock();
+			if(!radio || !radio->checked() || radio->type() != "radio") continue;
+
+			const element* top = radio.get();
+			while(const element* up = top->parent_ptr())
+				top = up;
+
+			if(top != m_root.get())
+			{
+				outside.push_back(weak);
+				continue;
+			}
+
+			for(const auto& el : radio->uncheck_group())
+			{
+				if(m_finalized) attribute_changed(el, "checked", "", "");
+			}
+		}
+
+		m_checked_radios.insert(m_checked_radios.begin(), outside.rbegin(), outside.rend());
+	}
+
+	static bool is_in_tree(const element* el, const element* root)
+	{
+		while(el && el != root)
+			el = el->parent_ptr();
+
+		return el;
+	}
+
+	void document::add_changed_option(const element::ptr& option)
+	{
+		// one outside the document is styled when it comes in
+		if(is_in_tree(option.get(), m_root.get())) m_changed_options.push_back(option);
+	}
+
+	elements_list document::take_changed_options()
+	{
+		elements_list ret;
+		for(const auto& weak : std::exchange(m_changed_options, {}))
+		{
+			auto option = weak.lock();
+			if(is_in_tree(option.get(), m_root.get())) ret.push_back(std::move(option));
+		}
+
+		return ret;
+	}
+
+	void document::tell_changed_options()
+	{
+		if(m_changed_options.empty()) return;
+
+		for(const auto& option : take_changed_options())
+			attribute_changed(option, "selected", "", "");
 	}
 
 	void document::flush_restyles()
 	{
-		apply_state_notes(nullptr);
+		tell_changed_options();
+
+		if(!m_stale_fields.empty())
+		{
+			for(const auto& weak : std::exchange(m_stale_fields, {}))
+			{
+				if(auto field = weak.lock()) field->build_stale_text();
+			}
+		}
+
+		apply_state_notes();
 		flush_inserted();
 		flush_inline_styles();
 		collect_structure_changes();
@@ -578,12 +724,18 @@ namespace yurba::html
 		html_tag* top = nullptr;
 		element::ptr last = el;
 
-		if(dynamic_cast<el_svg*>(el.get())) return false;
+		// the tag first: a cast is tens of ns, and this runs for each element restyled and all above it
+		auto is_svg = [](element* e)
+		{
+			return e->tag() == _svg_ && dynamic_cast<el_svg*>(e);
+		};
+
+		if(is_svg(el.get())) return false;
 
 		for(auto p = el->parent(); p; p = p->parent())
 		{
 			last = p;
-			if(dynamic_cast<el_svg*>(p.get())) return false;
+			if(is_svg(p.get())) return false;
 
 			auto t = p->as_html_tag();
 			if(t && t->m_styles_computed && p->css().get_display() == display_none && p->tag() != _option_ && p->tag() != _optgroup_ &&
@@ -803,7 +955,8 @@ namespace yurba::html
 
 		if(in_container()) return false;
 
-		apply_state_notes(nullptr);
+		tell_changed_options();
+		apply_state_notes();
 		if(m_pending_structure.empty() && m_structure_restyles.empty() && m_pending_restyles.empty()) return true;
 
 		collect_structure_changes();
@@ -856,7 +1009,8 @@ namespace yurba::html
 				element::ptr el = p.el.lock();
 				if(!el) continue;
 
-				if(on_chain(el.get()) || (p.set.siblings && on_chain(el->parent().get())))
+				const bool siblings = p.set.siblings || !p.set.sibling_keys.empty();
+				if(on_chain(el.get()) || (siblings && on_chain(el->parent().get())))
 					pending.push_back(std::move(p));
 				else
 					rest.push_back(std::move(p));
@@ -894,10 +1048,11 @@ namespace yurba::html
 			auto t0 = render_item::layout_log_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 			const uint64_t computed_before = stats() ? stats()->computes : 0;
 
-			if(p.set.self && !p.set.whole && !p.set.siblings && !p.set.slotted && p.set.keys.empty())
-				restyle_element(el);
+			const name_changes* names = p.by_names ? &p.names : nullptr;
+			if(p.set.only_self())
+				restyle_element(el, names);
 			else
-				restyle_invalidated(el, p.set);
+				restyle_invalidated(el, p.set, names);
 
 			if(auto* t = stats())
 			{
@@ -907,6 +1062,7 @@ namespace yurba::html
 				key += p.set.whole ? " [whole " + std::to_string(p.set.whole_depth) + "]" : "";
 				if(!p.set.keys.empty()) key += " [keys " + std::to_string(p.set.keys.size()) + "]";
 				if(p.set.siblings) key += " [siblings]";
+				if(!p.set.sibling_keys.empty()) key += " [sibling keys " + std::to_string(p.set.sibling_keys.size()) + "]";
 
 				t->add(key, t->computes - computed_before);
 			}

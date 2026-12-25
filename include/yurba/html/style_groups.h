@@ -14,6 +14,7 @@
 #include "css_border_image.h"
 #include "css_animation.h"
 #include "style_same.h"
+#include "text_decoration.h"
 #include <atomic>
 #include <cstring>
 
@@ -379,6 +380,8 @@ namespace yurba::html
 			text_decoration_style m_text_decoration_style = text_decoration_style_solid;
 			css_length m_text_decoration_thickness;
 			web_color m_text_decoration_color;
+			// the box's own lines, from the four above, and those of the boxes around it; null if none
+			text_decorations m_text_decorations;
 			std::string m_content;
 			int m_text_overflow = text_overflow_clip;
 			int m_outline_style = border_style_none;
@@ -396,11 +399,11 @@ namespace yurba::html
 		       style_same(a.m_text_decoration_line, b.m_text_decoration_line) &&
 		       style_same(a.m_text_decoration_style, b.m_text_decoration_style) &&
 		       style_same(a.m_text_decoration_thickness, b.m_text_decoration_thickness) &&
-		       style_same(a.m_text_decoration_color, b.m_text_decoration_color) && style_same(a.m_content, b.m_content) &&
-		       style_same(a.m_text_overflow, b.m_text_overflow) && style_same(a.m_outline_style, b.m_outline_style) &&
-		       style_same(a.m_outline_width, b.m_outline_width) && style_same(a.m_outline_color, b.m_outline_color) &&
-		       style_same(a.m_outline_offset, b.m_outline_offset) && style_same(a.m_box_shadow_tokens, b.m_box_shadow_tokens) &&
-		       style_same(a.m_box_shadows, b.m_box_shadows);
+		       style_same(a.m_text_decoration_color, b.m_text_decoration_color) && style_same(a.m_text_decorations, b.m_text_decorations) &&
+		       style_same(a.m_content, b.m_content) && style_same(a.m_text_overflow, b.m_text_overflow) &&
+		       style_same(a.m_outline_style, b.m_outline_style) && style_same(a.m_outline_width, b.m_outline_width) &&
+		       style_same(a.m_outline_color, b.m_outline_color) && style_same(a.m_outline_offset, b.m_outline_offset) &&
+		       style_same(a.m_box_shadow_tokens, b.m_box_shadow_tokens) && style_same(a.m_box_shadows, b.m_box_shadows);
 	}
 
 	// inherited text, font and color properties, plus a few non-inherited text ones
@@ -412,7 +415,6 @@ namespace yurba::html
 			visibility m_visibility = visibility_visible;
 			css_length m_css_text_indent;
 			css_length m_letter_spacing; // in px after compute, inherited as px
-			css_length m_css_line_height = 0;
 			css_line_height_t m_line_height{{}, 0_px};
 			list_style_type m_list_style_type = list_style_type_none;
 			list_style_position m_list_style_position = list_style_position_outside;
@@ -458,7 +460,7 @@ namespace yurba::html
 			int m_writing_mode = writing_mode_horizontal_tb;       // inherited; layout is horizontal only
 			int m_direction = direction_ltr;                       // inherited; only flips text-align sides
 			int m_lang_script = 0;                                 // inherited: font_script of the lang attribute
-			css_length m_tab_size = css_length(8, css_units_none); // inherited, tab width in spaces
+			css_length m_tab_size = css_length(8, css_units_none); // inherited, spaces or px
 			css_length m_orphans = css_length(2, css_units_none);  // inherited, min lines before a break
 			css_length m_widows = css_length(2, css_units_none);   // inherited, min lines after a break
 			web_color m_accent_color = web_color::transparent;     // inherited; transparent is auto
@@ -478,9 +480,8 @@ namespace yurba::html
 		return style_same(a.m_text_align, b.m_text_align) && style_same(a.m_white_space, b.m_white_space) &&
 		       style_same(a.m_box_direction, b.m_box_direction) && style_same(a.m_visibility, b.m_visibility) &&
 		       style_same(a.m_css_text_indent, b.m_css_text_indent) && style_same(a.m_letter_spacing, b.m_letter_spacing) &&
-		       style_same(a.m_css_line_height, b.m_css_line_height) && style_same(a.m_line_height, b.m_line_height) &&
-		       style_same(a.m_list_style_type, b.m_list_style_type) && style_same(a.m_list_style_position, b.m_list_style_position) &&
-		       style_same(a.m_list_style_image, b.m_list_style_image) &&
+		       style_same(a.m_line_height, b.m_line_height) && style_same(a.m_list_style_type, b.m_list_style_type) &&
+		       style_same(a.m_list_style_position, b.m_list_style_position) && style_same(a.m_list_style_image, b.m_list_style_image) &&
 		       style_same(a.m_list_style_image_baseurl, b.m_list_style_image_baseurl) && style_same(a.m_font, b.m_font) &&
 		       style_same(a.m_font_size, b.m_font_size) && style_same(a.m_font_family, b.m_font_family) &&
 		       style_same(a.m_font_weight, b.m_font_weight) && style_same(a.m_font_style, b.m_font_style) &&

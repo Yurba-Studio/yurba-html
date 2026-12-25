@@ -123,6 +123,23 @@ namespace yurba::html
 			bool lbi = false;
 	};
 
+	// What a text's boxes painted before a rebuild replaced them with one
+	struct text_boxes_before
+	{
+			struct line
+			{
+					render_item::damage_state damage;
+					std::vector<text_line_piece> shown; // render_text::shown_pieces
+			};
+
+			// the boxes that were lines; empty when they were words
+			std::vector<line> lines;
+			// each piece's part, collapsed spaces included
+			std::vector<render_item::damage_state> pieces;
+			// the shown boxes' serials, for the parent's m_dmg_children
+			std::vector<uint32_t> serials;
+	};
+
 	// A word or a space. A word with break opportunities inside is laid out as several fragments.
 	class render_text : public render_item_inline
 	{
@@ -217,6 +234,27 @@ namespace yurba::html
 				return position(pixel_t(p.x) + (m_pos.x - m_extra->base_x), m_pos.y, pixel_t(p.width), m_pos.height);
 			}
 
+			// the pieces it shows, x from its left edge
+			std::vector<text_line_piece> shown_pieces() const;
+
+			// set on the one box a rebuild made for a text, until its layout
+			const text_boxes_before* before() const { return m_extra ? m_extra->before.get() : nullptr; }
+
+			void set_before(std::unique_ptr<text_boxes_before> before)
+			{
+				if(!m_extra) m_extra = std::make_unique<extra_part>();
+				m_extra->before = std::move(before);
+			}
+
+			std::unique_ptr<text_boxes_before> take_before()
+			{
+				if(!m_extra || !m_extra->before) return nullptr;
+
+				auto ret = std::move(m_extra->before);
+				if(m_extra->glue.empty() && m_extra->pieces.empty()) m_extra.reset();
+				return ret;
+			}
+
 			// m_pos.x when the pieces were joined
 			pixel_t line_base_x() const { return m_extra ? m_extra->base_x : m_pos.x; }
 
@@ -234,6 +272,7 @@ namespace yurba::html
 					std::vector<text_line_piece> pieces;
 					// m_pos.x when the pieces were joined: an item moved since moves them along
 					pixel_t base_x = 0_px;
+					std::unique_ptr<text_boxes_before> before;
 			};
 
 			std::unique_ptr<extra_part> m_extra;

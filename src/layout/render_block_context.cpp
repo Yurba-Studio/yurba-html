@@ -3,6 +3,72 @@
 #include "document.h"
 #include "types.h"
 #include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace
+{
+	// What a layout pass found out about a box; without it a deep chain of empty boxes takes quadratic time. A box whose
+	// place another one took is asked again.
+	struct pass_memo
+	{
+			uint32_t box = 0; // render_item::serial
+			unsigned pass = 0;
+			yurba::html::pixel_t cb_width = 0;
+			bool floats_before = false;
+			bool value = false;
+			yurba::html::pixel_t pos = 0;
+			yurba::html::pixel_t neg = 0;
+
+			// a pass counts from 1
+			bool of(uint32_t serial, unsigned now) const { return box == serial && pass == now && pass != 0; }
+	};
+
+	using memo_table = std::array<pass_memo, 512>;
+	thread_local memo_table strut_memos;
+	thread_local memo_table empty_memos;
+	thread_local memo_table floats_memos;
+
+	pass_memo& memo_of(memo_table& table, uint32_t serial)
+	{
+		return table[serial % table.size()];
+	}
+} // namespace
+
+// a box that floats can't reach into: it stands beside them or below
+static bool avoids_floats(const yurba::html::render_item& box)
+{
+	const auto& el = box.src_el();
+	return el->is_replaced() || el->is_block_formatting_context() || box.css().get_display() == yurba::html::display_table ||
+	       el->tag() == yurba::html::_hr_;
+}
+
+static bool is_auto_width(const yurba::html::render_item& box)
+{
+	const auto& width = box.css().get_width();
+	return width.is_predefined() && width.predef() == yurba::html::width_auto && box.src_el()->tag() != yurba::html::_button_;
+}
+
+// a guess before layout, the layout corrects it: does the box have room beside the floats before it
+static bool may_fit_beside_floats(const yurba::html::render_item& box, yurba::html::pixel_t width)
+{
+	if(box.css().get_display() == yurba::html::display_table) return false;
+	if(is_auto_width(box)) return true;
+
+	const auto& own = box.css().get_width();
+	return !own.is_predefined() && own.calc_percent(width) * 2 <= width;
+}
+
+static bool starts_with_word(const yurba::html::render_item& box)
+{
+	const auto& children = box.children();
+	if(!box.has_lines() || children.empty()) return false;
+
+	const auto& first = *children.front();
+	return first.src_el()->is_text() && !first.is_white_space() && first.css().get_display() != yurba::html::display_none;
+}
 
 static bool floats_inside(const std::shared_ptr<yurba::html::render_item>& el)
 {
@@ -10,8 +76,8 @@ static bool floats_inside(const std::shared_ptr<yurba::html::render_item>& el)
 
 	const unsigned pass = el->src_el()->get_document()->layout_pass();
 
-	auto& memo = el->fxw().m_floats_memo;
-	if(memo.pass == pass) return memo.value;
+	const auto& memo = memo_of(floats_memos, el->serial());
+	if(memo.of(el->serial(), pass)) return memo.value;
 
 	bool ret = false;
 	for(const auto& ch : el->children())
@@ -35,8 +101,7 @@ static bool floats_inside(const std::shared_ptr<yurba::html::render_item>& el)
 		}
 	}
 
-	memo.pass = pass;
-	memo.value = ret;
+	memo_of(floats_memos, el->serial()) = {.box = el->serial(), .pass = pass, .value = ret};
 	return ret;
 }
 
@@ -57,6 +122,7 @@ struct yurba::html::render_item_block_context::block_flow
 		// pending margins after an empty cleared box; they don't collapse with this box's bottom margin
 		bool strut_cleared = false;
 		bool floats_at_top = top_adj && box.fx().m_floats_before;
+		const bool clamped = in_line_clamp(box); // the layouts inside are not kept (in_flow_cacheable)
 
 		struct child
 		{
@@ -66,23 +132,53 @@ struct yurba::html::render_item_block_context::block_flow
 				// a spanner's margins don't collapse with the columns around it
 				bool spanner = false;
 				margin_strut el_top;
-				margin_strut joined; // the pending margins and el_top
-				bool separated = false;
+				margin_strut joined;        // the pending margins and el_top
+				bool beside_floats = false; // its margin joins the parent's only if it fits beside the floats before it
 				pixel_t border_top = 0_px;
 				bool cleared = false;
 				rendered_width rw;
 				pixel_t child_top = 0_px;
+				bool again = false; // its top margin was not the predicted one
 		};
+
+		static bool in_line_clamp(const render_item& box);
 
 		pixel_t flow_top() const { return at_top && top_adj ? cursor : cursor + strut.sum(); }
 
+		pixel_t static_left(const render_item& el) const;
+
 		void find_top(child& c);
 		void render(child& c);
+		pixel_t least_width(const child& c) const;
 		void render_fit_content(child& c);
 		void place_beside_floats(child& c);
 		void advance(child& c);
+		// a child that is as the last pass left it
+		bool add_kept(const std::shared_ptr<render_item>& el);
+		void keep(const child& c) const;
 		void add(const std::shared_ptr<render_item>& el);
+		void add_checked(const std::shared_ptr<render_item>& el, FILE* out);
 };
+
+bool yurba::html::render_item_block_context::block_flow::in_line_clamp(const render_item& box)
+{
+	if(box.css().get_line_clamp() != 0) return true;
+	if(box.src_el()->is_block_formatting_context()) return false;
+
+	const render_item* par = box.parent_ptr();
+	return par && in_line_clamp(*par);
+}
+
+// an inline-level box stands where a line of its own would start
+yurba::html::pixel_t yurba::html::render_item_block_context::block_flow::static_left(const render_item& el) const
+{
+	if(!el.css().is_inline_origin()) return 0_px;
+
+	empty_line room{.right = self_size.render_width};
+	if(fmt_ctx && fmt_ctx->has_floats()) fmt_ctx->get_line_left_right(flow_top(), self_size.render_width, room.left, room.right);
+
+	return box.empty_line_start(room, self_size);
+}
 
 void yurba::html::render_item_block_context::block_flow::find_top(child& c)
 {
@@ -97,8 +193,7 @@ void yurba::html::render_item_block_context::block_flow::find_top(child& c)
 	c.joined = strut;
 	c.joined.add(c.el_top);
 
-	// matches Chrome: a new BFC after floats keeps its margin beside them, drops it below them
-	c.separated = at_top && floats_at_top && el->src_el()->is_block_formatting_context();
+	c.beside_floats = at_top && top_adj && floats_at_top && avoids_floats(*el);
 	c.border_top = at_top && top_adj ? cursor : cursor + c.joined.sum();
 	if(c.spanner)
 	{
@@ -106,18 +201,15 @@ void yurba::html::render_item_block_context::block_flow::find_top(child& c)
 		c.joined = c.el_top;
 	}
 
-	if(c.separated) c.border_top = cursor + c.joined.sum();
-	c.cleared = c.separated;
-
 	if(el->src_el()->css().get_clear() != clear_none)
 	{
 		pixel_t below = fmt_ctx->get_cleared_top(el, c.border_top);
 		if(below > c.border_top)
 		{
-			// an empty box gets clearance only if its hypothetical position is above the floats
+			// an empty box gets clearance only if its hypothetical position, without its bottom margin, is above the floats
 			bool empty = el->predict_empty(self_size.width);
 			margin_strut through = strut;
-			if(empty) through.add(el->through_strut(self_size.width));
+			if(empty) through.add(el->through_strut(self_size.width, false));
 
 			pixel_t hypothetical = at_top && top_adj ? cursor : cursor + through.sum();
 			if(!empty || hypothetical < below)
@@ -129,6 +221,25 @@ void yurba::html::render_item_block_context::block_flow::find_top(child& c)
 	}
 }
 
+// the narrowest room beside floats that takes it
+yurba::html::pixel_t yurba::html::render_item_block_context::block_flow::least_width(const child& c) const
+{
+	const auto& el = c.el;
+	const auto& style = el->css();
+	const auto& width = style.get_width();
+
+	if(style.get_display() == display_table) return width.is_predefined() ? c.rw.min_width : std::max(c.rw.min_width, el->width());
+	if(el->src_el()->is_replaced() || !width.is_predefined()) return c.rw.min_width;
+	if(!is_auto_width(*el) && style.get_overflow() <= overflow_visible) return c.rw.min_width;
+
+	// it takes the width there is, and its content may overflow
+	pixel_t least = 0_px;
+	const auto& min_width = style.get_min_width();
+	if(!min_width.is_predefined()) least = std::max(0_px, min_width.calc_percent(self_size.width) - el->box_sizing_width());
+
+	return least + el->content_offset_width();
+}
+
 void yurba::html::render_item_block_context::block_flow::render(child& c)
 {
 	const auto& el = c.el;
@@ -138,6 +249,7 @@ void yurba::html::render_item_block_context::block_flow::render(child& c)
 
 	if(el->get_margins().top != predicted)
 	{
+		c.again = true;
 		pixel_t actual = el->get_margins().top;
 		c.el_top = margin_strut();
 		c.el_top.add(actual);
@@ -146,23 +258,20 @@ void yurba::html::render_item_block_context::block_flow::render(child& c)
 		if(!c.cleared) c.border_top = at_top && top_adj ? cursor : cursor + c.joined.sum();
 		if(c.spanner) c.border_top = cursor + strut.sum() + actual;
 
+		// or its floats would be there twice
+		fmt_ctx->drop_floats_in(*el);
 		c.rw = el->render(c.child_x, c.border_top - actual, kids.new_width(c.child_width), fmt_ctx);
 	}
 
-	if(c.separated)
+	if(c.beside_floats && !c.cleared)
 	{
 		pixel_t ln_left = 0_px;
 		pixel_t ln_right = self_size.render_width;
 		fmt_ctx->get_line_left_right(cursor, self_size.render_width, ln_left, ln_right);
 
-		pixel_t need = c.rw.min_width;
-		if(el->css().get_overflow() > overflow_visible && el->css().get_width().is_predefined())
+		if(least_width(c) > ln_right - ln_left)
 		{
-			need = el->content_offset_left() + el->content_offset_right();
-		}
-
-		if(need > ln_right - ln_left)
-		{
+			c.cleared = true;
 			c.border_top = std::max(cursor, fmt_ctx->get_floats_height());
 			c.rw = el->render(c.child_x, c.border_top - el->get_margins().top, kids.new_width(c.child_width), fmt_ctx);
 		}
@@ -210,15 +319,7 @@ void yurba::html::render_item_block_context::block_flow::place_beside_floats(chi
 	el_pos.el_pos += el->get_margins();
 	el_pos.el_pos += el->get_paddings();
 	el_pos.el_pos += el->get_borders();
-	el_pos.el_pos.width = c.rw.min_width;
-
-	// clipped overflow fits beside floats at any width
-	if(el->css().get_overflow() > overflow_visible && el->css().get_width().is_predefined() && el->css().get_display() != display_table &&
-	   !el->src_el()->is_replaced())
-	{
-		el_pos.el_pos.width = el->content_offset_left() + el->content_offset_right();
-	}
-
+	el_pos.el_pos.width = least_width(c);
 	el_pos.container_width = self_size.render_width;
 	el_pos.el_margins = el->get_margins();
 
@@ -253,10 +354,11 @@ void yurba::html::render_item_block_context::block_flow::advance(child& c)
 	}
 	else if(el->fx().m_collapsed_through && c.cleared)
 	{
-		// the next margins stay inside this box
+		// the next margins stay inside this box; its own go on from the place its top margin was taken off
 		at_top = false;
-		cursor = c.border_top;
-		strut = margin_strut();
+		cursor = c.border_top - c.el_top.sum();
+		strut = c.el_top;
+		strut.add(el->fx().m_bottom_strut);
 		strut_cleared = true;
 	}
 	else if(el->fx().m_collapsed_through)
@@ -283,6 +385,80 @@ void yurba::html::render_item_block_context::block_flow::advance(child& c)
 	}
 }
 
+bool yurba::html::render_item_block_context::block_flow::add_kept(const std::shared_ptr<render_item>& el)
+{
+	const auto& style = el->css();
+	if(clamped || box.fx().m_span_width > 0_px || style.get_clear() != clear_none) return false;
+	if(!is_one_of(style.get_position(), element_position_static, element_position_relative)) return false;
+
+	const bool floats_before = at_top && top_adj && floats_at_top;
+	child c{el, 0_px, self_size.render_width};
+	if(!el->kept_flow(c.el_top, self_size.width, floats_before)) return false;
+
+	c.joined = strut;
+	c.joined.add(c.el_top);
+	c.border_top = at_top && top_adj ? cursor : cursor + c.joined.sum();
+	c.child_top = c.border_top - c.el_top.sum();
+
+	if(!el->place_kept(c.child_x, c.child_top, kids.new_width(c.child_width), kids, *fmt_ctx, c.rw)) return false;
+
+	el->fx_set(&flow_part::m_floats_before, floats_before);
+	ret_width.merge(c.rw);
+	advance(c);
+	return true;
+}
+
+// Only what add_kept does again: a child laid out once, with nothing to clear, no floats to sit beside and no width of its
+// content's. A change of any of this makes the child dirty.
+void yurba::html::render_item_block_context::block_flow::keep(const child& c) const
+{
+	const auto& el = c.el;
+	const auto& style = el->css();
+
+	if(clamped || c.spanner || c.again || style.get_clear() != clear_none || style.has_calc_size()) return;
+	if(!is_one_of(style.get_position(), element_position_static, element_position_relative)) return;
+	if(!is_one_of(style.get_display(), display_block, display_list_item) || el->src_el()->tag() == _button_) return;
+	if(render_item::is_content_keyword(style.get_width())) return;
+	if(avoids_floats(*el)) return;
+
+	el->keep_flow(c.el_top, self_size.width, el->fx().m_floats_before);
+}
+
+void yurba::html::render_item_block_context::block_flow::add_checked(const std::shared_ptr<render_item>& el, FILE* out)
+{
+	block_flow kept(*this);
+	const bool done = kept.add_kept(el);
+	const position pos = el->pos();
+	const margins m = el->get_margins();
+
+	add(el);
+	if(!done) return;
+
+	static size_t checked = 0;
+	static size_t differ = 0;
+	checked++;
+
+	const position& now = el->pos();
+	const bool same_flow = kept.cursor == cursor && kept.strut == strut && kept.own_top == own_top && kept.at_top == at_top &&
+	                       kept.strut_cleared == strut_cleared && kept.floats_at_top == floats_at_top &&
+	                       kept.ret_width.natural_width == ret_width.natural_width && kept.ret_width.min_width == ret_width.min_width;
+	const bool same_box = pos == now && m == el->get_margins();
+
+	if(!same_flow || !same_box)
+	{
+		differ++;
+		fprintf(out, "DIFFERS <%s> %s kept %.2f,%.2f %.2fx%.2f laid out %.2f,%.2f %.2fx%.2f\n", el->src_el()->get_tagName(),
+		        same_flow ? "box" : "flow", (float) pos.x, (float) pos.y, (float) pos.width, (float) pos.height, (float) now.x,
+		        (float) now.y, (float) now.width, (float) now.height);
+	}
+
+	if(!same_flow || !same_box || checked % 1000 == 0)
+	{
+		fprintf(out, "checked %zu, differ %zu\n", checked, differ);
+		fflush(out);
+	}
+}
+
 void yurba::html::render_item_block_context::block_flow::add(const std::shared_ptr<render_item>& el)
 {
 	child c{el, 0_px, self_size.render_width};
@@ -292,10 +468,7 @@ void yurba::html::render_item_block_context::block_flow::add(const std::shared_p
 	c.child_top = c.border_top - el->get_margins().top;
 	render_fit_content(c);
 
-	if(el->src_el()->is_replaced() || el->src_el()->is_block_formatting_context() || el->src_el()->css().get_display() == display_table)
-	{
-		place_beside_floats(c);
-	}
+	if(avoids_floats(*el)) place_beside_floats(c);
 
 	pixel_t auto_margin = el->calc_auto_margins(c.child_width);
 	if(auto_margin != 0_px)
@@ -306,6 +479,7 @@ void yurba::html::render_item_block_context::block_flow::add(const std::shared_p
 	ret_width.merge(c.rw);
 
 	advance(c);
+	keep(c);
 
 	if(el->src_el()->css().get_position() == element_position_relative)
 	{
@@ -321,13 +495,17 @@ yurba::html::rendered_width yurba::html::render_item_block_context::_render_cont
 	block_flow s{*this, self_size, fmt_ctx, children_cb(self_size), margins_adjoin_children(true)};
 	s.own_top.add(fx().m_own_margin_top);
 
+	static const char* mode = getenv("YURBA_HTML_KEPT_FLOW");
+	static const bool off = mode && strcmp(mode, "0") == 0;
+	static FILE* check = mode && !off ? fopen(mode, "a") : nullptr;
+
 	for(const auto& el : m_children)
 	{
 		auto el_position = el->src_el()->css().get_position();
 
 		if(second_pass && (el_position == element_position_absolute || el_position == element_position_fixed))
 		{
-			el->set_static_position(0_px, s.flow_top());
+			el->set_static_position(s.static_left(*el), s.flow_top());
 			continue;
 		}
 
@@ -344,14 +522,28 @@ yurba::html::rendered_width yurba::html::render_item_block_context::_render_cont
 
 		if(el_position == element_position_absolute || el_position == element_position_fixed)
 		{
-			el->defer_static_render(0_px, s.flow_top(), self_size);
+			el->defer_static_render(s.static_left(*el), s.flow_top(), self_size);
 			continue;
 		}
 
-		s.add(el);
+		if(check)
+			s.add_checked(el, check);
+		else if(off || !s.add_kept(el))
+			s.add(el);
 	}
 
-	if(s.top_adj) bxw().m_margins.top = s.own_top.sum();
+	if(s.top_adj)
+	{
+		bxw().m_margins.top = s.own_top.sum();
+
+		// a wrong guess isn't repeated in this pass
+		auto& memo = memo_of(strut_memos, serial());
+		if(memo.of(serial(), src_el()->get_document()->layout_pass()) && memo.floats_before == fx().m_floats_before)
+		{
+			memo.pos = s.own_top.pos;
+			memo.neg = s.own_top.neg;
+		}
+	}
 
 	margin_strut own_bottom;
 	own_bottom.add(bx().m_margins.bottom);
@@ -362,7 +554,7 @@ yurba::html::rendered_width yurba::html::render_item_block_context::_render_cont
 	if(self_size.height.type != containing_block_context::cbc_value_type_auto && self_size.height.value > 0_px && !src_el()->is_anonymous())
 	{
 		m_pos.height = self_size.height;
-		fxw().m_bottom_strut = own_bottom;
+		fx_set(&flow_part::m_bottom_strut, own_bottom);
 	}
 	else if(s.at_top && s.top_adj && bottom_adj &&
 	        (self_size.min_height.type == containing_block_context::cbc_value_type_none || self_size.min_height.value <= 0_px))
@@ -376,44 +568,68 @@ yurba::html::rendered_width yurba::html::render_item_block_context::_render_cont
 	else if(bottom_adj)
 	{
 		m_pos.height = s.cursor;
-		fxw().m_bottom_strut = own_bottom;
 
-		// matches Chrome: if min-height makes it taller, children's margins end inside
-		if(self_size.min_height.type == containing_block_context::cbc_value_type_none || self_size.min_height.value <= s.cursor)
-		{
-			fxw().m_bottom_strut.add(s.strut);
-		}
+		// matches Chrome: with a height of its own, or one that min-height or max-height changed, children's margins end inside
+		const auto none = containing_block_context::cbc_value_type_none;
+		const bool sized = (self_size.height.type != containing_block_context::cbc_value_type_auto && !src_el()->is_anonymous()) ||
+		                   (self_size.min_height.type != none && self_size.min_height.value > s.cursor) ||
+		                   (self_size.max_height.type != none && self_size.max_height.value < s.cursor);
+		if(!sized) own_bottom.add(s.strut);
 
+		fx_set(&flow_part::m_bottom_strut, own_bottom);
 		bxw().m_margins.bottom = fx().m_bottom_strut.sum();
 	}
 	else
 	{
 		m_pos.height = std::max(0_px, s.cursor + s.strut.sum());
-		fxw().m_bottom_strut = own_bottom;
+		fx_set(&flow_part::m_bottom_strut, own_bottom);
 	}
 
 	return s.ret_width;
 }
 
-// own top margin plus the first children's top margins that collapse with it
-yurba::html::render_item::margin_strut yurba::html::render_item_block_context::top_strut(pixel_t cb_width)
+static bool known_strut(const yurba::html::render_item& box, yurba::html::pixel_t cb_width, yurba::html::render_item::margin_strut& s)
 {
-	const unsigned pass = src_el()->get_document()->layout_pass();
-	if(fx().m_strut_memo.pass == pass && fx().m_strut_memo.cb_width == cb_width && fx().m_strut_memo.floats_before == fx().m_floats_before)
+	const auto& memo = memo_of(strut_memos, box.serial());
+	if(!memo.of(box.serial(), box.src_el()->get_document()->layout_pass()) || memo.cb_width != cb_width ||
+	   memo.floats_before != box.fx().m_floats_before)
 	{
-		calc_outlines(cb_width);
-		return fx().m_strut_memo.strut;
+		return false;
 	}
 
-	margin_strut s = top_strut_uncached(cb_width);
-	fxw().m_strut_memo = {pass, cb_width, fx().m_floats_before, false, s};
+	s.pos = memo.pos;
+	s.neg = memo.neg;
+	return true;
+}
+
+// the outlines are only up to date when the strut wasn't known; a layout computes them itself
+yurba::html::render_item::margin_strut yurba::html::render_item_block_context::top_strut(pixel_t cb_width)
+{
+	margin_strut s;
+	if(known_strut(*this, cb_width, s)) return s;
+
+	calc_outlines(cb_width);
+	return adjoined_top(cb_width);
+}
+
+// own top margin plus the first children's top margins that collapse with it
+yurba::html::render_item::margin_strut yurba::html::render_item_block_context::adjoined_top(pixel_t cb_width)
+{
+	margin_strut s;
+	if(known_strut(*this, cb_width, s)) return s;
+
+	s = adjoined_top_uncached(cb_width);
+	memo_of(strut_memos, serial()) = {.box = serial(),
+	                                  .pass = src_el()->get_document()->layout_pass(),
+	                                  .cb_width = cb_width,
+	                                  .floats_before = fx().m_floats_before,
+	                                  .pos = s.pos,
+	                                  .neg = s.neg};
 	return s;
 }
 
-yurba::html::render_item::margin_strut yurba::html::render_item_block_context::top_strut_uncached(pixel_t cb_width)
+yurba::html::render_item::margin_strut yurba::html::render_item_block_context::adjoined_top_uncached(pixel_t cb_width)
 {
-	calc_outlines(cb_width);
-
 	margin_strut s;
 	s.add(bx().m_margins.top);
 	if(!margins_adjoin_children(true)) return s;
@@ -437,11 +653,11 @@ yurba::html::render_item::margin_strut yurba::html::render_item_block_context::t
 			continue;
 		}
 
-		if(floats && (el->src_el()->is_block_formatting_context() || c.get_clear() != clear_none)) break;
+		if(floats && (c.get_clear() != clear_none || (avoids_floats(*el) && !may_fit_beside_floats(*el, cw)))) break;
 
 		el->fx_set(&flow_part::m_floats_before, floats);
 		s.add(el->top_strut(cw));
-		if(!el->predict_empty(cw)) break;
+		if(starts_with_word(*el) || !el->predict_empty(cw)) break;
 
 		if(floats_inside(el)) floats = true;
 	}
@@ -452,14 +668,15 @@ yurba::html::render_item::margin_strut yurba::html::render_item_block_context::t
 bool yurba::html::render_item_block_context::predict_empty(pixel_t cb_width)
 {
 	const unsigned pass = src_el()->get_document()->layout_pass();
-	if(fx().m_empty_memo.pass == pass && fx().m_empty_memo.cb_width == cb_width)
+	const auto& memo = memo_of(empty_memos, serial());
+	if(memo.of(serial(), pass) && memo.cb_width == cb_width)
 	{
 		calc_outlines(cb_width);
-		return fx().m_empty_memo.value;
+		return memo.value;
 	}
 
-	bool ret = predict_empty_uncached(cb_width);
-	fxw().m_empty_memo = {pass, cb_width, false, ret, {}};
+	const bool ret = predict_empty_uncached(cb_width);
+	memo_of(empty_memos, serial()) = {.box = serial(), .pass = pass, .cb_width = cb_width, .value = ret};
 	return ret;
 }
 
@@ -652,9 +869,9 @@ void yurba::html::render_item_block_context::compute_intrinsic(const containing_
 	finish_intrinsic(min_w, max_w, min_content, max_content, content_min);
 }
 
-yurba::html::render_item::margin_strut yurba::html::render_item_block_context::through_strut(pixel_t cb_width)
+yurba::html::render_item::margin_strut yurba::html::render_item_block_context::through_strut(pixel_t cb_width, bool own_bottom)
 {
-	margin_strut s = render_item::through_strut(cb_width);
+	margin_strut s = render_item::through_strut(cb_width, own_bottom);
 	pixel_t cw = is_content_keyword(css().get_width()) ? 0_px : cb_width - content_offset_width();
 
 	for(const auto& el : m_children)

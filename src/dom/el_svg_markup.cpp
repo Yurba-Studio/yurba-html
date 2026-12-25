@@ -3,9 +3,13 @@
 #include "document_container.h"
 #include "css_parser.h"
 #include "web_color.h"
+#include "web_color_internal.h"
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <unordered_map>
 
 namespace yurba::html
 {
@@ -80,7 +84,7 @@ namespace yurba::html
 
 	const char* el_svg::svg_name(const std::string& name)
 	{
-		static const std::map<std::string, const char*> names = []
+		static const std::unordered_map<std::string, const char*> names = []
 		{
 			static const char* cased[] = {
 				// elements
@@ -99,7 +103,7 @@ namespace yurba::html
 				"spreadMethod", "startOffset", "stdDeviation", "stitchTiles", "surfaceScale", "systemLanguage", "tableValues", "targetX",
 				"targetY", "textLength", "viewBox", "viewTarget", "xChannelSelector", "yChannelSelector", "zoomAndPan"};
 
-			std::map<std::string, const char*> ret;
+			std::unordered_map<std::string, const char*> ret;
 			for(const char* name : cased)
 			{
 				ret[lowcase(name)] = name;
@@ -153,17 +157,8 @@ namespace yurba::html
 		// functions and currentcolor are resolved; the SVG renderer doesn't know them
 		if(lower.contains('(') || lower == "currentcolor")
 		{
-			css_token_vector tokens = normalize(text, f_componentize | f_remove_whitespace);
-			web_color color;
-			if(tokens.size() == 1 && parse_color(tokens[0], color, el->get_document() ? el->get_document()->container() : nullptr))
-			{
-				color = color.is_current_color ? tag->css().get_color() : color.for_scheme(tag->css().is_dark_scheme());
-
-				char buf[64];
-				snprintf(buf, sizeof(buf), "rgba(%d,%d,%d,%s)", color.red, color.green, color.blue,
-				         format_number(color.alpha / 255.0f).c_str());
-				text = buf;
-			}
+			auto doc = el->get_document();
+			resolve_svg_color(text, tag->css().get_color(), tag->css().is_dark_scheme(), doc ? doc->container() : nullptr);
 		}
 
 		return true;
@@ -270,18 +265,112 @@ namespace yurba::html
 			return true;
 		}
 
+		// a length of a transform: a part of the reference box and px (calc() can have both)
+		struct transform_length
+		{
+				float percent = 0;
+				float px = 0;
+
+				explicit transform_length(const css_length& l)
+				{
+					px = (float) l.calc_percent(0_px);
+					percent = (float) l.calc_percent(100_px) - px;
+				}
+		};
+
+		static void add_translate(std::string& out, const transform_length& x, const transform_length& y, float sign, bool percent)
+		{
+			if(percent || x.percent != 0 || y.percent != 0)
+			{
+				out += "translate(" + format_number(x.percent * sign) + "%," + format_number(y.percent * sign) + "%)";
+			}
+
+			if(x.px != 0 || y.px != 0) out += "translate(" + format_number(x.px * sign) + "," + format_number(y.px * sign) + ")";
+		}
+
+		// The renderer reads a transform as the attribute has it, without units and with no origin. So the origin is
+		// written as translations around the functions, and the lengths in px. The names are not CSS's own: a transform in
+		// the element's style attribute that CSS does not take must not be drawn.
+		static std::string svg_transform_declaration(const element::ptr& el, html_tag* tag)
+		{
+			const auto doc = el->get_document();
+			if(!doc) return {};
+
+			const property_value& origin = tag->get_declared_property(_transform_origin_);
+			const bool declared = !tag->get_declared_property(_transform_).is<invalid>();
+			const css_transform own = tag->css().rule_transform(doc);
+
+			// a presentation attribute: a declaration takes its place, translate, rotate and scale come before it
+			const char* str = declared ? nullptr : el->get_attr("transform");
+			const std::string_view attr = str ? str : "";
+			if(attr.find_first_of(";!}") != std::string_view::npos) return {};
+			if(own.empty() && (attr.empty() || origin.is<invalid>())) return declared ? "-yurba-transform:matrix(1,0,0,1,0,0);" : "";
+
+			css_length x(0, css_units_px);
+			css_length y(0, css_units_px);
+			if(origin.is<length_vector>() && origin.get<length_vector>().size() >= 2)
+			{
+				x = origin.get<length_vector>()[0];
+				y = origin.get<length_vector>()[1];
+				doc->cvt_units(x, tag->css().get_font_metrics(), 0_px);
+				doc->cvt_units(y, tag->css().get_font_metrics(), 0_px);
+			}
+
+			const int kind = tag->css().extra().transform_box;
+			const char* box = kind == transform_box_content || kind == transform_box_fill    ? "fill-box"
+			                  : kind == transform_box_border || kind == transform_box_stroke ? "stroke-box"
+			                                                                                 : nullptr;
+
+			// the renderer looks at the box only for a transform with percentages
+			std::string out = "-yurba-transform:";
+			const transform_length ox(x);
+			const transform_length oy(y);
+			add_translate(out, ox, oy, 1, box != nullptr);
+
+			for(const auto& fn : own)
+			{
+				if(fn.kind == css_transform_function::k_translate)
+				{
+					add_translate(out, transform_length(fn.tx), transform_length(fn.ty), 1, false);
+					continue;
+				}
+
+				const transform_matrix m = transform_to_matrix({fn}, 0_px, 0_px);
+				out += "matrix(";
+				for(double v : {m.a, m.b, m.c, m.d, m.e, m.f})
+					out += format_number((float) v) + ",";
+				out.back() = ')';
+			}
+
+			out += attr;
+			add_translate(out, ox, oy, -1, false);
+			if(out.ends_with(':')) out += "matrix(1,0,0,1,0,0)";
+
+			out += ';';
+			if(box) out += std::string("-yurba-transform-box:") + box + ';';
+			return out;
+		}
+
 		std::string svg_css_declarations(const element::ptr& el)
 		{
+			const char* own = el->get_attr("style");
 			auto tag = el->as_html_tag();
-			if(!tag) return {};
+			if(!tag) return own ? own : "";
+
+			static const auto ids = []
+			{
+				std::array<string_id, std::size(svg_paint_names)> ret;
+				std::transform(std::begin(svg_paint_names), std::end(svg_paint_names), ret.begin(), [](const char* n) { return _id(n); });
+				return ret;
+			}();
 
 			std::string decls;
-			for(const char* name : svg_paint_names)
+			for(size_t i = 0; i < ids.size(); i++)
 			{
 				std::string text;
-				if(!svg_value_text(el, tag, tag->get_declared_property(_id(name)), text)) continue;
+				if(!svg_value_text(el, tag, tag->get_declared_property(ids[i]), text)) continue;
 
-				decls += std::string(name) + ":" + text + ";";
+				decls += std::string(svg_paint_names[i]) + ":" + text + ";";
 			}
 
 			if(!tag->get_declared_property(_font_size_).is<invalid>())
@@ -319,7 +408,11 @@ namespace yurba::html
 				if(value >= 0 && value < (int) std::size(names)) decls += std::string("pointer-events:") + names[value] + ";";
 			}
 
-			return decls;
+			const std::string transform = svg_transform_declaration(el, &*tag);
+			if(own) decls += own;
+			if(own && !transform.empty()) decls += ';';
+
+			return decls + transform;
 		}
 	} // namespace el_svg_detail
 
@@ -394,11 +487,7 @@ namespace yurba::html
 					continue;
 				}
 
-				if(!css.empty() && name == "style")
-				{
-					css += attr.second;
-					continue;
-				}
+				if(name == "style") continue;
 
 				std::string resolved;
 				const std::string* value = &attr.second;

@@ -7,6 +7,7 @@
 #include "stylesheet.h"
 #include <functional>
 #include <list>
+#include <map>
 #include <memory>
 #include <tuple>
 #include <unordered_set>
@@ -394,6 +395,8 @@ namespace yurba::html
 					unsigned list_pass = 0;
 					// scroll position of a box being rebuilt or hidden
 					std::shared_ptr<scroll_view> kept_scroll;
+					// document::layout_pass() in which a box with a vertical scrollbar was taken apart; 0: none
+					unsigned kept_bar_pass = 0;
 					size container_size;
 					bool container_sized = false;
 			};
@@ -444,6 +447,10 @@ namespace yurba::html
 			}
 
 			bool has_kept_scroll() const { return m_erare && m_erare->kept_scroll; }
+
+			unsigned kept_bar_pass() const { return erare().kept_bar_pass; }
+
+			void set_kept_bar_pass(unsigned pass) { erare_w().kept_bar_pass = pass; }
 
 		private:
 			friend class child_list;
@@ -526,6 +533,8 @@ namespace yurba::html
 			bool is_positioned() const;
 			bool is_float() const;
 			bool is_block_formatting_context() const;
+			// white space that makes no line of its own next to a block
+			bool is_dropped_space() const;
 
 			pixel_t v_scroll(pixel_t dy) const;
 			pixel_t h_scroll(pixel_t dx) const;
@@ -563,6 +572,12 @@ namespace yurba::html
 			// A light child of a shadow host that no slot took. It has no box: a host shows its shadow tree, and its own
 			// children only where a slot takes them (the script moves those into the slot element).
 			bool unslotted() const;
+			// unslotted(), or a slot's own child while the slot shows the nodes given to it
+			bool undistributed() const;
+
+			// the text a ::first-line or ::first-letter box is cut from: the box is shown where the text is
+			virtual const element* shown_as() const { return this; }
+
 			void set_shadow_scope(int scope);
 			void set_scope_mark(int scope_root, bool slotted);
 
@@ -599,7 +614,13 @@ namespace yurba::html
 					child->parent(nullptr);
 
 				m_children.clear();
+				content_removed();
 			}
+
+			// all but ::before and ::after
+			void remove_content_children();
+
+			virtual void content_removed() {}
 
 			virtual void clearRecursive();
 
@@ -642,8 +663,14 @@ namespace yurba::html
 			virtual bool is_break() const;
 			virtual bool is_text() const;
 			struct child_boxes;
+			// Whether a child is a block in the flow, from the styles alone: what kind of box to make for the element.
+			// The boxes may turn out otherwise (render_item_block::init).
+			bool has_block_in_flow() const;
 			// for display: contents
 			void add_children_render_items(const std::shared_ptr<render_item>& ret) const;
+			// The children that get boxes, in order, when all are block-level. false when one of them needs an anonymous box.
+			// items: the element is a flex or grid container
+			bool block_level_children(bool items, std::vector<std::shared_ptr<element>>& out) const;
 
 			virtual html_tag* as_html_tag() { return nullptr; }
 
@@ -973,6 +1000,25 @@ namespace yurba::html
 			~tree_query();
 			tree_query(const tree_query&) = delete;
 			tree_query& operator=(const tree_query&) = delete;
+	};
+
+	// While alive, a query's descendant combinators remember which elements have a match at or above them: the todo
+	// apps ask for '[data-id="5"] .toggle', and every .toggle asked all its ancestors. For selectors without
+	// pseudo-classes, and a tree that doesn't change.
+	class ancestor_memo
+	{
+			std::map<std::pair<const void*, uint32_t>, std::unordered_map<const element*, bool>> m_known;
+			ancestor_memo* m_saved;
+
+		public:
+			ancestor_memo();
+			~ancestor_memo();
+			ancestor_memo(const ancestor_memo&) = delete;
+			ancestor_memo& operator=(const ancestor_memo&) = delete;
+
+			static ancestor_memo* current();
+
+			std::unordered_map<const element*, bool>& of(const css_compound_ref& left) { return m_known[{left.body(), left.index()}]; }
 	};
 
 	// the parent in the tree of the live tree_query; nullptr at the top of that tree

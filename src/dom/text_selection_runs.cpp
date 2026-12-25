@@ -214,7 +214,16 @@ namespace yurba::html
 			if(!enter_element(el, box, clip, visible, child_xform, child_transformed, all)) return;
 
 			for(const auto& child : el->children())
+			{
+				const size_t count = runs.size();
 				collect_runs(child, runs, clip, visible, child_xform, child_transformed, all);
+				if(!all || runs.size() != count || !child->is_text()) continue;
+
+				text_run run;
+				run.el = child;
+				run.unplaced = true;
+				runs.push_back(std::move(run));
+			}
 		}
 
 		void collect_runs(const element::ptr& el, std::vector<text_run>& runs)
@@ -399,37 +408,91 @@ namespace yurba::html
 			return map;
 		}
 
-		void runs_range_rects(document_container* container, const std::vector<text_run>& runs, const run_map* index,
-		                      const text_range& range, position::vector& rects, const position* clip, bool vertical_only)
+		void client_rects(document_container* container, const std::vector<text_run>& runs, const text_range& range,
+		                  position::vector& rects, std::vector<element::ptr>* texts)
 		{
 			rects.clear();
+			auto add = [&](const text_run& run, const position& rc)
+			{
+				rects.push_back(rc);
+				if(texts) texts->push_back(run.el);
+			};
 
 			size_t from;
 			size_t from_off;
 			size_t to;
 			size_t to_off;
-			if(index)
+			if(!order_range(runs, range, from, from_off, to, to_off)) return;
+
+			const element* last_el = nullptr;
+			size_t first = 0; // the text's first rect
+
+			for(size_t i = from; i <= to; i++)
 			{
-				if(range.empty()) return;
+				const text_run& run = runs[i];
+				if(run.unplaced) continue;
 
-				auto fi = index->find(range.start_el.get());
-				auto ti = index->find(range.end_el.get());
-				if(fi == index->end() || ti == index->end()) return;
+				const size_t a = i == from ? from_off : 0;
+				const size_t b = i == to ? to_off : run.text.size();
+				const pixel_t x1 = width_of(container, run, a);
+				const pixel_t x2 = std::max(x1, width_of(container, run, b));
+				const position rc = run_box(run, position(run.pos.x + x1, run.pos.y, x2 - x1, run.pos.height));
 
-				from = locate(runs, fi->second, range.start);
-				to = locate(runs, ti->second, range.end);
-				from_off = range.start - std::min(range.start, runs[from].base);
-				to_off = range.end - std::min(range.end, runs[to].base);
+				if(last_el != run.el.get()) first = rects.size();
+				last_el = run.el.get();
 
-				if(from > to || (from == to && from_off > to_off))
+				if(rects.size() == first)
 				{
-					std::swap(from, to);
-					std::swap(from_off, to_off);
+					add(run, rc);
+					continue;
+				}
+
+				position& line = rects.back();
+				const bool here = same_line(line, rc);
+
+				// an end at a text's edge gives an empty rect, unless the text has another
+				if(rc.width <= 0_px && (here || line.width > 0_px)) continue;
+
+				if(rc.width > 0_px && line.width <= 0_px)
+				{
+					line = rc;
+				}
+				// justified words have gaps between them; right-to-left ones go on to the left
+				else if(here && rc.right() >= line.x - 1)
+				{
+					const pixel_t right = std::max(line.right(), rc.right());
+					const pixel_t bottom = std::max(line.bottom(), rc.bottom());
+					line.x = std::min(line.x, rc.x);
+					line.y = std::min(line.y, rc.y);
+					line.width = right - line.x;
+					line.height = bottom - line.y;
+				}
+				else
+				{
+					add(run, rc);
 				}
 			}
-			else if(!order_range(runs, range, from, from_off, to, to_off))
+		}
+
+		void vertical_highlight_rects(document_container* container, const std::vector<text_run>& runs, const run_map& index,
+		                              const text_range& range, position::vector& rects, const position* clip)
+		{
+			rects.clear();
+			if(range.empty()) return;
+
+			auto fi = index.find(range.start_el.get());
+			auto ti = index.find(range.end_el.get());
+			if(fi == index.end() || ti == index.end()) return;
+
+			size_t from = locate(runs, fi->second, range.start);
+			size_t to = locate(runs, ti->second, range.end);
+			size_t from_off = range.start - std::min(range.start, runs[from].base);
+			size_t to_off = range.end - std::min(range.end, runs[to].base);
+
+			if(from > to || (from == to && from_off > to_off))
 			{
-				return;
+				std::swap(from, to);
+				std::swap(from_off, to_off);
 			}
 
 			if(clip)
@@ -449,11 +512,8 @@ namespace yurba::html
 				size_t b = i == to ? to_off : run.text.size();
 				if(a >= b && !(i == from && i == to)) continue;
 
-				if(vertical_only)
-				{
-					auto parent = run.el->parent();
-					if(!parent || parent->css().vertical_direction() == 0) continue;
-				}
+				auto parent = run.el->parent();
+				if(!parent || parent->css().vertical_direction() == 0) continue;
 
 				// no highlight for a lone space at a line end
 				if(run.space && (rects.empty() || !same_line(rects.back(), run_box(run)))) continue;

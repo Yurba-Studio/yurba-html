@@ -111,24 +111,56 @@ struct yurba::html::render_item::ink_area
 		void add_glyphs();
 		void add_shadows();
 		void add_outline();
-		void add_text_shadows();
 		void add_marker();
 		bool add_children();
 		bool add_escaped(const render_item& from, pixel_t dx, pixel_t dy);
 		static bool note_escaping_children(render_item& ri);
 };
 
-// glyphs extend past the line box
+// a text's own style has no font size, decorations or shadows: they are its parent's
+static const yurba::html::css_properties& text_style(const yurba::html::render_item& ri)
+{
+	const yurba::html::element* el = ri.src_el().get();
+	const yurba::html::element* parent = el->is_text() ? el->parent_ptr() : nullptr;
+	return (parent ? parent : el)->css();
+}
+
+yurba::html::pixel_t yurba::html::render_item::glyph_reach() const
+{
+	const css_properties& style = text_style(*this);
+	const pixel_t reach = style.get_font_size() * 0.35f;
+	if(!style.get_text_decorations()) return reach;
+
+	return std::max(reach, pixel_t(text_decorations_reach(style.get_text_decorations())));
+}
+
+yurba::html::position yurba::html::render_item::text_ink(const position& box) const
+{
+	const css_properties& style = text_style(*this);
+	const pixel_t gy = glyph_reach();
+	const pixel_t gx = style.get_font_size() * 0.2f;
+
+	position ink(box.x - gx, box.y - gy, box.width + gx * 2, box.height + gy * 2);
+	for(const auto& sh : style.get_text_shadows())
+	{
+		const pixel_t blur = sh.blur.calc_percent(0_px) * 3_px;
+		const pixel_t dx = sh.x.calc_percent(0_px);
+		const pixel_t dy = sh.y.calc_percent(0_px);
+
+		unite(ink,
+		      position(box.x + dx - blur - gx, box.y + dy - blur - gy, box.width + (blur + gx) * 2_px, box.height + (blur + gy) * 2_px));
+	}
+
+	return ink;
+}
+
 void yurba::html::render_item::ink_area::add_glyphs()
 {
 	if(!ri.src_el()->is_text() && !is_inline) return;
 
-	pixel_t gy = ri.css().get_font_size() * 0.35f;
-	pixel_t gx = ri.css().get_font_size() * 0.2f;
-
 	for(const auto& bx : boxes())
 	{
-		add(position(bx.x - gx, bx.y - gy, bx.width + gx * 2, bx.height + gy * 2));
+		add(ri.text_ink(bx));
 	}
 }
 
@@ -164,25 +196,6 @@ void yurba::html::render_item::ink_area::add_outline()
 	for(const auto& bx : boxes())
 	{
 		add(position(bx.x - reach, bx.y - reach, bx.width + reach * 2_px, bx.height + reach * 2_px));
-	}
-}
-
-void yurba::html::render_item::ink_area::add_text_shadows()
-{
-	if(!ri.src_el()->is_text() && !is_inline) return;
-
-	for(const auto& sh : ri.css().get_text_shadows())
-	{
-		const pixel_t blur = sh.blur.calc_percent(0_px) * 3_px;
-		const pixel_t dx = sh.x.calc_percent(0_px);
-		const pixel_t dy = sh.y.calc_percent(0_px);
-		const pixel_t gy = ri.css().get_font_size() * 0.35f;
-		const pixel_t gx = ri.css().get_font_size() * 0.2f;
-
-		for(const auto& bx : boxes())
-		{
-			add(position(bx.x + dx - blur - gx, bx.y + dy - blur - gy, bx.width + (blur + gx) * 2_px, bx.height + (blur + gy) * 2_px));
-		}
 	}
 }
 
@@ -375,6 +388,17 @@ yurba::html::position yurba::html::render_item::self_ink_bounds(bool& unbounded)
 {
 	// so an empty full-screen layer isn't repainted when a child changes
 	unbounded = false;
+
+	// most of the boxes, and only the glyphs count
+	if(m_text_leaf && !m_box && src_el()->is_text() && css().get_display() == display_inline_text)
+	{
+		if(!is_visible()) return position();
+
+		position ink = m_pos;
+		unite(ink, text_ink(m_pos));
+		return position(ink.x - 1_px, ink.y - 1_px, ink.width + 2_px, ink.height + 2_px);
+	}
+
 	if(paints_nothing_itself(*this)) return position();
 
 	ink_area area(*this);
@@ -383,7 +407,6 @@ yurba::html::position yurba::html::render_item::self_ink_bounds(bool& unbounded)
 	area.add_glyphs();
 	area.add_shadows();
 	area.add_outline();
-	area.add_text_shadows();
 	area.add_marker();
 
 	// antialiased edges can cover one more pixel
@@ -484,7 +507,6 @@ void yurba::html::render_item::compute_ink(position& out, position& out_local)
 	area.add_glyphs();
 	area.add_shadows();
 	area.add_outline();
-	area.add_text_shadows();
 	area.add_marker();
 
 	const bool escaping = m_ink_abs && !contains_absolute() && clips_overflow() && !is_inline;
@@ -645,6 +667,15 @@ void yurba::html::render_item::painted_bounds(position& acc, bool& any, pixel_t 
 	}
 
 	in_fixed = in_fixed || c.get_position() == element_position_fixed;
+
+	// A list scrolled far down reaches thousands of pixels above its box. Boxes that aren't contained by this one
+	// aren't clipped by it.
+	ink_bounds();
+	const bool clip =
+		c.get_overflow() > overflow_visible && c.get_display() != display_inline && !m_ink_fixed && (!m_ink_abs || contains_absolute());
+	position inner;
+	bool any_inner = false;
+
 	for(const auto& el : m_children)
 	{
 		if(el->css().get_position() == element_position_fixed)
@@ -654,7 +685,17 @@ void yurba::html::render_item::painted_bounds(position& acc, bool& any, pixel_t 
 			continue;
 		}
 
-		el->painted_bounds(acc, any, x + m_pos.x - get_scroll_left(), y + m_pos.y - get_scroll_top(), in_fixed);
+		el->painted_bounds(clip ? inner : acc, clip ? any_inner : any, x + m_pos.x - get_scroll_left(), y + m_pos.y - get_scroll_top(),
+		                   in_fixed);
+	}
+
+	if(any_inner)
+	{
+		const pixel_t left = std::max(inner.left(), box.left());
+		const pixel_t top = std::max(inner.top(), box.top());
+		const pixel_t right = std::min(inner.right(), box.right());
+		const pixel_t bottom = std::min(inner.bottom(), box.bottom());
+		if(right > left && bottom > top) add(position(left, top, right - left, bottom - top));
 	}
 }
 

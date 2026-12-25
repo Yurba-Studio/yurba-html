@@ -4,7 +4,6 @@
 #include "document_container.h"
 #include <algorithm>
 #include <cmath>
-#include <optional>
 
 namespace yurba::html
 {
@@ -15,44 +14,34 @@ namespace yurba::html
 		return css.get_va_shift().calc_percent(css.line_height().computed_value);
 	}
 
-	// An inline box's extent above and below its baseline with its half-leading (CSS 2.2 §10.8.1): vertical-align top,
-	// bottom, text-top and text-bottom align this box, not the glyphs (Chrome's). As Blink: the leading is the line height
-	// less the font's ascent + descent without the line gap (our ascent and descent carry its halves), its upper half
-	// floored in device px, so it may be negative (css21 vertical-align-117/118: Times 0.5in/1em). False for line-height:
-	// normal, where the line gap already sits in the font's ascent.
-	static bool leading_box(const css_properties& css, double dpr, pixel_t& over, pixel_t& under)
+	static double line_scale(const std::list<std::unique_ptr<line_box_item>>& items)
 	{
-		if(css.line_height().css_value.is_predefined()) return false;
-
-		const auto& fm = css.get_font_metrics();
-		const pixel_t lh = css.line_height().computed_value;
-		const double ascent = float(fm.ascent - fm.content_inset_top);
-		const double descent = float(fm.descent - fm.content_inset_bottom);
-		const double half = std::floor((float(lh) - ascent - descent) * dpr / 2 + 1e-4) / dpr;
-
-		over = pixel_t(float(ascent + half));
-		under = lh - over;
-		return true;
+		return items.empty() ? 1 : items.front()->get_el()->src_el()->device_pixel_ratio();
 	}
 
 	bool line_box::has_strut() const
 	{
 		if(m_items.empty()) return false;
 
-		auto el = m_items.front()->get_el()->src_el();
-		auto doc = el->get_document();
-		if(!doc || doc->mode() == quirks_mode) return false;
+		auto doc = m_items.front()->get_el()->src_el()->get_document();
+		return doc && doc->mode() == no_quirks_mode;
+	}
+
+	// vertical lines align the middles of their fonts and boxes, not the alphabetic baselines
+	static bool has_central_baseline(const std::list<std::unique_ptr<line_box_item>>& items)
+	{
+		if(items.empty()) return false;
 
 		// the block's writing mode; an inline-block inside may differ
-		auto block = el->parent();
+		auto block = items.front()->get_el()->src_el()->parent();
 		while(block && is_one_of(block->css().get_display(), display_inline, display_inline_text))
 			block = block->parent();
 
-		return block && block->css().get_writing_mode() == writing_mode_horizontal_tb;
+		return block && is_one_of(block->css().get_writing_mode(), writing_mode_vertical_rl, writing_mode_vertical_lr) &&
+		       is_one_of(block->css().get_text_orientation(), text_orientation_mixed, text_orientation_upright);
 	}
 
-	pixel_t line_box::calc_va_baseline(const va_context& current, vertical_align va, const font_metrics& new_font, pixel_t top,
-	                                   pixel_t bottom, pixel_t raise)
+	pixel_t line_box::calc_va_baseline(const va_context& current, vertical_align va, pixel_t over, pixel_t under, pixel_t raise)
 	{
 		switch(va)
 		{
@@ -63,16 +52,12 @@ namespace yurba::html
 		case va_sub:
 			return current.baseline + current.fm.sub_shift;
 		case va_middle:
-			// the box's middle (half of ascent - descent above its baseline) at half the parent's x-height, as Blink
-			return current.baseline - current.fm.x_height / 2_px + (new_font.ascent - new_font.descent) / 2_px;
+			// the box's middle at half the parent's x-height
+			return current.baseline - current.fm.x_height / 2_px + (over - under) / 2_px;
 		case va_text_top:
-			return current.baseline - (current.fm.height - current.fm.base_line()) + new_font.height - new_font.base_line();
+			return current.baseline - (current.fm.ascent - current.fm.content_inset_top) + over;
 		case va_text_bottom:
-			return current.baseline + current.fm.base_line() - new_font.base_line();
-		case va_bottom:
-			return bottom - new_font.base_line();
-		case va_top:
-			return top + new_font.height - new_font.base_line();
+			return current.baseline + (current.fm.descent - current.fm.content_inset_bottom) - under;
 		default:
 			return current.baseline;
 		}
@@ -211,30 +196,18 @@ namespace yurba::html
 
 	struct line_box::finisher
 	{
-			struct items_dimensions
+			struct extent
 			{
 					pixel_t top = 0_px;
 					pixel_t bottom = 0_px;
-					int count = 0;
-					pixel_t max_height = 0_px;
+					bool empty = true;
 
-					void add_item(const line_box_item* item)
+					void add(pixel_t t, pixel_t b)
 					{
-						top = std::min(top, item->top());
-						bottom = std::max(bottom, item->bottom());
-						max_height = std::max(max_height, item->height());
-						count++;
+						top = empty ? t : std::min(top, t);
+						bottom = empty ? b : std::max(bottom, b);
+						empty = false;
 					}
-
-					void add_range(pixel_t t, pixel_t b)
-					{
-						top = std::min(top, t);
-						bottom = std::max(bottom, b);
-						max_height = std::max(max_height, b - t);
-						count++;
-					}
-
-					pixel_t height() const { return bottom - top; }
 			};
 
 			struct inline_item_box
@@ -258,20 +231,24 @@ namespace yurba::html
 			float cixx = 0.0f;
 			pixel_t unbreakable_run = 0_px;
 
-			std::optional<pixel_t> line_height;
 			va_context current_context;
 			std::list<va_context> contexts;
-			double va_dpr = 1;
+			double va_dpr;
 
-			items_dimensions line_max_height;
-			items_dimensions top_aligned_max_height;
-			items_dimensions bottom_aligned_max_height;
-			items_dimensions inline_boxes_dims;
+			// boxes without text or edges count: not in quirks mode
+			bool strut = false;
+			bool central = false;
+			// around the baseline; the boxes aligned to the line's top and bottom aren't in it
+			extent line_extent;
+			pixel_t top_aligned_height = 0_px;
+			pixel_t bottom_aligned_height = 0_px;
+			// taken from the end of the line, inside the boxes still open there
+			std::shared_ptr<render_item> dropped_break;
 			pixel_t top_shift = 0_px;
 
 			std::list<inline_item_box> inlines;
 
-			finisher(line_box& l, const containing_block_context& cb) : line(l), containing_block_size(cb) {}
+			finisher(line_box& l, const containing_block_context& cb, double dpr) : line(l), containing_block_size(cb), va_dpr(dpr) {}
 
 			void align_text(bool may_justify);
 			void align_baselines();
@@ -279,11 +256,17 @@ namespace yurba::html
 			void place_x(line_box_item* lbi);
 			void enter_box(line_box_item* lbi);
 			bool place_on_baseline(line_box_item* lbi);
+			void use_box(const css_line_height_t& line_height, const font_metrics& fm);
+			// the central baseline above the alphabetic one
+			pixel_t central_shift(const font_metrics& fm) const;
+			pixel_t aligned_baseline(const va_context& parent, vertical_align va, pixel_t over, pixel_t under, pixel_t raise) const;
+			void count_box();
+			void count_break(const render_item& line_break);
+			void unite(pixel_t top, pixel_t bottom);
+			void add_aligned(vertical_align va, pixel_t height);
 			void add_extent(line_box_item* lbi, bool is_top_bottom_box);
 			void leave_box();
-			void set_fixed_height();
-			void set_inline_only_height();
-			void set_normal_height();
+			void set_height();
 			void place_boxes();
 			void enter_aligned_box(line_box_item* lbi);
 			void place_y(line_box_item* lbi);
@@ -322,6 +305,8 @@ namespace yurba::html
 				shift_x = 0_px;
 				spacing_x = (line.m_right - line.m_left) - line.m_width;
 			}
+			else if(line.m_rtl)
+				shift_x = std::max(0_px, line.m_right - line.m_left + line.m_align_extra - line.m_width);
 			break;
 
 		default:
@@ -334,21 +319,12 @@ namespace yurba::html
 	// justify, baseline alignment, line top and bottom
 	void line_box::finisher::align_baselines()
 	{
-		if(!line.m_default_line_height.css_value.is_predefined())
-		{
-			line_height = line.m_default_line_height.computed_value;
-		}
-
-		if(!line.m_items.empty())
-		{
-			auto doc = line.m_items.front()->get_el()->src_el()->get_document();
-			if(doc && doc->container()) va_dpr = doc->container()->device_pixel_ratio();
-		}
-
 		current_context.baseline = 0;
-		current_context.fm = line.m_font_metrics;
 		current_context.start_lbi = nullptr;
-		current_context.line_height = line.m_default_line_height.computed_value;
+		strut = line.has_strut();
+		central = has_central_baseline(line.m_items);
+		use_box(line.m_default_line_height, line.m_font_metrics);
+		if(strut) count_box();
 
 		line.m_rendered_width.reset();
 
@@ -368,6 +344,8 @@ namespace yurba::html
 
 			if(lbi->get_type() == line_box_item::type_inline_end) leave_box();
 		}
+
+		if(dropped_break) count_break(*dropped_break);
 	}
 
 	void line_box::finisher::add_widths(const line_box_item* lbi)
@@ -413,169 +391,149 @@ namespace yurba::html
 		}
 	}
 
+	void line_box::finisher::use_box(const css_line_height_t& line_height, const font_metrics& fm)
+	{
+		current_context.fm = fm;
+		current_context.counted = false;
+		leading_box(line_height, fm, va_dpr, current_context.over, current_context.under);
+
+		const pixel_t shift = central_shift(fm);
+		current_context.over -= shift;
+		current_context.under += shift;
+	}
+
+	pixel_t line_box::finisher::central_shift(const font_metrics& fm) const
+	{
+		if(!central) return 0_px;
+
+		const double descent = float(fm.descent - fm.content_inset_bottom);
+		const double height = float(fm.ascent - fm.content_inset_top) + descent;
+		return pixel_t(float(std::floor(height * va_dpr / 2 + 1e-4) / va_dpr - descent));
+	}
+
+	pixel_t line_box::finisher::aligned_baseline(const va_context& parent, vertical_align va, pixel_t over, pixel_t under,
+	                                             pixel_t raise) const
+	{
+		const pixel_t baseline = calc_va_baseline(parent, va, over, under, raise);
+		return is_one_of(va, va_text_top, va_text_bottom) ? baseline + central_shift(parent.fm) : baseline;
+	}
+
+	void line_box::finisher::count_box()
+	{
+		if(current_context.counted) return;
+
+		current_context.counted = true;
+		unite(current_context.baseline - current_context.over, current_context.baseline + current_context.under);
+	}
+
+	// In quirks mode a break has a line height of its own; outside inline boxes it counts only when nothing else does.
+	void line_box::finisher::count_break(const render_item& line_break)
+	{
+		if(strut) return;
+		if(contexts.empty() && (!line_extent.empty || top_aligned_height != 0_px || bottom_aligned_height != 0_px)) return;
+
+		const font_metrics& fm = line_break.css().get_font_metrics();
+		const pixel_t shift = central_shift(fm);
+		pixel_t over;
+		pixel_t under;
+		leading_box(line_break.css().line_height(), fm, va_dpr, over, under);
+		unite(current_context.baseline - over + shift, current_context.baseline + under + shift);
+	}
+
+	void line_box::finisher::unite(pixel_t top, pixel_t bottom)
+	{
+		line_box_item* group = current_context.start_lbi;
+		if(!group)
+		{
+			line_extent.add(top, bottom);
+			return;
+		}
+
+		group->add_item_height(top, bottom);
+		add_aligned(group->get_el()->css().get_vertical_align(), group->get_items_bottom() - group->get_items_top());
+	}
+
+	void line_box::finisher::add_aligned(vertical_align va, pixel_t height)
+	{
+		pixel_t& tallest = va == va_top ? top_aligned_height : bottom_aligned_height;
+		tallest = std::max(tallest, height);
+	}
+
 	void line_box::finisher::enter_box(line_box_item* lbi)
 	{
 		contexts.push_back(current_context);
 
 		const auto& ecss = lbi->get_el()->css();
-		pixel_t over = 0_px;
-		pixel_t under = 0_px;
-		if(is_one_of(ecss.get_vertical_align(), va_top, va_bottom))
+		const vertical_align va = ecss.get_vertical_align();
+		use_box(ecss.line_height(), ecss.get_font_metrics());
+
+		if(is_one_of(va, va_top, va_bottom))
 		{
 			current_context.baseline = 0;
 			current_context.start_lbi = lbi;
-			current_context.start_lbi->reset_items_height();
-
-			// the group spans the box's own leading too
-			if(leading_box(ecss, va_dpr, over, under))
-			{
-				current_context.start_lbi->add_item_height(-over, under);
-				(ecss.get_vertical_align() == va_top ? top_aligned_max_height : bottom_aligned_max_height).add_range(-over, under);
-			}
-		}
-		else if(current_context.start_lbi)
-		{
-			current_context.baseline =
-				calc_va_baseline(current_context, lbi->get_el()->css().get_vertical_align(), lbi->get_el()->css().get_font_metrics(),
-			                     current_context.start_lbi->top(), current_context.start_lbi->bottom(), va_raise(lbi->get_el()->css()));
+			lbi->reset_items_height();
 		}
 		else
-		{
-			current_context.start_lbi = nullptr;
-			current_context.baseline =
-				calc_va_baseline(current_context, lbi->get_el()->css().get_vertical_align(), lbi->get_el()->css().get_font_metrics(),
-			                     line_max_height.top, line_max_height.bottom, va_raise(lbi->get_el()->css()));
-		}
+			current_context.baseline = aligned_baseline(contexts.back(), va, current_context.over, current_context.under, va_raise(ecss));
 
-		// text-top/text-bottom put the leading box's edge, not the glyphs', on the parent's content edge, the
-		// parent font's ascent/descent without the line gap (calc_va_baseline aligned both fonts' height above and
-		// descent below the baseline, gap halves included)
-		if(is_one_of(ecss.get_vertical_align(), va_text_top, va_text_bottom) && leading_box(ecss, va_dpr, over, under))
-		{
-			const auto& nfm = ecss.get_font_metrics();
-			const auto& pfm = current_context.fm;
-
-			current_context.baseline += ecss.get_vertical_align() == va_text_top
-			                                ? pfm.content_inset_top + over - (nfm.height - nfm.base_line())
-			                                : nfm.base_line() - under - pfm.content_inset_bottom;
-		}
-
-		current_context.fm = lbi->get_el()->css().get_font_metrics();
-		current_context.line_height = lbi->get_el()->css().line_height().computed_value;
+		if(strut || lbi->width() != 0_px) count_box();
 	}
 
 	// true for a box aligned to the line's top or bottom
 	bool line_box::finisher::place_on_baseline(line_box_item* lbi)
 	{
-		pixel_t bl = current_context.baseline;
-		pixel_t content_offset = 0_px;
-		bool is_top_bottom_box = false;
-		bool ignore = false;
-
-		if(!is_one_of(lbi->get_el()->src_el()->css().get_display(), display_inline_text, display_inline))
+		const auto& ri = lbi->get_el();
+		const int display = ri->src_el()->css().get_display();
+		if(is_one_of(display, display_inline_text, display_inline))
 		{
-			content_offset = lbi->get_el()->content_offset_top();
-
-			switch(lbi->get_el()->css().get_vertical_align())
-			{
-			case va_bottom:
-			case va_top:
-				bl = 0;
-				is_top_bottom_box = true;
-				break;
-
-			case va_text_bottom:
-				lbi->pos().y = bl + current_context.fm.base_line() - lbi->get_el()->height() + content_offset;
-				ignore = true;
-				break;
-
-			case va_text_top:
-				lbi->pos().y = bl - current_context.fm.ascent + content_offset;
-				ignore = true;
-				break;
-
-			case va_middle:
-				lbi->pos().y = bl - current_context.fm.x_height / 2_px - lbi->get_el()->height() / 2_px + content_offset;
-				ignore = true;
-				break;
-
-			default:
-				bl = calc_va_baseline(current_context, lbi->get_el()->css().get_vertical_align(), lbi->get_el()->css().get_font_metrics(),
-				                      line_max_height.top, line_max_height.bottom, va_raise(lbi->get_el()->css()));
-				break;
-			}
+			lbi->pos().y = current_context.baseline - ri->get_last_baseline() + central_shift(ri->css().get_font_metrics());
+			return false;
 		}
 
-		if(!ignore)
+		// baseline-source: auto takes an inline-block's last baseline and an inline flex, grid or table's first
+		const bool first = is_one_of(display, display_inline_flex, display_inline_grid, display_inline_table);
+		pixel_t over = first ? ri->get_first_baseline() : ri->get_last_baseline();
+		if(central)
 		{
-			// baseline-source: auto takes an inline-block's last baseline and an inline flex, grid or table's first
-			const auto& ri = lbi->get_el();
-			const int disp = ri->src_el()->css().get_display();
-			const bool first = disp == display_inline_flex || disp == display_inline_grid || disp == display_inline_table;
-			lbi->pos().y = bl - (first ? ri->get_first_baseline() : ri->get_last_baseline()) + content_offset;
+			// without a baseline of its own the box stands on its middle
+			const bool own = over != ri->height() - ri->margin_bottom();
+			over = own ? over - central_shift(ri->css().get_font_metrics()) : ri->height() / 2_px;
 		}
 
-		return is_top_bottom_box;
+		const vertical_align va = ri->css().get_vertical_align();
+		const bool to_line_edge = is_one_of(va, va_top, va_bottom);
+
+		const pixel_t bl = to_line_edge ? 0_px : aligned_baseline(current_context, va, over, ri->height() - over, va_raise(ri->css()));
+		lbi->pos().y = bl - over + ri->content_offset_top();
+		return to_line_edge;
 	}
 
 	void line_box::finisher::add_extent(line_box_item* lbi, bool is_top_bottom_box)
 	{
+		if(lbi->get_type() != line_box_item::type_text_part)
+		{
+			// the end edge of a box without text; the start is counted in enter_box
+			if(lbi->get_type() == line_box_item::type_inline_end && lbi->width() != 0_px) count_box();
+			return;
+		}
+
+		const auto& ri = lbi->get_el();
+		if(ri->is_break())
+		{
+			count_break(*ri);
+			return;
+		}
+
 		if(is_top_bottom_box)
-		{
-			switch(lbi->get_el()->css().get_vertical_align())
-			{
-			case va_top:
-				top_aligned_max_height.add_item(lbi);
-				break;
-
-			case va_bottom:
-				bottom_aligned_max_height.add_item(lbi);
-				break;
-
-			default:
-				break;
-			}
-		}
-		else if(current_context.start_lbi)
-		{
-			current_context.start_lbi->add_item_height(lbi->top(), lbi->bottom());
-
-			switch(current_context.start_lbi->get_el()->css().get_vertical_align())
-			{
-			case va_top:
-				top_aligned_max_height.add_item(lbi);
-				break;
-
-			case va_bottom:
-				bottom_aligned_max_height.add_item(lbi);
-				break;
-
-			default:
-				break;
-			}
-		}
+			add_aligned(ri->css().get_vertical_align(), lbi->bottom() - lbi->top());
+		else if(ri->src_el()->is_inline_box())
+			unite(lbi->top(), lbi->bottom());
 		else
 		{
-			if(!lbi->get_el()->src_el()->is_inline_box())
-			{
-				line_max_height.add_item(lbi);
-			}
-			else
-			{
-				inline_boxes_dims.add_item(lbi);
-			}
-		}
+			count_box();
 
-		if(!lbi->get_el()->src_el()->is_inline_box() && !lbi->get_el()->css().line_height().css_value.is_predefined())
-		{
-			if(line_height.has_value())
-			{
-				line_height = std::max(line_height.value(), lbi->get_el()->css().line_height().computed_value);
-			}
-			else
-			{
-				line_height = lbi->get_el()->css().line_height().computed_value;
-			}
+			// with the fallback fonts' room
+			if(ri->css().line_height().css_value.is_predefined()) unite(lbi->top(), lbi->bottom());
 		}
 	}
 
@@ -587,96 +545,33 @@ namespace yurba::html
 		contexts.pop_back();
 	}
 
-	void line_box::finisher::set_fixed_height()
+	void line_box::finisher::set_height()
 	{
-		line.m_height = line_height.value();
-
-		if(line_max_height.count != 0)
+		// what is aligned to the top makes the line longer below, to the bottom above; the taller one goes first
+		auto fit_top = [&]
 		{
-			top_shift = std::abs(line_max_height.top.value());
-
-			const pixel_t top_shift_correction = (line_height.value() - line_max_height.height()) / 2_px;
-
-			// from the line's top to avoid rounding errors
-			line.m_baseline = line_height.value() - (top_shift_correction + line_max_height.height()) + line_max_height.bottom;
-			top_shift += top_shift_correction;
-
-			if(inline_boxes_dims.count)
-			{
-				const pixel_t diff2(std::abs(inline_boxes_dims.top.value()) - std::abs(top_shift.value()));
-				if(diff2 > 0_px)
-				{
-					line.m_height += diff2;
-					top_shift += diff2;
-					line.m_baseline += diff2;
-				}
-
-				const pixel_t diff1 = inline_boxes_dims.bottom - (line_max_height.bottom + top_shift_correction);
-				if(diff1 > 0_px)
-				{
-					line.m_height += diff1;
-				}
-			}
-		}
-		else if(inline_boxes_dims.count != 0)
-			set_inline_only_height();
-
-		const pixel_t top_down_height = std::max(top_aligned_max_height.max_height, bottom_aligned_max_height.max_height);
-		if(top_down_height > line.m_height)
+			line_extent.bottom = std::max(line_extent.bottom, line_extent.top + top_aligned_height);
+		};
+		auto fit_bottom = [&]
 		{
-			if(bottom_aligned_max_height.count)
-			{
-				top_shift += bottom_aligned_max_height.height() - line.m_height;
-			}
+			line_extent.top = std::min(line_extent.top, line_extent.bottom - bottom_aligned_height);
+		};
 
-			line.m_height = top_down_height;
-		}
-	}
-
-	// a line with nothing but inline boxes
-	void line_box::finisher::set_inline_only_height()
-	{
-		// the block's strut applies except in quirks mode, CSS 2.2 §10.8.1
-		if(line.has_strut())
+		if(bottom_aligned_height > top_aligned_height)
 		{
-			// matches Chrome: half-leading above the baseline is floored, in device px (Chrome lays out zoomed)
-			auto doc = line.m_items.front()->get_el()->src_el()->get_document();
-			const double dpr = doc && doc->container() ? doc->container()->device_pixel_ratio() : 1;
-
-			const double leading = float(line_height.value() - (line.m_font_metrics.ascent + line.m_font_metrics.descent));
-			pixel_t half = pixel_t(float(std::floor(leading * dpr / 2 + 1e-4) / dpr));
-
-			pixel_t top = std::min(inline_boxes_dims.top, -(line.m_font_metrics.ascent + half));
-			pixel_t bottom = std::max(inline_boxes_dims.bottom, line_height.value() - (line.m_font_metrics.ascent + half));
-
-			line.m_height = bottom - top;
-			top_shift = -top;
-			line.m_baseline = bottom;
+			fit_bottom();
+			fit_top();
 		}
 		else
 		{
-			line.m_height = inline_boxes_dims.height();
-			top_shift = std::abs(inline_boxes_dims.top.value());
-			line.m_baseline = inline_boxes_dims.bottom;
-		}
-	}
-
-	void line_box::finisher::set_normal_height()
-	{
-		// line-height: normal puts the line gap above the baseline
-		if((line_max_height.count != 0 || inline_boxes_dims.count != 0) && line.has_strut())
-		{
-			line_max_height.top = std::min(line_max_height.top, -(line.m_font_metrics.height - line.m_font_metrics.descent));
-			line_max_height.bottom = std::max(line_max_height.bottom, line.m_font_metrics.descent);
+			fit_top();
+			fit_bottom();
 		}
 
-		line_max_height.top = std::min(line_max_height.top, inline_boxes_dims.top);
-		line_max_height.bottom = std::max(line_max_height.bottom, inline_boxes_dims.bottom);
-
-		line.m_height = std::max({line_max_height.height(), top_aligned_max_height.height(), bottom_aligned_max_height.height()});
-
-		top_shift = -std::min(line_max_height.top, line_max_height.bottom - bottom_aligned_max_height.height());
-		line.m_baseline = line_max_height.bottom;
+		line.m_height = line_extent.bottom - line_extent.top;
+		// others take the alphabetic one
+		line.m_baseline = line_extent.bottom - central_shift(line.m_font_metrics);
+		top_shift = -line_extent.top;
 	}
 
 	// vertical-align top/bottom, relative shifts, inline boxes
@@ -692,12 +587,10 @@ namespace yurba::html
 		{
 			line_box_item* lbi = item.get();
 
-			if(is_one_of(lbi->get_type(), line_box_item::type_inline_start, line_box_item::type_inline_continue))
-				enter_aligned_box(lbi);
-			else if(lbi->get_type() == line_box_item::type_inline_end)
-				leave_box();
+			if(is_one_of(lbi->get_type(), line_box_item::type_inline_start, line_box_item::type_inline_continue)) enter_aligned_box(lbi);
 
 			place_y(lbi);
+			if(lbi->get_type() == line_box_item::type_inline_end) leave_box();
 
 			lbi->get_el()->apply_relative_shift(containing_block_size);
 
@@ -727,25 +620,17 @@ namespace yurba::html
 
 	void line_box::finisher::place_y(line_box_item* lbi)
 	{
-		if(current_context.start_lbi)
-		{
-			lbi->pos().y = current_context.baseline - lbi->get_el()->get_last_baseline() + lbi->get_el()->content_offset_top();
-		}
-		else if(is_one_of(lbi->get_el()->css().get_vertical_align(), va_top, va_bottom) && lbi->get_type() == line_box_item::type_text_part)
-		{
-			if(lbi->get_el()->css().get_vertical_align() == va_top)
-			{
-				lbi->pos().y = line.m_top + lbi->get_el()->content_offset_top();
-			}
-			else
-			{
-				lbi->pos().y = line.m_top + line.m_height - (lbi->bottom() - lbi->top()) + lbi->get_el()->content_offset_bottom();
-			}
-		}
+		const auto& ri = lbi->get_el();
+		const vertical_align va = ri->css().get_vertical_align();
+
+		if(ri->src_el()->is_inline_box() && va == va_top)
+			lbi->pos().y = line.m_top + ri->content_offset_top();
+		else if(ri->src_el()->is_inline_box() && va == va_bottom)
+			lbi->pos().y = line.m_top + line.m_height - (lbi->bottom() - lbi->top()) + ri->content_offset_top();
+		else if(current_context.start_lbi)
+			lbi->pos().y += current_context.baseline;
 		else
-		{
 			lbi->pos().y += line.m_top + top_shift;
-		}
 	}
 
 	void line_box::finisher::open_inline_box(line_box_item* lbi)
@@ -817,16 +702,15 @@ namespace yurba::html
 	{
 		restore_logical();
 
+		const double dpr = line_scale(m_items);
 		std::list<std::unique_ptr<line_box_item>> ret_items;
-		bool finished_with_break = false;
+		std::shared_ptr<render_item> line_break;
+
+		if(!m_items.empty() && m_items.back()->get_el()->is_break()) line_break = m_items.back()->get_el();
+		const bool finished_with_break = !last_box && line_break && !is_empty();
 
 		if(!last_box)
 		{
-			if(!is_empty())
-			{
-				finished_with_break = m_items.back()->get_el()->is_break();
-			}
-
 			drop_line_end(ret_items);
 		}
 		else
@@ -842,24 +726,24 @@ namespace yurba::html
 
 		if((is_empty() && !blank_with_boxes) || (last_box && is_break_only() && !boxes))
 		{
-			m_height = m_default_line_height.computed_value;
-			m_baseline = m_font_metrics.base_line();
+			const bool own_height = line_break && line_break->src_el()->get_document()->mode() != no_quirks_mode;
+			const css_line_height_t& line_height = own_height ? line_break->css().line_height() : m_default_line_height;
+			pixel_t over;
+			leading_box(line_height, own_height ? line_break->css().get_font_metrics() : m_font_metrics, dpr, over, m_baseline);
+			m_height = line_height.computed_value;
 			if(!last_box) carry_open_boxes(ret_items);
 			return ret_items;
 		}
 
 		if(needs_bidi()) reorder_bidi();
 
-		finisher f(*this, containing_block_size);
+		finisher f(*this, containing_block_size, dpr);
+		if(finished_with_break) f.dropped_break = line_break;
 
 		f.align_text(!last_box && !finished_with_break);
 		f.align_baselines();
 
-		if(f.line_height.has_value())
-			f.set_fixed_height();
-		else
-			f.set_normal_height();
-
+		f.set_height();
 		f.place_boxes();
 		f.continue_open_boxes(ret_items);
 

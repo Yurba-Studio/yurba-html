@@ -19,7 +19,15 @@ namespace yurba::html
 			el_before_after_base(const std::shared_ptr<document>& doc, bool before);
 
 			void add_style(const style& style) override;
+			// add_style() of a rule: combined when the declarations are first read
+			void add_rule(const std::shared_ptr<style>& rule, bool own_tree);
 			void compute_styles(bool recursive = true) override;
+			void refresh_styles(bool recursive = true) override;
+			void forget_rules();
+			void take_rules(const el_before_after_base& src);
+
+			const std::vector<std::shared_ptr<style>>* pseudo_rules() const override { return m_rules_known ? &m_rules : nullptr; }
+
 			// scopes: outer counters first; true if a text changed
 			bool fill_counters(const std::vector<counter_scope>& scopes);
 
@@ -33,6 +41,7 @@ namespace yurba::html
 					std::string separator;
 			};
 
+			void add_content(const style& style);
 			void add_text(const std::string& txt);
 			void add_function(const std::string& fnc, const std::string& params);
 			void add_keywords(const std::string& words);
@@ -42,6 +51,8 @@ namespace yurba::html
 			// true: open quote; compute_styles fills them from the quotes property
 			std::vector<std::pair<std::weak_ptr<element>, bool>> m_quotes;
 			std::vector<counter_text> m_counters;
+			std::vector<std::shared_ptr<style>> m_rules;
+			bool m_rules_known = true;
 	};
 
 	class el_before : public el_before_after_base

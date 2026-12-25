@@ -39,7 +39,7 @@ namespace yurba::html
 		position::vector rects;
 		for(size_t i = 0; i < m_find_matches.size() && m_find_vertical; i++)
 		{
-			runs_range_rects(m_container, runs, &index, m_find_matches[i], rects, clip, true);
+			vertical_highlight_rects(m_container, runs, index, m_find_matches[i], rects, clip);
 
 			web_color color = (int) i == m_find_current ? web_color(0xFF, 0x96, 0x32, 0xA0) : web_color(0xFF, 0xF1, 0x76, 0x90);
 			for(const auto& rc : rects)
@@ -48,7 +48,7 @@ namespace yurba::html
 
 		if(!m_selection.empty() && m_sel_paint_vertical)
 		{
-			runs_range_rects(m_container, runs, &index, m_selection, rects, clip, true);
+			vertical_highlight_rects(m_container, runs, index, m_selection, rects, clip);
 
 			web_color back;
 			web_color text;

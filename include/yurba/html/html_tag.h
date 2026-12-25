@@ -4,8 +4,10 @@
 #include "element.h"
 #include "background.h"
 #include "css_selector.h"
+#include "document_types.h"
 #include "line_box.h"
 #include "style.h"
+#include "style_pool.h"
 #include "stylesheet.h"
 #include "table.h"
 #include "scrollbar.h"
@@ -165,6 +167,8 @@ namespace yurba::html
 			bool m_layout_style_changed = false;
 			// since document::layout_changed last ran, for changes deeper than restyles compare
 			bool m_display_changed = false;
+			// white-space began or stopped preserving spaces: the text's boxes are built with or without them
+			bool m_spaces_changed = false;
 			// display: none, with restyles of the elements inside put off until it is shown (document::defer_hidden)
 			bool m_hidden_stale = false;
 			// display: none, and its descendants kept the styles they had before (document::skip_hidden_children)
@@ -209,7 +213,8 @@ namespace yurba::html
 
 			// What children's computed styles depend on, compared before and after a restyle: inherited values, plus the
 			// element's own box when a child uses inherit/unset or the element is inline (relative offsets reach its text).
-			uint64_t children_style_signature() const;
+			// hand gets css().child_signature(), which is mostly hashed for it anyway
+			uint64_t children_style_signature(uint64_t* hand = nullptr) const;
 			// inherits a property of its parent's own box (background, border colours) or animates: the parent's box is
 			// part of what it reads
 			bool reads_parent_box() const;
@@ -243,9 +248,17 @@ namespace yurba::html
 			void first_line_texts(std::vector<first_line_item>& out, std::vector<html_tag*>& blocks);
 			void first_line_style(const std::vector<html_tag*>& chain, style& out) const;
 			// hints go between master and author styles; m_master_styles counts master selectors in m_used_styles
-			std::unique_ptr<style> m_hints;
+			std::shared_ptr<style> m_hints;
 			uint32_t m_master_styles = 0;
 			bool m_anonymous = false;
+
+			bool only_plain_rules() const;
+			void find_tests(const html::css* const (&sheets)[3], rule_changes& c) const;
+			std::shared_ptr<const matched_rules> make_rules(const rule_changes& c, const rule_changes::outcome& now,
+			                                                style_pool& pool) const;
+			// The tree of the rule against the element's own: the shadow tree (:host), the slot's tree (::slotted()) or the
+			// tree around the shadow tree the element is in (::part())
+			rule_context context_of_rule(const css_selector& sel) const;
 
 		private:
 			bool m_style_read = false;
@@ -268,6 +281,24 @@ namespace yurba::html
 
 			// this element must be new and not yet styled
 			void share_styles_from(const html_tag& src);
+
+			// all that share_styles_from takes, without the element
+			struct kept_styles
+			{
+					string_id tag = empty_id;
+					style declared;
+					lazy_vector<std::pair<string_id, property_value>> vars;
+					used_list used;
+					uint32_t master = 0;
+					std::shared_ptr<css_properties> css;
+					std::shared_ptr<css_properties> text_css;
+					uint64_t layout_sig = 0;
+					bool layout_sig_valid = false;
+			};
+
+			kept_styles keep_styles() const;
+			void take_styles(const kept_styles& from, document& doc);
+			void positioned_changed(document* doc);
 			// apply styles the pseudo-elements' content children
 			void share_pseudo_elements_from(const html_tag& src, const std::function<void(const element::ptr&)>& apply);
 			// anonymous wrapper box
@@ -276,6 +307,7 @@ namespace yurba::html
 			bool appendChild(const element::ptr& el) override;
 			bool insertBefore(const element::ptr& el, const element::ptr& before) override;
 			bool removeChild(const element::ptr& el) override;
+			void content_removed() override;
 			void clearRecursive() override;
 
 			const string_map& attributes() const override { return m_attrs; }
@@ -291,6 +323,10 @@ namespace yurba::html
 			}
 
 			void remove_attr(const char* name) override;
+
+			// a checkbox or a radio button that is on, a selected <option>
+			virtual bool checked() const { return false; }
+
 			void reset_styles() override;
 			string_id tag() const override;
 			string_id id() const override;
@@ -304,13 +340,13 @@ namespace yurba::html
 			const string_map& attrs() const { return m_attrs; }
 
 			// the same attribute under another key, in its place
-			void rename_attr(std::string_view from, std::string to)
-			{
-				auto it = m_attrs.find(from);
-				if(it != m_attrs.end() && !m_attrs.contains(to)) it->first = std::move(to);
-			}
+			void rename_attr(std::string_view from, std::string to) { m_attrs.rename(from, std::move(to)); }
 
 			void set_attr(const char* name, const char* val) override;
+			// all of from's, for an element that has none
+			virtual void copy_attributes(const html_tag& from);
+			// the classes and the id from their attributes again: a quirks document has them in lower case
+			void read_names();
 
 			void set_tag_id(string_id tag) override { m_tag = tag; }
 
@@ -327,11 +363,18 @@ namespace yurba::html
 			// for an already styled element; refresh styles afterwards
 			void update_presentational_hint(string_id name, const std::string& value)
 			{
-				if(!m_hints) m_hints = std::make_unique<style>();
+				if(!m_hints)
+					m_hints = std::make_shared<style>();
+				else if(m_hints.use_count() > 1)
+					m_hints = std::make_shared<style>(*m_hints);
+
 				m_hints->add_property(name, value);
 			}
 
 			// before the hints of a styled element are made again from its attributes
+			// one object for the many elements with the same hints; add_presentational_hint copies it first
+			void share_presentational_hints(const std::shared_ptr<style>& hints) { m_hints = hints; }
+
 			void clear_presentational_hints() { m_hints.reset(); }
 
 			const char* get_attr(const char* name, const char* def = nullptr) const override;
@@ -346,8 +389,24 @@ namespace yurba::html
 			void rule_candidates(const html::css& stylesheet, std::vector<int>& out) const;
 			bool container_queries_match(const css_selector& sel) const;
 			void reset_styles_self();
+			// The rules after the change of names, from those matched before it; null where all have to be matched again.
+			// sheets: the browser's, the page's and the user's; kept: document::m_rule_changes
+			std::shared_ptr<const matched_rules> changed_rules(const html::css* const (&sheets)[3], std::vector<rule_changes>& kept,
+			                                                   style_pool& pool, const name_changes& names);
+			// in place of reset_styles_self and matching
+			void take_rules(const matched_rules& rules);
+			// nothing but its rules and its parent's style makes its style, and a new one starts nothing (transitions, loads)
+			bool style_is_plain() const;
+			// in place of take_rules and compute_styles(false)
+			void take_known(const known_restyle& known);
 			void apply_presentational_hints_self();
 			void refresh_styles(bool recursive = true) override;
+
+			// ::before and ::after: the rules their declarations come from, null where they came another way
+			virtual const std::vector<std::shared_ptr<style>>* pseudo_rules() const { return nullptr; }
+
+			const element* shown_as() const override;
+
 			// moves the hints aside so apply_presentational_hints() can re-add them after the master CSS
 			void save_presentational_hints();
 			bool is_range_input() const;
@@ -479,6 +538,8 @@ namespace yurba::html
 			element::ptr get_element_before(const style& style, bool create);
 			void prepare_box() override;
 			void release_first_letter();
+			// new ::first-letter or ::first-line rules: a drawn element gets its box anew, which runs prepare_box
+			void remake_drawn_box();
 
 		public:
 			bool has_first_line_rules() const { return !rare().m_first_line_rules.empty(); }
@@ -526,6 +587,7 @@ namespace yurba::html
 					// False: the boxes take all the text that may be on the first line, to find where it ends. True: they
 					// take the text up to there; at a width other than m_first_line_width it's measured again.
 					bool m_first_line_measured = false;
+					size_t m_first_line_content = 0; // of the texts it was measured with
 					pixel_t m_first_line_width = 0;
 					int m_first_line_tries = 0;
 					bool m_first_line_no_text = false;
@@ -533,6 +595,7 @@ namespace yurba::html
 					// the ancestor whose ::first-line also covers this block, and the blocks it covers
 					std::weak_ptr<element> m_first_line_cover;
 					std::vector<std::weak_ptr<element>> m_first_line_covered;
+					// the text this ::first-line or ::first-letter box is cut from
 					std::weak_ptr<element> m_first_line_source;
 
 					// scrollbars(), computed for a box that scrolls

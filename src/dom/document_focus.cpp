@@ -670,7 +670,8 @@ namespace yurba::html
 
 			for(const auto& option : ctl->options())
 			{
-				bool on = multiple ? option->get_attr("selected") != nullptr : index == selected;
+				const html_tag* tag = option->as_html_tag();
+				bool on = multiple ? tag && tag->checked() : index == selected;
 				if(on && !option->get_attr("disabled"))
 				{
 					const char* value = option->get_attr("value");

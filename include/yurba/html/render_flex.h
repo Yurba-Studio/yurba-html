@@ -21,6 +21,7 @@ namespace yurba::html
 			                       pixel_t& max_content, pixel_t& content_min) override;
 			// false for a wrapping column: its line count depends on its height
 			bool computes_intrinsic() const override;
+			bool fits_own_height() const override;
 
 		public:
 			explicit render_item_flex(std::shared_ptr<element> src_el) : render_item_block(std::move(src_el)) {}

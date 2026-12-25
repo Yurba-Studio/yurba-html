@@ -27,6 +27,9 @@ namespace yurba::html
 			std::shared_ptr<element> par;
 			const std::shared_ptr<css_properties>& parent_css;
 
+			std::shared_ptr<props_map> hints;
+			const std::vector<std::shared_ptr<style>>* rules = nullptr;
+
 			uint64_t cache_key = 0;
 			bool cacheable = false;
 			bool parent_by_value = false;
@@ -58,6 +61,7 @@ namespace yurba::html
 			css_transform old_transform;
 			bool check_transform = false;
 			int old_display = -1;
+			bool old_keeps_spaces = false;
 			uint64_t old_positioned = ~0ull;
 
 			style_pass(html_tag& el, const document::ptr& d, const char* text, std::shared_ptr<const inline_style_entry> entry)
@@ -71,9 +75,20 @@ namespace yurba::html
 				return el ? el->css_shared() : no_parent;
 			}
 
+			// as in el_text::is_white_space
+			static bool keeps_spaces(const html_tag& el)
+			{
+				return !is_one_of(el.css().get_white_space(), white_space_normal, white_space_nowrap, white_space_pre_line);
+			}
+
 			bool same_parent(const style_cache_entry& e) const
 			{
 				return e.parent == parent_css || (parent_by_value && e.by_value && e.parent_key == parent_key);
+			}
+
+			bool same_sources(const style_cache_entry& e) const
+			{
+				return e.hints == hints && (rules ? e.rules == *rules : e.rules.empty()) && e.selectors.same(self.m_used_styles);
 			}
 
 			void prepare_key();
@@ -92,12 +107,20 @@ namespace yurba::html
 	{
 		// Matched properties cache: same rules, style attribute and parent style give the same style.
 		// skipped wherever the style depends on more than that
+		rules = self.pseudo_rules();
 		if(doc->style_cache_on() && par && !self.is_root() && !self.m_anonymous && self.m_tag != empty_id && self.m_tag != _body_ &&
-		   self.animated_vars().empty() && self.animated_props().empty() && !self.m_hints && par->css().get_display() != display_contents &&
-		   _s(self.m_tag)[0] != '-' && !self.get_attr("lang") && !self.get_attr("xml:lang"))
+		   self.animated_vars().empty() && self.animated_props().empty() && par->css().get_display() != display_contents &&
+		   (rules || _s(self.m_tag)[0] != '-') && !self.get_attr("lang") && !self.get_attr("xml:lang"))
 		{
 			static const bool off = getenv("YURBA_HTML_NO_STYLE_CACHE") != nullptr;
-			cacheable = !off;
+			cacheable = !off && !t_checking_styles;
+		}
+
+		if(cacheable && self.m_hints)
+		{
+			// equal hints are one map
+			self.m_hints->rehome(doc->shared_styles());
+			hints = self.m_hints->shared_props();
 		}
 
 		// The parent by its values (css_properties::parent_value_key), not by address: elements whose parents were
@@ -109,7 +132,8 @@ namespace yurba::html
 			cacheable && !by_address && parent_css && parent_css->extra().transform_style != 1 && !dynamic_cast<const el_svg*>(&self);
 		parent_key = !cacheable ? 0 : parent_by_value ? parent_css->parent_value_key() : (uint64_t) (uintptr_t) parent_css.get();
 
-		scope = self.tree_scope() * 4 + (self.m_shadow_scope != 0 ? 2 : 0) + (self.m_slotted ? 1 : 0);
+		// trees with the same sheets are one class: the rows of a list of components share styles
+		scope = scope_class_of(&self, self.tree_scope()) * 4 + (self.m_shadow_scope != 0 ? 2 : 0) + (self.m_slotted ? 1 : 0);
 		near_ok = inline_entry && inline_entry->has_near;
 	}
 
@@ -127,9 +151,16 @@ namespace yurba::html
 		mix(parent_key);
 		mix((uint64_t) self.m_tag);
 		mix((uint64_t) scope);
+		mix((uint64_t) (uintptr_t) hints.get());
 
 		for(const auto& us : self.m_used_styles)
 			mix(((uint64_t) (uintptr_t) us.m_selector.get()) * 2 + (us.m_used ? 1 : 0));
+
+		if(rules)
+		{
+			for(const auto& rule : *rules)
+				mix((uint64_t) (uintptr_t) rule.get());
+		}
 
 		if(near_ok)
 		{
@@ -152,7 +183,7 @@ namespace yurba::html
 			{
 				const auto& e = nt->second;
 				if(e.is_near && !e.subst && same_parent(e) && e.tag == self.m_tag && e.scope == scope && e.replaced == self.is_replaced() &&
-				   e.style_attr == inline_entry->near_text && e.selectors.same(self.m_used_styles))
+				   e.style_attr == inline_entry->near_text && same_sources(e))
 				{
 					near_entry = &e;
 					// transform and z-index aren't in the layout signature (css_properties::box_signature)
@@ -166,7 +197,7 @@ namespace yurba::html
 		{
 			const auto& e = it->second;
 			bool eq = same_parent(e) && e.tag == self.m_tag && e.scope == scope && e.replaced == self.is_replaced() &&
-			          e.style_attr == (inline_text ? inline_text : "") && e.selectors.same(self.m_used_styles);
+			          e.style_attr == (inline_text ? inline_text : "") && same_sources(e);
 
 			// ancestors' custom properties aren't in the key
 			bool stale = false;
@@ -233,6 +264,7 @@ namespace yurba::html
 		check_transform = self.m_styles_computed && !self.m_animations && !self.m_renders.empty();
 		if(check_transform) old_transform = self.css().get_transform();
 		old_display = self.m_styles_computed ? (int) self.css().get_display() : -1;
+		old_keeps_spaces = keeps_spaces(self);
 		old_positioned = self.m_styles_computed ? self.css().positioned_key() : ~0ull;
 	}
 
@@ -378,6 +410,9 @@ namespace yurba::html
 			}
 
 			e.selectors = self.m_used_styles;
+			e.hints = hints;
+			if(rules) e.rules = *rules;
+
 			e.props = self.m_style.shared_props();
 			e.ua_values = self.m_style.shared_ua_values();
 			e.state = self.m_style.state();
@@ -400,6 +435,8 @@ namespace yurba::html
 				n.parent_key = e.parent_key;
 				n.by_value = e.by_value;
 				n.selectors = e.selectors;
+				n.hints = e.hints;
+				n.rules = e.rules;
 				n.props = e.props;
 				n.ua_values = e.ua_values;
 				n.state = e.state;
@@ -521,6 +558,35 @@ namespace yurba::html
 			self.m_rare_part->m_written_props.reset();
 	}
 
+	bool html_tag::style_is_plain() const
+	{
+		return m_styles_computed && m_layout_sig_valid && !m_inline_changed && !m_hints && !m_anonymous && !m_animations &&
+		       !m_hidden_stale && !m_children_skipped && m_var_decls.empty() && !m_style.has_custom() && animated_vars().empty() &&
+		       animated_props().empty() && !rare().m_except_from;
+	}
+
+	void html_tag::take_known(const known_restyle& known)
+	{
+		m_text_css.reset();
+		m_css.share(known.after);
+		m_used_styles = known.used;
+		m_master_styles = known.rules->master;
+		m_style.share_props(known.props, known.ua_values, known.state);
+
+		m_style_epoch++;
+		get_document()->note_style_change();
+
+		for_painted_renders(this,
+		                    [](const std::shared_ptr<render_item>& ri)
+		                    {
+								ri->note_restyled();
+								return true;
+							});
+
+		if(known.layout_sig != m_layout_sig) m_layout_style_changed = true;
+		m_layout_sig = known.layout_sig;
+	}
+
 	void html::html_tag::compute_styles(bool recursive)
 	{
 		// recompute without rebuild (inherited values changed) after the style attribute changed
@@ -581,6 +647,9 @@ namespace yurba::html
 		if(is_root()) doc->clear_style_cache();
 		if(pass.old_display != -1 && pass.old_display != (int) css().get_display()) m_display_changed = true;
 
+		if(pass.old_display != -1 && pass.old_keeps_spaces != style_pass::keeps_spaces(*this))
+			m_spaces_changed = std::any_of(m_children.begin(), m_children.end(), [](const element::ptr& c) { return c->is_text(); });
+
 		if(doc->has_counter_text())
 		{
 			const bool toggled = pass.old_display != -1 && (pass.old_display == display_none) != (css().get_display() == display_none);
@@ -593,7 +662,7 @@ namespace yurba::html
 		m_styles_computed = true;
 		m_style_epoch++;
 		doc->note_style_change();
-		if(css().positioned_key() != pass.old_positioned) doc->note_positioned_change();
+		if(css().positioned_key() != pass.old_positioned) positioned_changed(doc.get());
 
 		if(pass.check_transform) pass.transform_changed();
 
@@ -800,6 +869,13 @@ namespace yurba::html
 
 	void html_tag::propagate_animated_values(web_color old_color, visibility old_visibility)
 	{
+		// a child restyled in the middle of the animation may show another value than the parent did
+		auto follows = [](const property_value& declared, bool same)
+		{
+			if(declared.is<invalid>() || declared.is<inherit>() || declared.is<unset>()) return true;
+			return same && !declared.is<web_color>() && !declared.is<int>();
+		};
+
 		for(const auto& child : m_children)
 		{
 			auto tag = dynamic_cast<html_tag*>(child.get());
@@ -809,16 +885,36 @@ namespace yurba::html
 			visibility child_visibility = tag->css().get_visibility();
 			bool changed = false;
 
-			if(child_color == old_color && !tag->m_style.get_property(_color_).is<web_color>())
+			if(follows(tag->m_style.get_property(_color_), child_color == old_color))
 			{
-				tag->m_css->set_color(css().get_color());
-				changed = true;
+				anim_value value;
+				value.color = css().get_color();
+
+				if((!tag->m_animations || tag->m_animations->inherit_base(ap_color, value)) && child_color != value.color)
+				{
+					tag->m_css->set_color(value.color);
+					changed = true;
+				}
 			}
 
-			if(child_visibility == old_visibility && !tag->m_style.get_property(_visibility_).is<int>())
+			if(follows(tag->m_style.get_property(_visibility_), child_visibility == old_visibility))
 			{
-				tag->m_css->set_visibility(css().get_visibility());
-				changed = true;
+				anim_value value;
+				value.number = static_cast<float>(css().get_visibility());
+
+				if((!tag->m_animations || tag->m_animations->inherit_base(ap_visibility, value)) &&
+				   child_visibility != css().get_visibility())
+				{
+					tag->m_css->set_visibility(css().get_visibility());
+					changed = true;
+				}
+			}
+
+			// the lines of the boxes around it may be in the colour that changed
+			if(const text_decorations lines = tag->css().get_text_decorations())
+			{
+				tag->m_css->refresh_text_decorations(get_document().get(), &css());
+				if(!style_same(lines, tag->css().get_text_decorations())) changed = true;
 			}
 
 			if(changed) tag->propagate_animated_values(child_color, child_visibility);

@@ -89,12 +89,127 @@ namespace yurba::html
 		if(m_text_joined) m_settle_ms = now - m_joined_ms < m_settle_ms * 8 ? std::min(m_settle_ms * 2, 64000u) : 1000;
 
 		split_text(lines);
+		expand_texts(shared_from_this());
 		m_laid_out_ms = now;
 		if(!m_join_queued && joining_enabled())
 		{
 			m_join_queued = true;
 			src_el()->get_document()->queue_text_join(shared_from_this());
 		}
+	}
+
+	std::vector<text_line_piece> render_text::shown_pieces() const
+	{
+		std::vector<text_line_piece> ret;
+		if(m_skip) return ret;
+
+		if(const auto* pieces = line_pieces())
+		{
+			for(const auto& p : *pieces)
+			{
+				if(p.skip) continue;
+
+				ret.push_back(p);
+				ret.back().x -= static_cast<float>(line_base_x());
+			}
+		}
+		else if(has_piece())
+		{
+			text_line_piece p;
+			p.begin = static_cast<uint32_t>(is_fragment() ? m_frag_begin : m_piece_begin);
+			p.end = static_cast<uint32_t>(is_fragment() ? m_frag_end : m_piece_end);
+			p.width = m_pos.width;
+			ret.push_back(p);
+		}
+
+		return ret;
+	}
+
+	// an element's list of its boxes: made in place of old
+	void render_item_inline_context::replace_boxes(element& text, const std::vector<std::shared_ptr<render_item>>& old,
+	                                               const std::vector<std::shared_ptr<render_item>>& made)
+	{
+		std::vector<std::weak_ptr<render_item>> now;
+		now.reserve(text.m_renders.size() + made.size());
+
+		bool placed = false;
+		for(const auto& w : text.m_renders)
+		{
+			auto ri = w.lock();
+			if(!ri) continue;
+
+			if(std::ranges::find(old, ri) == old.end())
+			{
+				now.push_back(w);
+				continue;
+			}
+
+			if(!placed) now.insert(now.end(), made.begin(), made.end());
+			placed = true;
+		}
+
+		text.m_renders.swap(now);
+	}
+
+	void render_item_inline_context::expand_texts(const std::shared_ptr<render_item>& holder)
+	{
+		auto& kids = holder->m_children;
+		size_t sig = 0;
+		bool changed = false;
+		bool matched = true;
+
+		for(auto it = kids.begin(); it != kids.end();)
+		{
+			const auto box = *it;
+			auto* t = box->as_text();
+			if(!t)
+			{
+				if(dynamic_cast<render_item_inline*>(box.get())) expand_texts(box);
+
+				++it;
+				continue;
+			}
+
+			auto* text = t->has_piece() || t->is_fragment() ? nullptr : dynamic_cast<el_text*>(box->m_element.get());
+			if(!text || !text->uses_pieces())
+			{
+				++it;
+				continue;
+			}
+
+			if(!changed) sig = holder->dmg_children_sig(nullptr);
+			changed = true;
+
+			// the words are added at the end of the children
+			item_list rest;
+			rest.splice(rest.end(), kids, std::next(it), kids.end());
+			const auto next = rest.begin();
+			const bool at_end = rest.empty();
+			kids.erase(it);
+
+			const size_t count = kids.size();
+			const auto before = t->take_before();
+			text->add_piece_items(holder, box);
+			const std::vector<std::shared_ptr<render_item>> made(std::next(kids.begin(), static_cast<ptrdiff_t>(count)), kids.end());
+			replace_boxes(*text, {box}, made);
+
+			if(before && before->pieces.size() == made.size())
+			{
+				for(size_t i = 0; i < made.size(); i++)
+					made[i]->adopt_damage(before->pieces[i]);
+			}
+			else
+			{
+				matched = false;
+			}
+
+			kids.splice(kids.end(), rest);
+			it = at_end ? kids.end() : next;
+		}
+
+		// the damage check finds the same children unless something else changed
+		if(changed && matched && holder->bx().m_dmg_children == sig)
+			holder->bx_set(&box_part::m_dmg_children, holder->dmg_children_sig(nullptr));
 	}
 
 	// The items' private members are open to the context, their friend: the steps are its functions, not the structs'.
@@ -139,6 +254,12 @@ namespace yurba::html
 	{
 		m_join_queued = false;
 		m_joined_ms = document::join_clock_ms();
+
+		if(m_flowed)
+		{
+			drop_piece_tables(*this);
+			return;
+		}
 
 		if(m_line_boxes.empty() || fx().m_vertical != 0 || fx().m_in_vertical) return;
 
@@ -297,7 +418,11 @@ namespace yurba::html
 			kids.insert(next, line);
 			h.at = next;
 
-			if(s.texts.empty() || s.texts.back() != first->m_element.get()) s.texts.push_back(first->m_element.get());
+			if(s.texts.empty() || s.texts.back() != first->m_element.get())
+			{
+				s.texts.push_back(first->m_element.get());
+				static_cast<el_text*>(first->m_element.get())->drop_piece_table();
+			}
 
 			(*it)->m_element = line;
 			it = items.erase(std::next(it), run.li);
@@ -396,7 +521,7 @@ namespace yurba::html
 		auto line = new_render<render_text>(first->m_element);
 		render_item::s_created.fetch_sub(1, std::memory_order_relaxed); // never positioned
 
-		line->m_parent = first->m_parent;
+		line->take_parent_of(*first);
 		line->m_piece = render_text::piece_word;
 		line->m_piece_font = run.font;
 
@@ -406,6 +531,7 @@ namespace yurba::html
 		bool have_ink = false;
 		bool valid = true;
 		bool dirty = false;
+		bool inside = false;
 		bool restyled = false;
 		unsigned epoch = 0;
 		position ink;
@@ -437,6 +563,7 @@ namespace yurba::html
 			epoch = c->m_dmg_epoch;
 			if(!c->m_dmg_hidden) unite_box(ink, have_ink, c->m_dmg_self);
 			dirty = dirty || c->m_dmg_dirty;
+			inside = inside || c->m_dmg_inside;
 			restyled = restyled || c->m_dmg_restyled;
 		}
 
@@ -451,6 +578,7 @@ namespace yurba::html
 		line->m_dmg_in_fixed = first->m_dmg_in_fixed;
 		line->m_dmg_hidden = first->m_dmg_hidden;
 		line->m_dmg_dirty = dirty;
+		line->m_dmg_inside = inside;
 		line->m_dmg_restyled = restyled;
 
 		return line;
@@ -472,6 +600,7 @@ namespace yurba::html
 		if(!m_text_joined) return;
 
 		m_text_joined = false;
+		m_flowed = false;
 		split_state s;
 
 		if(!lines) m_line_boxes.clear();
@@ -580,7 +709,7 @@ namespace yurba::html
 			auto t = scratch ? render_text::new_piece(line->m_element) : new_render<render_text>(line->m_element);
 			render_item::s_created.fetch_sub(1, std::memory_order_relaxed); // never positioned
 
-			t->m_parent = line->m_parent;
+			t->take_parent_of(*line);
 			t->m_piece = static_cast<render_text::piece_kind>(p.kind);
 			if(p.part)
 			{
@@ -610,6 +739,7 @@ namespace yurba::html
 				t->m_dmg_in_fixed = line->m_dmg_in_fixed;
 				t->m_dmg_hidden = line->m_dmg_hidden;
 				t->m_dmg_dirty = line->m_dmg_dirty;
+				t->m_dmg_inside = line->m_dmg_inside;
 				t->m_dmg_restyled = line->m_dmg_restyled;
 
 				if(self.width > 0_px && self.height > 0_px)

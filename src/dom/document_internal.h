@@ -38,8 +38,11 @@ namespace yurba::html
 				return;
 			}
 
-			if(dynamic_cast<el_control*>(el.get()))
+			if(auto ctl = dynamic_cast<el_control*>(el.get()))
 			{
+				// changed by a script while it was in no document
+				ctl->text_children_changed();
+
 				bool has_internal = false;
 				for(const auto& child : el->children())
 				{
@@ -317,6 +320,27 @@ namespace yurba::html
 		}
 
 		// depth -1: whole subtree; 1: el and its pseudo-elements
+		// A list with the memory of the last one: most restyles list one element, and each made its vectors anew. A
+		// nested restyle finds none to take and makes its own.
+		template<class T>
+		class borrowed_list
+		{
+				std::vector<T>& m_home;
+
+			public:
+				std::vector<T> list;
+
+				explicit borrowed_list(std::vector<T>& home) : m_home(home), list(std::exchange(home, {})) { list.clear(); }
+
+				~borrowed_list()
+				{
+					if(list.capacity() <= 256) m_home = std::move(list);
+				}
+
+				borrowed_list(const borrowed_list&) = delete;
+				borrowed_list& operator=(const borrowed_list&) = delete;
+		};
+
 		inline void collect_display(const element::ptr& el, std::vector<intptr_t>& out, std::vector<element*>* els = nullptr,
 		                            int depth = -1)
 		{

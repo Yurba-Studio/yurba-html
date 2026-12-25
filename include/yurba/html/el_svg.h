@@ -8,6 +8,7 @@
 #include "types.h"
 #include <memory>
 #include <set>
+#include <utility>
 
 namespace yurba::html
 {
@@ -70,6 +71,8 @@ namespace yurba::html
 			struct pictures;
 			std::unique_ptr<pictures> m_pictures;
 			bool m_pictures_stale = true;
+			// shapes asked about since then and built alone; after a few the pictures are made
+			int m_shapes_alone = 0;
 			unsigned m_source_version = 0;
 			pictures* get_pictures(pixel_t width, pixel_t height);
 			std::shared_ptr<svg_picture> build_picture(size_t lo, size_t hi, pixel_t width, pixel_t height, const web_color& color,
@@ -87,6 +90,8 @@ namespace yurba::html
 			uint64_t m_url_definitions = 0;
 			bool m_url_stale = true;
 			bool m_attributes_changed = false;
+			bool m_source_dirty = false;
+			bool m_restyled = false;
 
 			// serializes the children again if their styles gave them another markup; true if it did
 			bool refresh_source();
@@ -110,12 +115,21 @@ namespace yurba::html
 			// the SVG children are kept for scripts but never laid out; this re-serializes them
 			void update_source();
 
+			// a script changed the elements: the next style refresh of the SVG serializes them
+			void mark_source_dirty() { m_source_dirty = true; }
+
+			bool source_dirty() const { return m_source_dirty; }
+
 			// the foreignObjects by preorder index, bottom first
 			const std::vector<std::pair<size_t, std::weak_ptr<element>>>& foreign_objects() const { return m_foreign; }
 
 			// where the foreignObject with that index is drawn in a box of that size
 			svg_foreign_geometry foreign_geometry(size_t index, pixel_t width, pixel_t height);
 			void compute_styles(bool recursive = true) override;
+
+			// a descendant was restyled: true for the first one since descendant_styles_changed
+			bool note_restyled() { return !std::exchange(m_restyled, true); }
+
 			void descendant_styles_changed(const std::function<void(const position&)>& redraw_box) override;
 			// restores the case the HTML parser lowercased (linearGradient, viewBox)
 			static const char* svg_name(const std::string& lowercase_name);

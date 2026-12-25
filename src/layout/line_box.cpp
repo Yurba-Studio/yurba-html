@@ -156,6 +156,23 @@ yurba::html::pixel_t yurba::html::lbi_continue::width() const
 	return 0_px;
 }
 
+void yurba::html::line_box::fit_tab(line_box_item& item) const
+{
+	if(item.get_type() != line_box_item::type_text_part) return;
+
+	const auto& ri = item.get_el();
+	const auto* t = ri->as_text();
+	if(!t || t->m_piece != render_text::piece_tab || t->line_pieces() || ri->is_white_space()) return;
+
+	const auto* text = dynamic_cast<const el_text*>(ri->src_el().get());
+	if(!text) return;
+
+	const pixel_t width = text->tab_width((m_rtl ? m_rtl_start : m_left) + m_width);
+	ri->pos().width = width;
+	item.set_rendered_min_width(width);
+	item.set_rendered_natural_width(width);
+}
+
 void yurba::html::line_box::add_item(std::unique_ptr<line_box_item> item)
 {
 	item->get_el()->skip(false);
@@ -180,6 +197,7 @@ void yurba::html::line_box::add_item(std::unique_ptr<line_box_item> item)
 	if(add)
 	{
 		restore_logical();
+		fit_tab(*item);
 
 		item->m_logical = m_next_logical++;
 		item->place_to(m_left + m_width, m_top);
@@ -250,6 +268,21 @@ std::shared_ptr<yurba::html::render_item> yurba::html::line_box::get_last_text_p
 	return nullptr;
 }
 
+bool yurba::html::line_box::text_extent(const element* text, pixel_t& left, pixel_t& right) const
+{
+	bool found = false;
+	for(const auto& item : m_items)
+	{
+		const auto& ri = item->get_el();
+		if(item->get_type() != line_box_item::type_text_part || !ri || ri->skip() || ri->src_el().get() != text) continue;
+
+		left = found ? std::min(left, ri->pos().left()) : ri->pos().left();
+		right = found ? std::max(right, ri->pos().right()) : ri->pos().right();
+		found = true;
+	}
+	return found;
+}
+
 bool yurba::html::line_box::can_hold(const std::unique_ptr<line_box_item>& item, white_space ws) const
 {
 	if(!item->get_el()->src_el()->is_inline())
@@ -281,8 +314,10 @@ bool yurba::html::line_box::can_hold(const std::unique_ptr<line_box_item>& item,
 			return true;
 		}
 
+		const bool space_breaks = breaks_after_itself(item->get_el());
 		if(ws == white_space_nowrap || ws == white_space_pre ||
-		   (item->get_el()->is_space() && (ws == white_space_pre_wrap || break_white_space(item->get_el()) == white_space_pre_wrap)))
+		   (item->get_el()->is_space() && !space_breaks &&
+		    (ws == white_space_pre_wrap || break_white_space(item->get_el()) == white_space_pre_wrap)))
 		{
 			return true;
 		}
@@ -338,6 +373,10 @@ bool yurba::html::line_box::can_hold(const std::unique_ptr<line_box_item>& item,
 		{
 			// what can't break off here goes to the next line with what it is glued to, from the last opportunity on
 			if(unbroken) return !has_break_before(item->get_el());
+
+			const auto& css = item->get_el()->css();
+			if(space_breaks && (css.get_overflow_wrap() != overflow_wrap_normal || css.get_word_break() == word_break_break_word))
+				return false;
 
 			// a word glued to all before it overflows, unless overflow-wrap may break it anywhere; so does the first
 			// part of a word with breaks inside ("/b-" after "a"), but not one that only word-break splits up
@@ -463,6 +502,7 @@ std::list<std::unique_ptr<yurba::html::line_box_item>> yurba::html::line_box::ne
 
 	if(add != 0_px)
 	{
+		m_rtl_start += m_right - right;
 		m_left = left;
 		m_right = right;
 		m_width = 0_px;

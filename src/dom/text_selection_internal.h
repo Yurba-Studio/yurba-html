@@ -24,6 +24,7 @@ namespace yurba::html
 				uint_ptr font;
 				size_t base = 0; // byte offset within the node's text
 				bool space = false;
+				bool unplaced = false; // a text with no box, only collected with all
 				// the ancestors' transforms; pos and text measuring stay untransformed
 				transform_matrix xform;
 				bool transformed = false;
@@ -39,7 +40,7 @@ namespace yurba::html
 		bool enter_element(const element::ptr& el, position& clip_box, const position*& clip, bool& visible, transform_matrix& xform,
 		                   bool& transformed, bool all);
 
-		// all: include user-select: none text
+		// all: include user-select: none text and texts without a box
 		void collect_runs(const element::ptr& el, std::vector<text_run>& runs, const position* clip, bool visible,
 		                  const transform_matrix& xform, bool transformed, bool all = false);
 		void collect_runs(const element::ptr& el, std::vector<text_run>& runs);
@@ -65,9 +66,12 @@ namespace yurba::html
 
 		run_map make_run_map(const std::vector<text_run>& runs);
 
-		// index null: linear search; with a clip, a range with no runs inside it gets no boxes
-		void runs_range_rects(document_container* container, const std::vector<text_run>& runs, const run_map* index,
-		                      const text_range& range, position::vector& rects, const position* clip = nullptr, bool vertical_only = false);
+		// what a highlight over vertical text paints; a range with no runs inside the clip gets no boxes
+		void vertical_highlight_rects(document_container* container, const std::vector<text_run>& runs, const run_map& index,
+		                              const text_range& range, position::vector& rects, const position* clip);
+		// Range.getClientRects of the texts; texts: the one of each rect
+		void client_rects(document_container* container, const std::vector<text_run>& runs, const text_range& range,
+		                  position::vector& rects, std::vector<element::ptr>* texts);
 
 		// false when the node has no run on the page
 		bool text_caret(document_container* container, const element::ptr& el, size_t offset, position& rc);

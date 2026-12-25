@@ -260,23 +260,40 @@ namespace yurba::html
 		return nullptr;
 	}
 
+	const element* html::html_tag::shown_as() const
+	{
+		if(!m_rare_part) return this;
+
+		const auto text = m_rare_part->m_first_line_source.lock();
+		return text ? text.get() : this;
+	}
+
+	void html::html_tag::remake_drawn_box()
+	{
+		if(!m_styles_computed || std::ranges::all_of(render_items(), [](const auto& ri) { return ri.expired(); })) return;
+
+		if(auto doc = get_document()) doc->pseudo_removed(shared_from_this());
+	}
+
 	void html::html_tag::release_first_letter()
 	{
 		if(auto box = rare().m_first_letter.lock())
 		{
+			auto doc = get_document();
+			auto owner = std::dynamic_pointer_cast<html_tag>(box->parent());
+			if(doc) doc->forget_reusable_renders(owner.get(), this);
+
 			bool drawn = false;
 			for(const auto& ri : box->render_items())
 				drawn = drawn || !ri.expired();
 
-			if(drawn)
+			if(drawn && doc)
 			{
-				if(auto doc = get_document()) doc->pseudo_removed(shared_from_this());
+				doc->pseudo_removed(shared_from_this());
+				if(owner && owner.get() != this) doc->pseudo_removed(owner);
 			}
 
-			if(auto owner = std::dynamic_pointer_cast<html_tag>(box->parent()))
-			{
-				owner->m_children.remove(box);
-			}
+			if(owner) owner->m_children.remove(box);
 
 			box->parent(nullptr);
 		}
@@ -378,6 +395,8 @@ namespace yurba::html
 		{
 			for(const auto& child : parent->children())
 			{
+				if(child->undistributed()) continue;
+
 				const auto& c = child->css();
 				if(c.get_display() == display_none || c.get_float() != float_none ||
 				   is_one_of(c.get_position(), element_position_absolute, element_position_fixed))
@@ -392,7 +411,7 @@ namespace yurba::html
 				}
 
 				if(child->is_replaced() || child->tag() == _br_ ||
-				   !is_one_of(c.get_display(), display_inline, display_block, display_list_item))
+				   !is_one_of(c.get_display(), display_inline, display_block, display_list_item, display_contents))
 				{
 					stop = true;
 					return nullptr;
@@ -438,6 +457,7 @@ namespace yurba::html
 		auto box = std::make_shared<html_tag>(doc);
 		box->m_tag = __tag_before_;
 		box->rare_w().m_is_first_letter_box = true;
+		box->rare_w().m_first_line_source = text;
 
 		std::string first = text->text().substr(0, bytes);
 		bool joined = false;
@@ -464,6 +484,7 @@ namespace yurba::html
 
 		auto letter = std::make_shared<el_text>(first, doc);
 
+		doc->forget_reusable_renders(owner.get(), this);
 		box->parent(owner);
 		owner->m_children.insert(owner->m_children.find(text.get()), box);
 		letter->parent(box);
@@ -517,7 +538,7 @@ namespace yurba::html
 			for(const auto& child : el->children())
 			{
 				if(stop) return;
-				if(child->is_comment()) continue;
+				if(child->is_comment() || child->undistributed()) continue;
 
 				if(auto text = std::dynamic_pointer_cast<el_text>(child))
 				{
@@ -655,6 +676,19 @@ namespace yurba::html
 		first_line_texts(texts, blocks);
 
 		if(texts.empty()) return;
+
+		size_t content = texts.size();
+		for(const auto& item : texts)
+			content = content * 31 + std::hash<std::string>{}(static_cast<const el_text&>(*item.text).text());
+
+		if(content != rare().m_first_line_content)
+		{
+			auto& own = rare_w();
+			own.m_first_line_content = content;
+			own.m_first_line_measured = own.m_first_line_no_text = false;
+			own.m_first_line_tries = 0;
+		}
+
 		if(rare().m_first_line_measured && rare().m_first_line_no_text) return;
 
 		size_t last = texts.size() - 1;
@@ -712,6 +746,7 @@ namespace yurba::html
 			auto piece = std::make_shared<el_text>(whole.substr(0, bytes), doc);
 			if(text->uses_pieces()) piece->use_pieces();
 
+			doc->forget_reusable_renders(owner.get(), this);
 			box->parent(owner);
 			owner->m_children.insert(owner->m_children.find(texts[i].text.get()), box);
 			piece->parent(box);
@@ -751,16 +786,21 @@ namespace yurba::html
 		{
 			if(auto box = part.box.lock())
 			{
+				auto doc = get_document();
+				auto owner = std::dynamic_pointer_cast<html_tag>(box->parent());
+				if(doc) doc->forget_reusable_renders(owner.get(), this);
+
 				bool drawn = false;
 				for(const auto& ri : box->render_items())
 					drawn = drawn || !ri.expired();
 
-				if(drawn)
+				if(drawn && doc)
 				{
-					if(auto doc = get_document()) doc->pseudo_removed(shared_from_this());
+					doc->pseudo_removed(shared_from_this());
+					if(owner && owner.get() != this) doc->pseudo_removed(owner);
 				}
 
-				if(auto owner = std::dynamic_pointer_cast<html_tag>(box->parent())) owner->m_children.remove(box);
+				if(owner) owner->m_children.remove(box);
 				box->parent(nullptr);
 			}
 

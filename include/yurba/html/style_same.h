@@ -223,14 +223,15 @@ namespace yurba::html
 		return a.kind == b.kind && style_same(a.tx, b.tx) && style_same(a.ty, b.ty) && style_same(a.v, b.v);
 	}
 
-	YH_STYLE_SAME_SIZE(font_metrics, 44);
+	YH_STYLE_SAME_SIZE(font_metrics, 52);
 
 	inline bool style_same(const font_metrics& a, const font_metrics& b)
 	{
 		return a.font_size == b.font_size && a.height == b.height && a.ascent == b.ascent && a.descent == b.descent &&
 		       a.x_height == b.x_height && a.ch_width == b.ch_width && a.draw_spaces == b.draw_spaces && a.sub_shift == b.sub_shift &&
 		       a.super_shift == b.super_shift && a.content_inset_top == b.content_inset_top &&
-		       a.content_inset_bottom == b.content_inset_bottom;
+		       a.content_inset_bottom == b.content_inset_bottom && a.underline_thickness == b.underline_thickness &&
+		       a.em_descent == b.em_descent;
 	}
 } // namespace yurba::html
 

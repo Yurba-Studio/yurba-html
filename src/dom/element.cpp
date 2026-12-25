@@ -6,6 +6,8 @@
 #include "render_flex.h"
 #include "render_grid.h"
 #include "render_inline.h"
+#include "render_block_context.h"
+#include "render_inline_context.h"
 #include "el_text.h"
 #include "render_table.h"
 #include "el_before_after.h"
@@ -18,6 +20,9 @@
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__SSE__)
+#include <xmmintrin.h>
+#endif
 
 namespace yurba::html
 {
@@ -71,6 +76,14 @@ namespace yurba::html
 				}
 		};
 
+		static void prefetch(const void* p, size_t size)
+		{
+#if defined(_M_X64) || defined(_M_IX86) || defined(__SSE__)
+			for(size_t at = 0; at < size; at += 64)
+				_mm_prefetch(static_cast<const char*>(p) + at, _MM_HINT_T0);
+#endif
+		}
+
 		void* alloc(size_t size)
 		{
 			const size_t i = (size + 15) / 16;
@@ -81,7 +94,11 @@ namespace yurba::html
 			{
 				if(void* p = t_cache.heads[i])
 				{
-					t_cache.heads[i] = *static_cast<void**>(p);
+					void* next = *static_cast<void**>(p);
+					t_cache.heads[i] = next;
+					// a script makes elements in a row, and the free cells are seldom in the processor's cache
+					if(next) prefetch(next, i * 16);
+
 					t_cache.bytes -= i * 16;
 					t_cache.reused++;
 					return p;
@@ -267,11 +284,35 @@ namespace yurba::html
 		cout.end_node();
 	}
 
+	bool element::has_block_in_flow() const
+	{
+		for(const auto& el : m_children)
+		{
+			const auto& c = el->css();
+			if(c.get_display() == display_contents)
+			{
+				if(el->has_block_in_flow()) return true;
+				continue;
+			}
+
+			if(el->is_block_box() && !el->is_float() && !is_one_of(c.get_position(), element_position_absolute, element_position_fixed))
+				return true;
+		}
+
+		return false;
+	}
+
 	std::shared_ptr<render_item> element::create_render_item(const std::shared_ptr<render_item>& parent_ri)
 	{
 		prepare_box();
 
 		std::shared_ptr<render_item> ret;
+
+		auto make_block = [&]() -> std::shared_ptr<render_item>
+		{
+			if(has_block_in_flow()) return new_render<render_item_block_context>(shared_from_this());
+			return new_render<render_item_inline_context>(shared_from_this());
+		};
 
 		const style_display display = css().get_display();
 		if(display == display_table_column || display == display_table_column_group || display == display_table_footer_group ||
@@ -286,7 +327,7 @@ namespace yurba::html
 		else if(display == display_block || display == display_table_cell || display == display_table_caption ||
 		        display == display_list_item || display == display_inline_block)
 		{
-			ret = new_render<render_item_block>(shared_from_this());
+			ret = make_block();
 		}
 		else if(display == display_table || display == display_inline_table)
 		{
@@ -314,7 +355,7 @@ namespace yurba::html
 		if((display == display_flex || display == display_inline_flex || display == display_grid || display == display_inline_grid) &&
 		   dynamic_cast<const el_control*>(this) && static_cast<const el_control*>(this)->is_text_field())
 		{
-			ret = new_render<render_item_block>(shared_from_this());
+			ret = make_block();
 		}
 
 		if(ret)
@@ -342,11 +383,15 @@ namespace yurba::html
 			bool top_layer;
 			bool assigned;
 			const el_meter* meter;
+			bool textarea;
 			bool own;
 			bool in_block;
 			bool in_items;
 
 			using child_iter = child_list::const_iterator;
+
+			// ret: the box the children's boxes go into
+			static child_boxes of(const element& self, document* doc, const render_item* ret);
 
 			// White space that would get boxes only to lose them in init: render_item_block drops a run of inline boxes
 			// that is all white space next to block-level boxes, flex and grid containers drop white space that starts a
@@ -366,13 +411,14 @@ namespace yurba::html
 			bool shown(const element::ptr& el) const
 			{
 				if(meter) return el->tag() == (meter->native() ? __tag_meter_native_bar_ : __tag_meter_inner_);
-				if(assigned && !el->m_slotted) return false;
+				if(textarea) return el->tag() == __tag_field_text_;
+				if(assigned && !el->shown_as()->m_slotted) return false;
 
 				// top-layer boxes are appended to the root
 				if(top_layer && doc->in_top_layer(el.get())) return false;
 
 				// <relative-time>Nov 28, 2026</relative-time> showed its fallback text next to the shadow tree's "5 minutes ago"
-				if(self.m_shadow_scope != 0 && el->m_scope_root != self.m_shadow_scope) return false;
+				if(self.m_shadow_scope != 0 && el->shown_as()->unslotted()) return false;
 
 				// the provisional frame: what a streaming parser would not have reached yet
 				if(doc && doc->render_cutoff_hides(el.get())) return false;
@@ -445,17 +491,16 @@ namespace yurba::html
 			}
 	};
 
-	void element::add_children_render_items(const std::shared_ptr<render_item>& ret) const
+	element::child_boxes element::child_boxes::of(const element& self, document* doc, const render_item* ret)
 	{
-		auto doc = get_document();
-		bool top_layer = doc && doc->has_top_layer();
+		const bool top_layer = doc && doc->has_top_layer();
 
 		// A slot that was given nodes shows them and not its own children, which are what it shows with none.
 		// Reddit's search field has a magnifier in its icon slot and passes its logo into it: both were drawn.
 		bool assigned = false;
-		if(tag() == _slot_)
+		if(self.tag() == _slot_)
 		{
-			for(const auto& el : m_children)
+			for(const auto& el : self.m_children)
 			{
 				if(el->m_slotted)
 				{
@@ -466,13 +511,21 @@ namespace yurba::html
 		}
 
 		// a <progress> or <meter> shows one pair of its internal boxes, never its fallback content
-		const el_meter* meter = tag() == _progress_ || tag() == _meter_ ? dynamic_cast<const el_meter*>(this) : nullptr;
+		const el_meter* meter = is_one_of(self.tag(), _progress_, _meter_) ? dynamic_cast<const el_meter*>(&self) : nullptr;
 
-		const bool own = ret && ret->src_el().get() == this;
-		const bool in_block = ret && typeid(*ret) == typeid(render_item_block);
+		const bool own = ret && ret->src_el().get() == &self;
+		const bool in_block = ret && (typeid(*ret) == typeid(render_item_block) || typeid(*ret) == typeid(render_item_block_context) ||
+		                              typeid(*ret) == typeid(render_item_inline_context));
 		const bool in_items = ret && (typeid(*ret) == typeid(render_item_flex) || typeid(*ret) == typeid(render_item_grid));
 
-		const child_boxes boxes{*this, doc.get(), top_layer, assigned, meter, own, in_block, in_items};
+		return {self, doc, top_layer, assigned, meter, self.tag() == _textarea_, own, in_block, in_items};
+	}
+
+	void element::add_children_render_items(const std::shared_ptr<render_item>& ret) const
+	{
+		const auto doc = get_document();
+		const child_boxes boxes = child_boxes::of(*this, doc.get(), ret.get());
+
 		for(auto at = m_children.cbegin(); at != m_children.cend(); ++at)
 		{
 			const auto& el = *at;
@@ -506,6 +559,46 @@ namespace yurba::html
 				ret->add_child(ri);
 			}
 		}
+	}
+
+	bool element::block_level_children(bool items, std::vector<element::ptr>& out) const
+	{
+		const auto doc = get_document();
+		const child_boxes boxes = child_boxes::of(*this, doc.get(), nullptr);
+		if(boxes.meter || boxes.textarea) return false;
+
+		for(const auto& el : m_children)
+		{
+			const auto kind = boxes.kind_of(el);
+			if(kind == child_boxes::box_kind::nothing) continue;
+			if(kind == child_boxes::box_kind::text) return false;
+
+			if(kind == child_boxes::box_kind::white_space)
+			{
+				if(!items && !el->is_dropped_space()) return false;
+				continue;
+			}
+
+			if(kind == child_boxes::box_kind::contents)
+			{
+				if(!el->block_level_children(items, out)) return false;
+				continue;
+			}
+
+			const auto& c = el->css();
+
+			// outside a table these get anonymous tables around them
+			if(is_one_of(c.get_display(), display_table_cell, display_table_row, display_table_row_group, display_table_header_group,
+			             display_table_footer_group, display_table_caption, display_table_column, display_table_column_group))
+				return false;
+
+			const bool out_of_flow = is_one_of(c.get_position(), element_position_absolute, element_position_fixed);
+			if(items ? !el->is_block_box() : el->is_inline() && !out_of_flow) return false;
+
+			out.push_back(el);
+		}
+
+		return true;
 	}
 
 	int element::tree_scope() const
@@ -543,7 +636,21 @@ namespace yurba::html
 	bool element::unslotted() const
 	{
 		auto p = parent();
-		return p && p->m_shadow_scope != 0 && m_scope_root != p->m_shadow_scope;
+		if(!p || p->m_shadow_scope == 0 || m_scope_root == p->m_shadow_scope) return false;
+
+		// the host's ::before and ::after are in neither tree
+		return tag() != __tag_before_ && tag() != __tag_after_;
+	}
+
+	bool element::undistributed() const
+	{
+		const element* node = shown_as();
+		if(node->unslotted()) return true;
+
+		const element* p = node->parent_ptr();
+		if(!p || p->tag() != _slot_ || node->m_slotted) return false;
+
+		return std::any_of(p->m_children.begin(), p->m_children.end(), [](const element::ptr& child) { return child->m_slotted; });
 	}
 
 	void element::set_shadow_scope(int scope)
@@ -606,29 +713,46 @@ namespace yurba::html
 		return el;
 	}
 
+	void element::remove_content_children()
+	{
+		for(auto it = m_children.begin(); it != m_children.end();)
+		{
+			if((*it)->tag() == __tag_before_ || (*it)->tag() == __tag_after_)
+			{
+				++it;
+				continue;
+			}
+
+			(*it)->parent(nullptr);
+			it = m_children.erase(it);
+		}
+
+		content_removed();
+	}
+
 	bool element::is_block_formatting_context() const
 	{
-		if(css().get_display() == display_block)
-		{
-			auto par = parent();
-			if(par && (par->css().get_display() == display_inline_flex || par->css().get_display() == display_flex ||
-			           par->css().get_display() == display_inline_grid || par->css().get_display() == display_grid))
-			{
-				return true;
-			}
-		}
+		const auto& c = css();
+		const auto display = c.get_display();
 
-		if(css().get_display() == display_inline_block || css().get_display() == display_table_cell ||
-		   css().get_display() == display_inline_flex || css().get_display() == display_flex ||
-		   css().get_display() == display_inline_grid || css().get_display() == display_grid ||
-		   css().get_display() == display_table_caption || is_root() || css().get_float() != float_none ||
-		   css().get_position() == element_position_absolute || css().get_position() == element_position_fixed ||
-		   css().get_overflow() > overflow_visible || css().is_independent_fc() || css().is_multicol())
-		{
+		if(is_one_of(display, display_inline_block, display_table_cell, display_inline_flex, display_flex, display_inline_grid,
+		             display_grid, display_table_caption))
 			return true;
-		}
 
-		return false;
+		if(c.get_float() != float_none || is_one_of(c.get_position(), element_position_absolute, element_position_fixed) ||
+		   c.get_overflow() > overflow_visible || c.is_independent_fc() || c.is_multicol())
+			return true;
+
+		const element* par = parent_ptr();
+		if(!par) return true;
+
+		return display == display_block &&
+		       is_one_of(par->css().get_display(), display_inline_flex, display_flex, display_inline_grid, display_grid);
+	}
+
+	bool element::is_dropped_space() const
+	{
+		return is_text() && is_white_space() && is_one_of(css().get_white_space(), white_space_normal, white_space_nowrap);
 	}
 
 	// a whole number with an optional sign
@@ -820,6 +944,10 @@ namespace yurba::html
 			}
 
 			m_doc = doc;
+			// the boxes stay in the old document's tree until its next layout
+			m_renders.clear();
+			if(auto html = as_html_tag(); html && old_doc && doc && old_doc->mode() != doc->mode()) html->read_names();
+
 			m_initialized = false;
 			m_used_styles.clear();
 			m_text_css.reset();

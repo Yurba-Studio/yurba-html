@@ -56,9 +56,7 @@ namespace yurba::html
 			restore_scrolls(m_root_render);
 		}
 
-		m_fixed_boxes.clear();
-		m_fixed_overlay.clear();
-		m_fixed_items.clear();
+		clear_fixed_boxes();
 
 		m_paint_generation++;
 		invalidate_content();
@@ -68,10 +66,17 @@ namespace yurba::html
 	void document::keep_scrolls(const std::shared_ptr<render_item>& ri)
 	{
 		const auto el = ri->src_el();
+		if(!el->parent_ptr() && el != m_root)
+		{
+			drop_renders(ri);
+			return;
+		}
+
 		auto kept = m_reusable_renders.find(el.get());
 		if(kept != m_reusable_renders.end() && kept->second == ri) return;
 
 		ri->before_rebuild();
+		if(ri->uses_scrollbar()) el->set_kept_bar_pass(m_layout_pass);
 
 		if(const auto& sv = ri->get_scroll_view())
 		{
@@ -93,6 +98,9 @@ namespace yurba::html
 		const auto el = ri->src_el();
 		if(el->has_kept_scroll()) ri->set_scroll_view(el->take_kept_scroll());
 
+		// not one from before the element was hidden: shown again it starts without
+		if(el->kept_bar_pass() == m_layout_pass) ri->use_scrollbar();
+
 		for(const auto& child : ri->children())
 			restore_scrolls(child);
 	}
@@ -107,8 +115,66 @@ namespace yurba::html
 		}
 	}
 
+	namespace
+	{
+		void refresh_anonymous_box(const element* parent, const std::shared_ptr<render_item>& box)
+		{
+			const element::ptr el = box->src_el();
+			if(!el->is_anonymous() || el->parent_ptr() != parent) return;
+
+			el->compute_styles(false);
+			box->mark_layout_dirty();
+
+			// a table's are inside one another
+			for(const auto& child : box->children())
+				refresh_anonymous_box(el.get(), child);
+		}
+	} // namespace
+
+	// They are nobody's children, so a restyle doesn't reach them: text beside a block kept the text-align, line-height and
+	// direction its parent had when the box was made.
+	void document::refresh_anonymous_boxes(const element::ptr& el)
+	{
+		if(!el->as_html_tag()) return;
+
+		el->run_on_renderers(
+			[&](const std::shared_ptr<render_item>& ri)
+			{
+				for(const auto& child : ri->children())
+					refresh_anonymous_box(el.get(), child);
+
+				// an inline item of a flex or grid container is inside its own
+				if(const auto around = ri->parent()) refresh_anonymous_box(el.get(), around);
+				return true;
+			});
+
+		// the box of a row or a row group isn't among its element's: its cells are found from what is in them
+		if(!is_one_of(el->css().get_display(), display_table_row, display_table_row_group, display_table_header_group,
+		              display_table_footer_group))
+			return;
+
+		for(const auto& child : el->children())
+		{
+			child->run_on_renderers(
+				[&](const std::shared_ptr<render_item>& ri)
+				{
+					for(auto box = ri->parent(); box && box->src_el()->is_anonymous(); box = box->parent())
+					{
+						if(box->src_el()->parent_ptr() != el.get()) continue;
+
+						refresh_anonymous_box(el.get(), box);
+						break;
+					}
+
+					return true;
+				});
+		}
+	}
+
 	void document::mark_layout_dirty(const element::ptr& el)
 	{
+		refresh_anonymous_boxes(el);
+
 		el->run_on_renderers(
 			[](const std::shared_ptr<render_item>& ri)
 			{
@@ -144,9 +210,9 @@ namespace yurba::html
 
 			bool display_changed(const std::vector<intptr_t>& display_before, int display_depth);
 			void rebuild_pseudo_hosts();
-			void rebuild_below();
-			static void find_changed(const element::ptr& e, std::vector<element::ptr>& changed);
-			bool pseudo_changed();
+			void rebuild_below(bool displays);
+			static void find_changed(const element::ptr& e, bool displays, std::vector<element::ptr>& changed);
+			void pseudo_changed();
 			static void clear_marks(const element::ptr& x);
 			void mark(const element::ptr& e, bool top);
 	};
@@ -156,13 +222,26 @@ namespace yurba::html
 	                              bool computed_subtree, bool box_only)
 	{
 		layout_change change{*this, el, pseudo_before, deep, computed_subtree, box_only};
-		if(change.display_changed(display_before, display_depth)) return;
+		if(change.display_changed(display_before, display_depth))
+		{
+			mark_restyled(el, computed_subtree, box_only);
+			return;
+		}
 
 		if(auto parent = el->parent(); parent && block_in_inline_context(el)) children_changed(parent);
 
-		if(display_depth >= 0 && computed_subtree) change.rebuild_below();
-		if(pseudo_before && change.pseudo_changed()) return;
+		const auto own = el->as_html_tag();
+		if(computed_subtree || (own && own->m_spaces_changed)) change.rebuild_below(computed_subtree && display_depth >= 0);
 
+		// its rebuild covers the pseudo-elements, not the other children
+		if(pseudo_before) change.pseudo_changed();
+
+		mark_restyled(el, computed_subtree, box_only);
+	}
+
+	void document::mark_restyled(const element::ptr& el, bool computed_subtree, bool box_only)
+	{
+		layout_change change{*this, el, nullptr, false, computed_subtree, box_only};
 		change.mark(el, true);
 		m_layout_dirty = true;
 	}
@@ -170,8 +249,10 @@ namespace yurba::html
 	// true when boxes are made anew for it, so nothing else is left to do
 	bool document::layout_change::display_changed(const std::vector<intptr_t>& display_before, int display_depth)
 	{
-		std::vector<intptr_t> display_after;
-		std::vector<element*> display_els;
+		borrowed_list<intptr_t> after(doc.m_display_lists[1]);
+		borrowed_list<element*> els(doc.m_display_els);
+		auto& display_after = after.list;
+		auto& display_els = els.list;
 		collect_display(el, display_after, &display_els, display_depth);
 
 		if(display_after == display_before) return false;
@@ -240,42 +321,49 @@ namespace yurba::html
 		}
 	}
 
-	void document::layout_change::find_changed(const element::ptr& e, std::vector<element::ptr>& changed)
+	// displays: false when display_changed compared those of the whole subtree
+	void document::layout_change::find_changed(const element::ptr& e, bool displays, std::vector<element::ptr>& changed)
 	{
 		if(e->is_replaced()) return;
+
+		if(auto own = e->as_html_tag(); own && own->m_spaces_changed)
+		{
+			own->m_spaces_changed = false;
+			changed.push_back(e);
+		}
 
 		for(const auto& child : e->children())
 		{
 			auto t = child->as_html_tag();
 			if(!t) continue;
 
-			if(t->m_display_changed && (changed.empty() || changed.back() != e)) changed.push_back(e);
+			if(displays && t->m_display_changed && (changed.empty() || changed.back() != e)) changed.push_back(e);
 
-			find_changed(child, changed);
+			find_changed(child, displays, changed);
 		}
 	}
 
-	void document::layout_change::rebuild_below()
+	void document::layout_change::rebuild_below(bool displays)
 	{
 		// children_changed runs after the walk: for a <select> it replaces the children
 		std::vector<element::ptr> changed;
-		find_changed(el, changed);
+		find_changed(el, displays, changed);
 
 		for(const auto& e : changed)
 			doc.children_changed(e);
 	}
 
-	// true when the pseudo-elements changed and the rebuild they need covers the rest
-	bool document::layout_change::pseudo_changed()
+	// makes the boxes anew where a pseudo-element came or went
+	void document::layout_change::pseudo_changed()
 	{
 		std::vector<std::shared_ptr<const element>> pseudo_after;
 		collect_pseudo(el, pseudo_after, deep);
-		if(pseudo_after == *pseudo_before) return false;
+		if(pseudo_after == *pseudo_before) return;
 
 		if(el->parent())
 		{
 			doc.children_changed(el);
-			return true;
+			return;
 		}
 
 		std::unordered_set<const element*> before;
@@ -309,11 +397,9 @@ namespace yurba::html
 			{
 				log_rebuild("root pseudo", el);
 				doc.tree_changed();
-				return true;
+				return;
 			}
 		}
-
-		return false;
 	}
 
 	void document::layout_change::clear_marks(const element::ptr& x)
@@ -392,6 +478,8 @@ namespace yurba::html
 
 		if(auto t = el->as_html_tag()) t->m_hidden_stale = false;
 
+		note_svg_restyled(el.get());
+
 		bool fresh = !el->initialized();
 		note_styled(fresh ? "restyle-fresh" : "restyle", el, true);
 
@@ -466,15 +554,25 @@ namespace yurba::html
 		if(fresh)
 			m_layout_dirty = true; // caller updates the render tree with children_changed()
 		else if(el->children().size() != children_before)
+		{
 			children_changed(el);
+			mark_restyled(el, true, false);
+		}
 		else
+		{
 			layout_changed(el, display_before, &pseudo_before, true);
+		}
 	}
 
 	void document::children_changed(const element::ptr& parent)
 	{
 		invalidate_positioned();
 		if(parent && parent->tag() == _style_ && parent->initialized()) parent->parse_attributes();
+		if(parent && parent->tag() == _textarea_)
+		{
+			if(auto ctl = dynamic_cast<el_control*>(parent.get())) ctl->text_children_changed();
+		}
+
 		if(!m_finalized || !m_root_render) return;
 
 		m_layout_dirty = true;

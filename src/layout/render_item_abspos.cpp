@@ -58,9 +58,9 @@ namespace yurba::html
 
 	render_item::abspos::turn_scope::turn_scope(render_item* e, int d) : el(e)
 	{
-		auto& c = el->src_el()->css_w();
-		if(!d || c.turned()) return;
+		if(!d || el->css().turned()) return;
 
+		auto& c = el->src_el()->css_w();
 		dir = d;
 		c.rotate_axes(dir);
 		c.rotate_offsets(dir);
@@ -320,6 +320,7 @@ namespace yurba::html
 		key.off_y = off_y;
 		key.static_x = el->cold_or_empty().static_pos.x;
 		key.static_y = el->cold_or_empty().static_pos.y;
+		key.static_other_edge = el->cold_or_empty().static_pos.other_edge;
 
 		if(!fixed_vp)
 		{
@@ -381,7 +382,17 @@ namespace yurba::html
 
 			// rtl block flow: the static x is the flow's right edge
 			spot.rtl = par && par->css().get_direction() == direction_rtl && (el->css().vertical_direction() == 0 || turn_el.dir != 0);
-			if(spot.rtl) spot.x += par->m_pos.width;
+			if(spot.rtl)
+			{
+				// an inline box has no width of its own
+				const render_item* block = par.get();
+				while(block->css().get_display() == display_inline && !block->src_el()->is_replaced() && block->parent_ptr())
+					block = block->parent_ptr();
+
+				spot.x += block->m_pos.width;
+			}
+
+			if(el->cold_or_empty().static_pos.other_edge) spot.rtl = !spot.rtl;
 			return;
 		}
 
@@ -808,7 +819,9 @@ namespace yurba::html
 			if(area_default_y) keep_in(v, keep_y0, keep_y1);
 		}
 
-		store(content_w, content_h);
+		// a scrollbar may have come or gone since the sizes were taken
+		store(content_w + bp_w - el->bx().m_padding.width() - el->bx().m_borders.width(),
+		      content_h + bp_h - el->bx().m_padding.height() - el->bx().m_borders.height());
 	}
 
 	void render_item::abspos::store(pixel_t content_w, pixel_t content_h)
@@ -925,6 +938,7 @@ namespace yurba::html
 
 		replaced = el->src_el()->is_replaced();
 		find_static_position();
+		const position was = el->m_pos;
 
 		limits = el->calculate_containing_block_context(cbc);
 		bp_w = el->bx().m_padding.width() + el->bx().m_borders.width();
@@ -949,6 +963,9 @@ namespace yurba::html
 		resolve_offsets();
 		solve_axes();
 		update_hidden();
+
+		// no layout marked it
+		if(replaced && !(el->m_pos == was)) el->invalidate_ink();
 
 		key.pos = el->m_pos;
 		key.margins = el->bx().m_margins;

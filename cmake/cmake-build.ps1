@@ -1,13 +1,14 @@
-#   cmake-build.ps1 -Preset x64-release,x86-lite [-Project <dir>] [-Target yurba_libs,...] [-Jobs 6] [-Fresh]
+#   cmake-build.ps1 -Preset x64-release,x86-lite [-Project <dir>] [-Target yurba_libs,...] [-Jobs 6] [-Fresh] [-Define NAME=value]
 # more than 6 jobs ran cl out of heap
 param([Parameter(Mandatory)][string[]]$Preset, [string]$Project = (Get-Location).Path, [string[]]$Target = @(),
-      [int]$Jobs = 6, [switch]$Fresh)
+      [int]$Jobs = 6, [switch]$Fresh, [string[]]$Define = @())
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path $Project).Path
 if (-not (Test-Path (Join-Path $root 'CMakePresets.json'))) { throw "no CMakePresets.json in $root" }
 # powershell -File passes "a,b" as one string
 $presets = @($Preset | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$defines = @($Define | ForEach-Object { $_ -split ',' } | Where-Object { $_ } | ForEach-Object { "-D$_" })
 $targets = @($Target | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 # for the nested builds of the projects used
 $env:CMAKE_BUILD_PARALLEL_LEVEL = $Jobs
@@ -39,8 +40,8 @@ try {
         $arch = if ($p -like 'x86*') { 'x86' } else { 'x64' }
         Enter-VsEnvironment $arch
         $build = Join-Path $root "build\$p"
-        if ($Fresh -or -not (Test-Path (Join-Path $build 'build.ninja'))) {
-            $configure = @('--preset', $p)
+        if ($Fresh -or $defines -or -not (Test-Path (Join-Path $build 'build.ninja'))) {
+            $configure = @('--preset', $p) + $defines
             if ($Fresh) { $configure += '--fresh' }
             & cmake @configure
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

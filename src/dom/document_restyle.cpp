@@ -1,3 +1,4 @@
+#include <optional>
 #include <set>
 #include "html.h"
 #include "document.h"
@@ -11,6 +12,7 @@
 #include "stylesheet.h"
 #include "types.h"
 #include "document_internal.h"
+#include "html_tag_internal.h"
 #include "painted_renders.h"
 
 namespace yurba::html
@@ -164,12 +166,285 @@ namespace yurba::html
 		}
 	} // namespace
 
-	void document::restyle_element(const element::ptr& el)
+	namespace
+	{
+		struct read_style
+		{
+				std::string path;
+				uint64_t layout = 0;
+				uint64_t inherited = 0;
+				std::vector<std::tuple<std::string, std::string>> values;
+				std::string rules;
+		};
+
+		// an animated element and what is below it show values of the moment
+		void read_styles(const element::ptr& el, const std::string& above, std::vector<read_style>& out)
+		{
+			if(el->is_comment() || el->is_animated() || !el->initialized()) return;
+
+			read_style s;
+			s.path = above + "/" + el->get_tagName();
+			if(const char* cls = el->get_attr("class")) s.path += "." + std::string(cls).substr(0, 40);
+
+			s.layout = el->css().layout_signature();
+			s.inherited = el->css().inherit_signature();
+			s.values = const_cast<css_properties&>(el->css()).dump_get_attrs();
+
+			// what the last layout wrote into them: render_item_image::_render, render_item_svg::layout_foreign
+			if(el->is_replaced()) std::erase_if(s.values, [](const auto& value) { return std::get<0>(value) == "line_height"; });
+
+			if(const char* tag = el->get_tagName(); tag && lowcase(tag) == "foreignobject")
+			{
+				s.values.clear();
+				s.layout = s.inherited = 0;
+			}
+
+			// of the restyled element only: below it a rule's state can wait for a restyle of its own
+			if(above.empty())
+			{
+				for(const auto& used : el->used_styles())
+				{
+					s.rules += std::to_string(used.m_selector->m_sheet) + ":" + std::to_string(used.m_selector->m_pos);
+					s.rules += used.m_used ? "+ " : "- ";
+				}
+			}
+
+			// what is below it is restyled when it is shown
+			const bool hidden = el->css().get_display() == display_none;
+			const std::string path = s.path;
+			out.push_back(std::move(s));
+			if(hidden) return;
+
+			for(const auto& child : el->children())
+				read_styles(child, path, out);
+		}
+
+		void compare_styles(FILE* f, const std::vector<read_style>& now, const std::vector<read_style>& full)
+		{
+			if(now.size() != full.size())
+			{
+				fprintf(f, "BAD %zu elements, %zu after a full restyle: %s\n", now.size(), full.size(), full[0].path.c_str());
+				return;
+			}
+
+			for(size_t i = 0; i < now.size(); i++)
+			{
+				const auto& a = now[i];
+				const auto& b = full[i];
+				if(a.rules != b.rules) fprintf(f, "BAD rules of %s: %s, full %s\n", b.path.c_str(), a.rules.c_str(), b.rules.c_str());
+
+				if(a.layout == b.layout && a.inherited == b.inherited && a.values == b.values) continue;
+
+				fprintf(f, "BAD %s layout %d inherited %d", b.path.c_str(), a.layout == b.layout, a.inherited == b.inherited);
+				for(size_t v = 0; v < a.values.size() && v < b.values.size(); v++)
+				{
+					if(a.values[v] == b.values[v]) continue;
+
+					fprintf(f, " %s: %s, full %s;", std::get<0>(a.values[v]).c_str(), std::get<1>(a.values[v]).c_str(),
+					        std::get<1>(b.values[v]).c_str());
+				}
+
+				fprintf(f, "\n");
+			}
+		}
+	} // namespace
+
+	struct document::targets_restyle
+	{
+			struct style_before
+			{
+					uint64_t inherit = 0;
+					uint64_t hand = 0;                                      // css_properties::child_signature
+					std::optional<std::map<std::string, std::string>> vars; // if it declares some
+					bool custom_changed = false;
+			};
+
+			struct top_target
+			{
+					element::ptr el;
+					std::vector<intptr_t> display_before;
+					std::vector<std::shared_ptr<const element>> pseudo_before;
+			};
+
+			document& doc;
+			const std::vector<element::ptr>& targets;
+			const element* stop;
+			// of the targets whose rules are known without matching (document::rules_after)
+			std::unordered_map<const element*, std::shared_ptr<const matched_rules>> rules;
+
+			std::vector<top_target> tops;
+			std::vector<element::ptr> custom_changed;
+
+			// nearest marked ancestor of each target, null for the topmost ones
+			std::unordered_map<const element*, const element*> nearest;
+			std::unordered_map<const element*, std::vector<element::ptr>> inner;
+			std::unordered_map<const element*, style_before> before;
+
+			targets_restyle(document& d, const std::vector<element::ptr>& t, const element* s) : doc(d), targets(t), stop(s) {}
+
+			static uint64_t inherit_sig(const element::ptr& e, uint64_t* hand = nullptr);
+			void find_nesting();
+			void rematch();
+			void recompute(const element::ptr& el, bool nested);
+			void recompute_inner(const element::ptr& el, const std::unordered_set<const element*>& computed);
+
+			static void note(const element::ptr& el);
+	};
+
+	void document::targets_restyle::note(const element::ptr& el)
+	{
+		static const bool on = getenv("YURBA_HTML_RESTYLE_CHECK") != nullptr;
+		if(on && !t_checking_styles) t_restyled.push_back(el);
+	}
+
+	void document::check_restyled(pixel_t max_width, pixel_t& ret)
+	{
+		if(t_restyled.empty() || t_checking_styles) return;
+
+		static FILE* f = fopen(getenv("YURBA_HTML_RESTYLE_CHECK"), "a");
+		if(!f) return;
+
+		std::vector<element::ptr> restyled;
+		std::unordered_set<const element*> seen;
+		for(const auto& weak : std::exchange(t_restyled, {}))
+		{
+			auto el = weak.lock();
+			if(!el) continue;
+
+			if(el->get_document().get() != this)
+			{
+				t_restyled.push_back(weak);
+				continue;
+			}
+
+			const element* top = el.get();
+			while(top->parent_ptr())
+				top = top->parent_ptr();
+
+			if(top == m_root.get() && el->initialized() && seen.insert(el.get()).second) restyled.push_back(el);
+		}
+
+		if(restyled.empty()) return;
+
+		std::vector<std::vector<read_style>> now(restyled.size());
+		for(size_t i = 0; i < restyled.size(); i++)
+			read_styles(restyled[i], "", now[i]);
+
+		const bool quiet = m_quiet_restyle;
+		t_checking_styles = m_quiet_restyle = true;
+
+		for(const auto& el : restyled)
+			restyle(el);
+
+		// a layout makes the ::first-letter and ::first-line boxes again
+		ret = render_pass(max_width, render_all);
+		settle_container_sizes(max_width, ret);
+		settle_first_lines(max_width, ret);
+
+		t_checking_styles = false;
+		m_quiet_restyle = quiet;
+
+		for(size_t i = 0; i < restyled.size(); i++)
+		{
+			std::vector<read_style> full;
+			read_styles(restyled[i], "", full);
+			if(!now[i].empty() && !full.empty()) compare_styles(f, now[i], full);
+
+			// so that a run without differences can be told from one that checked nothing
+			fprintf(f, "ok %zu\n", now[i].size());
+		}
+
+		fflush(f);
+	}
+
+	std::pair<uint64_t, uint64_t> document::style_signatures(const std::shared_ptr<css_properties>& css, bool whole)
+	{
+		// one element's alone: keeping it would make the next write to it a copy
+		if(css.use_count() < 2 || !style_cache_on())
+		{
+			if(whole) return css->inherit_signatures();
+			return {0, css->child_signature()};
+		}
+
+		auto [it, fresh] = m_shared_signatures.try_emplace(css.get());
+		if(fresh) it->second = {css, css->inherit_signatures()};
+		return it->second.value;
+	}
+
+	namespace
+	{
+		// the same rules give the same style, unless an attribute the element itself reads changed
+		bool nothing_switched(const matched_rules* rules, const name_changes* names)
+		{
+			return rules && rules->same && std::ranges::all_of(*names, own_name);
+		}
+	} // namespace
+
+	std::shared_ptr<const matched_rules> document::rules_after(html_tag* tag, const name_changes* names)
+	{
+		static const bool off = getenv("YURBA_HTML_NO_RULE_CHANGES") != nullptr;
+		if(off || !names || !tag || !tag->initialized()) return nullptr;
+
+		const css* const sheets[3] = {&m_master_css, &m_styles, &m_user_css};
+		return tag->changed_rules(sheets, m_rule_changes, m_style_pool, *names);
+	}
+
+	const known_restyle* document::find_known_restyle(const html_tag* tag, const std::shared_ptr<const matched_rules>& rules) const
+	{
+		if(m_known_restyles.empty() || !style_cache_on() || m_counter_text || !tag->style_is_plain()) return nullptr;
+
+		const element* parent = tag->parent_ptr();
+		if(!parent) return nullptr;
+
+		for(const auto& known : m_known_restyles)
+		{
+			if(known.rules == rules && known.before == tag->css_shared() && known.parent == parent->css_shared()) return &known;
+		}
+
+		return nullptr;
+	}
+
+	void document::keep_known_restyle(html_tag* tag, const std::shared_ptr<const matched_rules>& rules,
+	                                  const std::shared_ptr<css_properties>& before)
+	{
+		static const bool off = getenv("YURBA_HTML_NO_KNOWN_RESTYLES") != nullptr;
+		if(off || !style_cache_on() || t_checking_styles || m_counter_text || !m_registered_properties.empty()) return;
+
+		// before: one reference is the caller's; without another no element has that style
+		if(m_known_restyles.size() >= 16 || before.use_count() < 2 || !tag->style_is_plain()) return;
+
+		const element* parent = tag->parent_ptr();
+		if(!parent || tag->is_root() || tag->tag() == _body_ || parent->css().get_display() == display_contents) return;
+
+		// the names of the attributes are the same for all with these rules
+		if(tag->get_attr("style") || tag->get_attr("lang") || tag->get_attr("xml:lang")) return;
+
+		// those whose compute_styles does more
+		if(tag->is_replaced() || is_one_of(tag->tag(), _input_, _textarea_, _select_, _button_, _option_, _optgroup_, _progress_, _meter_,
+		                                   _style_, _svg_, __tag_before_, __tag_after_))
+		{
+			return;
+		}
+
+		const css_properties& now = tag->css();
+		if(!now.get_transitions().empty() || !now.get_animations().empty()) return;
+		if(!now.get_transform().empty() || !before->get_transform().empty()) return;
+		if(now.get_display() != before->get_display() || now.get_white_space() != before->get_white_space()) return;
+		if(now.positioned_key() != before->positioned_key()) return;
+
+		const style::build_state state = tag->m_style.state();
+		if(state.has_vars) return;
+
+		m_known_restyles.push_back({rules, parent->css_shared(), before, tag->css_shared(), tag->m_used_styles, tag->m_style.shared_props(),
+		                            tag->m_style.shared_ua_values(), state, tag->m_layout_sig});
+	}
+
+	void document::restyle_element(const element::ptr& el, const name_changes* names)
 	{
 		restyle_reason_scope reason_scope(this, "restyle_element");
 		if(!m_finalized || !el || !m_root) return;
 
-		auto tag = dynamic_cast<html_tag*>(el.get());
+		auto tag = el->as_html_tag();
 		if(!tag || !el->initialized())
 		{
 			restyle(el);
@@ -178,10 +453,20 @@ namespace yurba::html
 
 		if(defer_hidden(el)) return;
 
-		note_styled("element", el, false);
+		const auto rules = rules_after(tag, names);
+		if(nothing_switched(rules.get(), names))
+		{
+			note_styled("element-same-rules", el, false);
+			targets_restyle::note(el);
+			return;
+		}
+
+		note_styled(rules ? "element-changed-rules" : "element", el, false);
+		note_svg_restyled(el.get());
 
 		// descendants are found by m_display_changed
-		std::vector<intptr_t> display_before;
+		borrowed_list<intptr_t> displays(m_display_lists[0]);
+		auto& display_before = displays.list;
 		collect_display(el, display_before, nullptr, 1);
 
 		std::vector<std::shared_ptr<const element>> pseudo_before;
@@ -191,25 +476,49 @@ namespace yurba::html
 
 		const bool computed_before = tag->m_styles_computed;
 		std::string custom_before = tag->m_style.custom_properties_text();
-		auto vars_before = computed_before ? custom_values(tag) : std::map<std::string, std::string>();
-		uint64_t sig_before = computed_before ? tag->children_style_signature() : 0;
-		const uint64_t layout_before = computed_before ? tag->css().layout_signature() : 0;
-		const uint64_t hand_before = computed_before ? tag->css().child_signature() : 0;
+		std::optional<std::map<std::string, std::string>> vars_before;
+		if(computed_before && tag->m_style.has_custom()) vars_before = custom_values(tag);
+
+		uint64_t hand_before = 0;
+		uint64_t hand = 0;
+		const uint64_t sig_before = computed_before ? tag->children_style_signature(&hand_before) : 0;
+		const uint64_t layout_before = computed_before && render_item::layout_log_on() ? tag->css().layout_signature() : 0;
 
 		bool computed_subtree = true;
 
-		tag->reset_styles_self();
-		tag->apply_stylesheet_self(m_master_css);
-		tag->apply_presentational_hints_self();
-		tag->apply_stylesheet_self(m_styles);
-		tag->apply_stylesheet_self(m_user_css);
+		const known_restyle* known = rules ? find_known_restyle(tag, rules) : nullptr;
+		const std::shared_ptr<css_properties> plain_before = rules && !known && tag->style_is_plain() ? tag->css_shared() : nullptr;
+
+		if(known)
+		{
+			// taken whole below
+		}
+		else if(rules)
+		{
+			tag->take_rules(*rules);
+		}
+		else
+		{
+			rematch_scope scope;
+			tag->reset_styles_self();
+			tag->apply_stylesheet_self(m_master_css);
+			tag->apply_presentational_hints_self();
+			tag->apply_stylesheet_self(m_styles);
+			tag->apply_stylesheet_self(m_user_css);
+		}
 
 		const bool custom_changed = tag->m_style.custom_properties_text() != custom_before;
 		if(computed_before)
 		{
 			const int display_was = (int) tag->css().get_display();
-			el->compute_styles(false);
-			bool same = tag->children_style_signature() == sig_before;
+			if(known)
+				tag->take_known(*known);
+			else
+				el->compute_styles(false);
+
+			if(plain_before) keep_known_restyle(tag, rules, plain_before);
+
+			bool same = tag->children_style_signature(&hand) == sig_before;
 			const bool skipped = !same && (skip_hidden_children(tag, display_was) || unhidden_pending(tag));
 
 			if(!same && render_item::layout_log_on())
@@ -231,7 +540,7 @@ namespace yurba::html
 					for(const auto& child : el->children())
 						child->compute_styles();
 				}
-				else if(tag->css().get_display() != display_inline && tag->css().child_signature() == hand_before)
+				else if(tag->css().get_display() != display_inline && hand == hand_before)
 				{
 					// Only the box changed, which a child reads only through inherit (background: inherit): those
 					// children are restyled the same way, so their subtrees are restyled only if what they hand down
@@ -242,7 +551,7 @@ namespace yurba::html
 					{
 						auto ct = child->as_html_tag();
 						const bool pseudo = child->tag() == __tag_before_ || child->tag() == __tag_after_;
-						if(!pseudo && (!ct || !ct->reads_parent_box())) continue;
+						if(!pseudo && (!ct || (!ct->reads_parent_box() && child->tag() != _body_))) continue;
 
 						if(!pseudo && ct->initialized() && child->parent() == el)
 							restyle_element(child);
@@ -261,16 +570,22 @@ namespace yurba::html
 			else
 			{
 				// only descendants that use a changed custom property
-				std::set<std::string> vars;
-				if(custom_changed) changed_names(vars_before, custom_values(tag), vars);
-				if(!vars.empty()) restyle_var_users(el, vars);
+				bool vars_changed = false;
+				if(custom_changed)
+				{
+					std::set<std::string> vars;
+					changed_names(vars_before ? *vars_before : std::map<std::string, std::string>(), custom_values(tag), vars);
+
+					vars_changed = !vars.empty();
+					if(vars_changed) restyle_var_users(el, vars);
+				}
 
 				for(const auto& child : el->children())
 				{
 					if(child->tag() == __tag_before_ || child->tag() == __tag_after_) child->compute_styles();
 				}
 
-				computed_subtree = !vars.empty();
+				computed_subtree = vars_changed;
 			}
 		}
 		else
@@ -282,12 +597,14 @@ namespace yurba::html
 		if(el->children().size() != children_before)
 		{
 			children_changed(el);
+			mark_restyled(el, computed_subtree, computed_before && hand == hand_before);
 		}
 		else
 		{
-			layout_changed(el, display_before, &pseudo_before, false, 1, computed_subtree,
-			               computed_before && tag->css().child_signature() == hand_before);
+			layout_changed(el, display_before, &pseudo_before, false, 1, computed_subtree, computed_before && hand == hand_before);
 		}
+
+		targets_restyle::note(el);
 	}
 
 	// A container got another size: the elements below it with a value in cq units or where an @container rule now
@@ -339,7 +656,23 @@ namespace yurba::html
 	}
 
 	// restyles only what el's changed names can affect, not its whole subtree
-	void document::restyle_invalidated(const element::ptr& el, const invalidation_set& set)
+	namespace
+	{
+		// the elements below parent a selector with one of the keys can match
+		void find_keyed(const element::ptr& parent, const key_set& keys, std::vector<element::ptr>& out)
+		{
+			for(const auto& child : parent->children())
+			{
+				auto tag = child->as_html_tag();
+				if(!tag) continue;
+
+				if(tag->has_selector_key(keys)) out.push_back(child);
+				find_keyed(child, keys, out);
+			}
+		}
+	} // namespace
+
+	void document::restyle_invalidated(const element::ptr& el, const invalidation_set& set, const name_changes* names)
 	{
 		restyle_reason_scope reason_scope(this, "restyle_invalidated");
 		style_source_scope src_scope("restyle_invalidated");
@@ -385,22 +718,7 @@ namespace yurba::html
 				slotted(el);
 			}
 
-			if(!set.keys.empty())
-			{
-				std::function<void(const element::ptr&)> walk = [&](const element::ptr& parent)
-				{
-					for(const auto& child : parent->children())
-					{
-						auto tag = child->as_html_tag();
-						if(!tag) continue;
-
-						if(tag->has_selector_key(set.keys)) targets.push_back(child);
-						walk(child);
-					}
-				};
-
-				walk(el);
-			}
+			if(!set.keys.empty()) find_keyed(el, set.keys, targets);
 
 			if(render_item::layout_log_on())
 			{
@@ -422,90 +740,89 @@ namespace yurba::html
 
 			if(targets.size() == 1)
 			{
-				restyle_element(targets[0]);
+				restyle_element(targets[0], names);
 			}
 			else if(!targets.empty())
 			{
-				restyle_targets(targets, el->parent_ptr());
+				restyle_targets(targets, el->parent_ptr(), names);
 			}
 		}
 
-		if(set.siblings && el->parent())
+		if((set.siblings || !set.sibling_keys.empty()) && el->parent())
 		{
+			std::vector<element::ptr> targets;
 			bool after = false;
 			for(const auto& sibling : el->parent()->children())
 			{
-				if(after && sibling->as_html_tag()) restyle(sibling);
+				if(auto tag = after ? sibling->as_html_tag() : nullptr)
+				{
+					if(set.siblings)
+						restyle(sibling);
+					else
+					{
+						if(tag->has_selector_key(set.sibling_keys)) targets.push_back(sibling);
+						find_keyed(sibling, set.sibling_keys, targets);
+					}
+				}
+
 				if(sibling == el) after = true;
 			}
+
+			if(targets.size() == 1)
+				restyle_element(targets[0], names);
+			else if(!targets.empty())
+				restyle_targets(targets, el->parent_ptr(), names);
 		}
 	}
 
-	struct document::targets_restyle
-	{
-			struct top_target
-			{
-					uint64_t inherit_before = 0;
-					element::ptr el;
-					std::map<std::string, std::string> vars_before;
-					std::vector<intptr_t> display_before;
-					std::vector<std::shared_ptr<const element>> pseudo_before;
-			};
-
-			document& doc;
-			const std::vector<element::ptr>& targets;
-			const element* stop;
-
-			std::vector<top_target> tops;
-			std::vector<element::ptr> custom_changed;
-
-			// nearest marked ancestor of each target, null for the topmost ones
-			std::unordered_map<const element*, const element*> nearest;
-			std::unordered_map<const element*, std::vector<element::ptr>> inner;
-
-			targets_restyle(document& d, const std::vector<element::ptr>& t, const element* s) : doc(d), targets(t), stop(s) {}
-
-			static uint64_t inherit_sig(const element::ptr& e);
-			void find_nesting();
-			void rematch();
-			void recompute(top_target& top);
-	};
-
 	// restyles many elements in one pass: each target is re-matched, and each subtree recomputed once (a target
 	// under another one is recomputed with it); stop: where the ancestor search for marked targets ends
-	void document::restyle_targets(const std::vector<element::ptr>& all, const element* stop)
+	void document::restyle_targets(const std::vector<element::ptr>& all, const element* stop, const name_changes* names)
 	{
-		std::vector<element::ptr> shown;
-		bool deferred = false;
+		std::vector<element::ptr> targets;
+		std::unordered_map<const element*, std::shared_ptr<const matched_rules>> known;
 		for(const auto& t : all)
 		{
-			if(defer_hidden(t))
-				deferred = true;
-			else
-				shown.push_back(t);
+			if(defer_hidden(t)) continue;
+
+			auto rules = rules_after(t->as_html_tag(), names);
+			if(nothing_switched(rules.get(), names))
+			{
+				targets_restyle::note(t);
+				continue;
+			}
+
+			if(rules) known.emplace(t.get(), std::move(rules));
+			targets.push_back(t);
 		}
 
-		const std::vector<element::ptr>& targets = deferred ? shown : all;
 		if(targets.empty()) return;
 
 		targets_restyle pass(*this, targets, stop);
+		pass.rules = std::move(known);
 		pass.find_nesting();
 		pass.rematch();
 
 		for(auto& top : pass.tops)
-			pass.recompute(top);
+		{
+			pass.recompute(top.el, false);
+			layout_changed(top.el, top.display_before, &top.pseudo_before, true);
+		}
 
 		for(const auto& target : pass.custom_changed)
 		{
 			restyle(target);
 		}
+
+		for(const auto& top : pass.tops)
+			targets_restyle::note(top.el);
 	}
 
-	uint64_t document::targets_restyle::inherit_sig(const element::ptr& e)
+	uint64_t document::targets_restyle::inherit_sig(const element::ptr& e, uint64_t* hand)
 	{
 		auto t = e->as_html_tag();
 		if(!t || !t->m_styles_computed) return 0;
-		return t->children_style_signature();
+		return t->children().empty() ? 0 : t->children_style_signature(hand);
 	}
 
 	void document::targets_restyle::find_nesting()
@@ -538,13 +855,13 @@ namespace yurba::html
 
 	void document::targets_restyle::rematch()
 	{
+		rematch_scope scope;
 		for(const auto& target : targets)
 		{
 			bool nested = nearest[target.get()] != nullptr;
 			if(!nested)
 			{
-				top_target top{inherit_sig(target), target, {}, {}, {}};
-				if(top.inherit_before) top.vars_before = custom_values(target->as_html_tag());
+				top_target top{target, {}, {}};
 				collect_display(target, top.display_before);
 				collect_pseudo(target, top.pseudo_before, true);
 				tops.push_back(std::move(top));
@@ -557,79 +874,139 @@ namespace yurba::html
 				continue;
 			}
 
+			style_before& was = before[target.get()];
+			was.inherit = inherit_sig(target, &was.hand);
+			if(was.inherit && tag->m_style.has_custom()) was.vars = custom_values(tag);
+
 			std::string custom_before = tag->m_style.custom_properties_text();
 
-			tag->reset_styles_self();
-			tag->apply_stylesheet_self(doc.m_master_css);
-			tag->apply_presentational_hints_self();
-			tag->apply_stylesheet_self(doc.m_styles);
-			tag->apply_stylesheet_self(doc.m_user_css);
-
-			if(tag->m_style.custom_properties_text() != custom_before) tag->restore_vars();
-		}
-	}
-
-	void document::targets_restyle::recompute(top_target& top)
-	{
-		auto tag = top.el->as_html_tag();
-		if(tag && top.inherit_before != 0)
-		{
-			top.el->compute_styles(false);
-			if(inherit_sig(top.el) == top.inherit_before)
+			if(auto it = rules.find(target.get()); it != rules.end())
 			{
-				// custom properties: only their users below
-				std::set<std::string> vars;
-				changed_names(top.vars_before, custom_values(tag), vars);
-				if(!vars.empty()) restyle_var_users(top.el, vars);
-
-				for(const auto& child : top.el->children())
-				{
-					if(child->tag() == __tag_before_ || child->tag() == __tag_after_) child->compute_styles();
-				}
-
-				auto in = inner.find(top.el.get());
-				if(in != inner.end())
-				{
-					for(const auto& target : in->second)
-						target->compute_styles();
-				}
+				tag->take_rules(*it->second);
 			}
 			else
 			{
-				// recomputed inside the recursive call, so transitions see no change
-				for(const auto& child : top.el->children())
-					child->compute_styles();
+				tag->reset_styles_self();
+				tag->apply_stylesheet_self(doc.m_master_css);
+				tag->apply_presentational_hints_self();
+				tag->apply_stylesheet_self(doc.m_styles);
+				tag->apply_stylesheet_self(doc.m_user_css);
+			}
+
+			if(tag->m_style.custom_properties_text() != custom_before)
+			{
+				was.custom_changed = true;
+				tag->restore_vars();
 			}
 		}
-		else
+	}
+
+	// the targets nested in el, but for those already computed with a child of it
+	void document::targets_restyle::recompute_inner(const element::ptr& el, const std::unordered_set<const element*>& computed)
+	{
+		auto in = inner.find(el.get());
+		if(in == inner.end()) return;
+
+		for(const auto& target : in->second)
 		{
-			top.el->compute_styles();
+			bool done = false;
+			if(!computed.empty())
+			{
+				for(const element* p = target.get(); p && p != el.get() && !done; p = p->parent_ptr())
+					done = computed.contains(p);
+			}
+
+			if(!done) recompute(target, true);
+		}
+	}
+
+	void document::targets_restyle::recompute(const element::ptr& el, bool nested)
+	{
+		doc.note_svg_restyled(el.get());
+
+		auto tag = el->as_html_tag();
+		const auto found = before.find(el.get());
+
+		// A nested target whose custom properties changed: the var() declarations of everything below were put back
+		if(!tag || found == before.end() || !found->second.inherit || (nested && found->second.custom_changed))
+		{
+			el->compute_styles();
+			return;
 		}
 
-		doc.layout_changed(top.el, top.display_before, &top.pseudo_before, true);
+		const style_before& was = found->second;
+		el->compute_styles(false);
+
+		// only the box changed, which children read through inherit (as in restyle_element)
+		uint64_t hand = 0;
+		const bool same = inherit_sig(el, &hand) == was.inherit;
+		static const bool box_off = getenv("YURBA_HTML_NO_BOX_RESTYLE") != nullptr;
+		const bool box_only = !same && !box_off && tag->css().get_display() != display_inline && hand == was.hand;
+
+		if(!same && !box_only)
+		{
+			// recomputed inside the recursive call, so transitions see no change
+			for(const auto& child : el->children())
+				child->compute_styles();
+
+			return;
+		}
+
+		// custom properties: only their users below
+		if(was.vars || tag->m_style.has_custom())
+		{
+			std::set<std::string> vars;
+			changed_names(was.vars ? *was.vars : std::map<std::string, std::string>(), custom_values(tag), vars);
+			if(!vars.empty()) restyle_var_users(el, vars);
+		}
+
+		static const std::unordered_set<const element*> none;
+		std::optional<std::unordered_set<const element*>> computed;
+		for(const auto& child : el->children())
+		{
+			const bool pseudo = child->tag() == __tag_before_ || child->tag() == __tag_after_;
+			auto ct = box_only && !pseudo ? child->as_html_tag() : nullptr;
+
+			// <body> takes the viewport's overflow from the root's
+			if(!pseudo && (!ct || (!ct->reads_parent_box() && child->tag() != _body_))) continue;
+
+			child->compute_styles();
+			if(pseudo) continue;
+
+			if(!computed) computed.emplace();
+			computed->insert(child.get());
+		}
+
+		recompute_inner(el, computed ? *computed : none);
 	}
 
 	int document::pseudo_class_changed(const element::ptr& el, string_id cls)
 	{
 		if(!el || !m_finalized || !el->initialized() || !m_root) return 0;
-		return names_changed(el, {{select_attr, _id(":" + _s(cls))}}, ":" + _s(cls));
+
+		const std::string name = ":" + _s(cls);
+		const std::pair<attr_select_type, string_id> changed[] = {{select_attr, _id(name)}};
+		return names_changed(el, changed, name);
 	}
 
-	document::pending_restyle& document::pending_restyle_for(const element::ptr& el)
+	document::pending_restyle& document::pending_restyle_for(const element::ptr& el, bool by_names)
 	{
 		auto idx = m_pending_restyle_index.find(el.get());
 		if(idx != m_pending_restyle_index.end() && idx->second < m_pending_restyles.size() &&
 		   m_pending_restyles[idx->second].el.lock() == el)
 		{
-			return m_pending_restyles[idx->second];
+			auto& pending = m_pending_restyles[idx->second];
+			pending.by_names = pending.by_names && by_names;
+			return pending;
 		}
 
 		m_pending_restyle_index[el.get()] = m_pending_restyles.size();
 		m_pending_restyles.push_back({el, {}});
+		m_pending_restyles.back().by_names = by_names;
 		return m_pending_restyles.back();
 	}
 
-	int document::names_changed(const element::ptr& el, const std::vector<std::pair<attr_select_type, string_id>>& changed,
+	int document::names_changed(const element::ptr& el, std::span<const std::pair<attr_select_type, string_id>> changed,
 	                            const std::string& name)
 	{
 		// :has() subjects are checked at the next render
@@ -681,7 +1058,11 @@ namespace yurba::html
 			}
 
 			// deferred to the next render; indexed because the pending list can be long
-			pending_restyle* same = &pending_restyle_for(el);
+			pending_restyle* same = &pending_restyle_for(el, true);
+			for(const auto& name : changed)
+			{
+				if(!std::ranges::contains(same->names, name)) same->names.push_back(name);
+			}
 
 			if(set.whole)
 			{
@@ -695,6 +1076,7 @@ namespace yurba::html
 			same->set.slotted = same->set.slotted || set.slotted;
 			same->set.self = same->set.self || set.self;
 			same->set.keys.insert(set.keys.begin(), set.keys.end());
+			same->set.sibling_keys.insert(set.sibling_keys.begin(), set.sibling_keys.end());
 
 			if(stats() && same->why.size() < 160)
 			{
@@ -729,11 +1111,19 @@ namespace yurba::html
 		return level;
 	}
 
+	bool document::sheets_read_attr(string_id name) const
+	{
+		return m_styles.dependency(select_attr, name) != 0 || m_user_css.dependency(select_attr, name) != 0 ||
+		       m_styles.used_in_has(select_attr, name) != 0 || m_user_css.used_in_has(select_attr, name) != 0 ||
+		       m_master_css.dependency(select_attr, name) > 1;
+	}
+
 	int document::attribute_changed(const element::ptr& el, const std::string& name, const std::string& old_value,
 	                                const std::string& new_value)
 	{
 		if(!el) return 0;
 
+		if(name == "checked") join_radio_groups();
 		validity_inputs_changed(el, name);
 
 		// not styled yet: before the first render, or queued by queue_inserted, which styles it as it is then
@@ -792,13 +1182,28 @@ namespace yurba::html
 			changed.emplace_back(select_attr, _id(name));
 		}
 
-		int level = names_changed(el, changed, name);
+		// the browser's own rules for "checked" name only the control itself
+		const bool only_control = name == "checked" && el->tag() == _input_ && !in_top_layer(el.get()) && !sheets_read_attr(_id(name));
+
+		int level = 1;
+		if(only_control)
+			queue_inline_style(el, true);
+		else
+			level = names_changed(el, changed, name);
 
 		// a presentational attribute: the element's hints are made again and it is restyled
 		if(auto tag = el->as_html_tag(); tag && tag->presentational_attribute(name))
 		{
 			tag->remake_presentational_hints();
 
+			pending_restyle_for(el).set.self = true;
+			m_layout_dirty = true;
+			level = std::max(level, 1);
+		}
+
+		// content: attr(): the restyle makes the pseudo-elements again
+		if(el->may_have_pseudo_children() && m_content_attrs.contains(_id(name)))
+		{
 			pending_restyle_for(el).set.self = true;
 			m_layout_dirty = true;
 			level = std::max(level, 1);
@@ -873,6 +1278,8 @@ namespace yurba::html
 	{
 		auto t = el->as_html_tag();
 		if(!t) return;
+
+		if(auto doc = el->get_document()) doc->note_svg_restyled(el.get());
 
 		uint64_t sig_before = t->children_style_signature();
 		auto custom_before = custom_values(t);
@@ -1006,6 +1413,111 @@ namespace yurba::html
 		if(same && !vars.empty()) restyle_var_users(el, vars);
 	}
 
+	namespace
+	{
+		// false only when nothing the selector tests depends on whether a control is checked
+		bool reads_checked(const css_selector& sel)
+		{
+			static const string_id checked_attr = _id("checked");
+			if(sel.m_cross_scope) return true;
+
+			for(css_compound_ref ref = sel.chain(); ref; ref = ref.left())
+			{
+				for(const auto& attr : ref.attrs())
+				{
+					if(attr.type == select_attr && attr.name == checked_attr) return true;
+
+					// the others can: :checked, :default, :indeterminate, :invalid and more
+					if(attr.type == select_pseudo_class && attr.selector_list().empty() &&
+					   !is_one_of(attr.name, _hover_, _active_, _focus_, _focus_visible_, _focus_within_, _disabled_, _enabled_))
+					{
+						return true;
+					}
+
+					for(const auto& nested : attr.selector_list())
+					{
+						if(reads_checked(*nested)) return true;
+					}
+				}
+			}
+
+			return false;
+		}
+	} // namespace
+
+	void document::refresh_checked(const element::ptr& el)
+	{
+		static const bool off = getenv("YURBA_HTML_NO_CHECKED_STYLES") != nullptr;
+		style_cache_scope cache(this);
+
+		auto tag = el->as_html_tag();
+		auto control = dynamic_cast<el_control*>(el.get());
+
+		// all else its style is made from stays, and nothing hangs on the change: no transitions, no ::before
+		auto only_look = [&]()
+		{
+			if(off || !m_finalized || !control || !control->is_checkable() || !el->initialized() || !style_cache_on()) return false;
+			if(!tag->m_styles_computed || tag->m_inline_changed || tag->m_animations || !el->children().empty()) return false;
+
+			const auto& css = el->css();
+			if(!css.get_transitions().empty() || !css.get_animations().empty()) return false;
+
+			return std::ranges::all_of(tag->m_used_styles,
+			                           [&](const used_selector& used)
+			                           {
+										   const css_selector& sel = *used.m_selector;
+										   if(sel.containers()) return false;
+										   if(!reads_checked(sel)) return true;
+
+										   const bool now = sel.is_media_valid() && tag->select(sel, true) != select_no_match;
+										   return now == used.m_used;
+									   });
+		};
+
+		const bool look = only_look();
+		if(look && el->css().get_appearance() == appearance_none)
+		{
+			// it shows nothing of its own
+			note_styled("checked-no-look", el, false);
+			targets_restyle::note(el);
+			return;
+		}
+
+		const std::shared_ptr<css_properties> before = el->css_shared();
+		const int state = look ? control->look_state() : 0;
+
+		if(look && !defer_hidden(el))
+		{
+			for(const auto& known : m_checked_styles)
+			{
+				if(known.before != before || known.state != state) continue;
+
+				note_styled("checked-same-rules", el, false);
+				targets_restyle::note(el);
+
+				el->m_css.share(known.after);
+				el->m_text_css.reset();
+				tag->m_style_epoch++;
+				note_style_change();
+
+				for_painted_renders(el.get(),
+				                    [](const std::shared_ptr<render_item>& ri)
+				                    {
+										ri->note_restyled();
+										return true;
+									});
+
+				m_layout_dirty = true;
+				return;
+			}
+		}
+
+		refresh_style(el, true, false, true);
+
+		// other controls had the same style
+		if(look && before.use_count() > 1 && m_checked_styles.size() < 16) m_checked_styles.push_back({before, state, el->css_shared()});
+	}
+
 	void document::refresh_style(const element::ptr& el, bool layout, bool layer_only, bool inline_only)
 	{
 		g_last_restyle =
@@ -1087,7 +1599,7 @@ namespace yurba::html
 			if(is_layer() != was_layer)
 			{
 				m_paint_generation++;
-				invalidate_positioned();
+				invalidate_all_positioned();
 			}
 
 			add_boxes();
@@ -1109,7 +1621,7 @@ namespace yurba::html
 		style_source_scope src_scope("restyle_all");
 
 		// restyle_new_siblings' kept styles are the old ones.
-		m_share_sources.clear();
+		clear_share_sources();
 		m_new_selectors.clear();
 		m_regrouped.clear();
 		m_new_keyframes.clear();

@@ -113,7 +113,7 @@ namespace yurba::html
 		if(layers_changed)
 		{
 			m_paint_generation++;
-			invalidate_positioned();
+			invalidate_all_positioned();
 		}
 
 		return active;
@@ -136,7 +136,7 @@ namespace yurba::html
 		if(layers)
 		{
 			m_paint_generation++;
-			invalidate_positioned();
+			invalidate_all_positioned();
 			mark_paint_all();
 		}
 	}

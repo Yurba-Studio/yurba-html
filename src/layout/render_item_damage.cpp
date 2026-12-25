@@ -10,6 +10,11 @@
 
 #include "render_item_util.h"
 
+static bool inside_of(const yurba::html::position& a, const yurba::html::position& b)
+{
+	return a.x >= b.x && a.y >= b.y && a.right() <= b.right() && a.bottom() <= b.bottom();
+}
+
 void yurba::html::layout_damage::add(const position& r, bool in_fixed)
 {
 	if(full || quiet || r.width <= 0_px || r.height <= 0_px) return;
@@ -41,16 +46,22 @@ void yurba::html::layout_damage::add(const position& r, bool in_fixed)
 		d.y += viewport.top();
 	}
 
-	// too many areas: merge them into one bounding area
+	// a restyled row, then what is in it
+	if(!out->empty() && inside_of(d, out->back())) return;
+
+	// Too many areas: each two in a row become one. They come in tree order, so the two are near each other, and what
+	// lies between distant changes isn't repainted.
 	if(out->size() >= 256)
 	{
-		position all = (*out)[0];
-		for(const auto& b : *out)
-			unite(all, b);
+		const size_t half = out->size() / 2;
+		for(size_t i = 0; i < half; i++)
+		{
+			position both = (*out)[i * 2];
+			unite(both, (*out)[i * 2 + 1]);
+			(*out)[i] = both;
+		}
 
-		unite(all, d);
-		out->assign(1, all);
-		return;
+		out->resize(half);
 	}
 
 	out->push_back(d);
@@ -207,6 +218,10 @@ struct yurba::html::render_item::damage_step
 		const bool moved;
 		bool kids;
 		const bool scrolled;
+		// the children are where they were
+		const bool settled;
+
+		static constexpr size_t max_kids = 64;
 
 		size_t paint_sig = ri.bx().m_dmg_paint_sig;
 		bool restyle_tree = false;
@@ -221,18 +236,25 @@ struct yurba::html::render_item::damage_step
 		layout_damage& cd = unit ? inner : d;
 
 		std::vector<dmg_kid> kids_now;
+		std::vector<dmg_kid>* kids_list = &kids_now;
+		size_t overlay_kids = 0;
+		// the box's record of its children stays
+		bool kids_kept = false;
 		bool kids_known = true;
 		bool overlay_kids_known = true;
 
 		position run();
 		void check_styles();
 		void keep_children();
+		void start_kids();
+		void note_child(const render_item& child, const position& area);
 		void visit_children();
 		void drop_removed_children();
 		void store();
 };
 
-yurba::html::position yurba::html::render_item::update_damage(layout_damage& d, pixel_t ox, pixel_t oy, bool in_fixed, bool fresh)
+yurba::html::position yurba::html::render_item::update_damage(layout_damage& d, pixel_t ox, pixel_t oy, bool in_fixed, bool fresh,
+                                                              bool settled)
 {
 	element_position pos_type = src_el()->css().get_position();
 	if(pos_type == element_position_fixed)
@@ -245,14 +267,25 @@ yurba::html::position yurba::html::render_item::update_damage(layout_damage& d, 
 	bool valid = !fresh && m_dmg_epoch == d.epoch;
 	d.adding = this;
 
+	settled = settled && valid && !m_dmg_dirty;
+	const bool brief = settled && !d.whole;
+
 	// a damage unit's descendants paint outside their boxes, so it's repainted whole
 	bool unit = !css().get_transform().empty() || !css().get_filter().empty() || fx().m_vertical != 0 ||
 	            (src_el()->css().get_display() == display_inline && pos_type != element_position_static);
 
-	size_t sig = dmg_children_sig(nullptr);
+	// a new list of children comes with a mark of the layout
+	size_t sig = brief ? bx().m_dmg_children : dmg_children_sig(nullptr);
+
+	// only something in it was restyled: it paints what it painted
+	const bool same_box = brief && !m_dmg_restyled && !unit && !m_text_leaf;
 
 	position self;
-	if(unit)
+	if(same_box)
+	{
+		self = m_dmg_self;
+	}
+	else if(unit)
 	{
 		self = pos_type == element_position_fixed ? position(0_px, 0_px, d.viewport.width, d.viewport.height) : ink_bounds();
 	}
@@ -267,7 +300,7 @@ yurba::html::position yurba::html::render_item::update_damage(layout_damage& d, 
 	bool huge_ink = false;
 	if(self.width >= 1000000_px || self.height >= 1000000_px)
 	{
-		if(m_ink_fixed)
+		if(m_ink_fixed && !same_box)
 		{
 			self = m_pos;
 			self += bx().m_padding;
@@ -279,13 +312,14 @@ yurba::html::position yurba::html::render_item::update_damage(layout_damage& d, 
 		}
 	}
 
-	bool self_empty = self.width <= 0_px || self.height <= 0_px;
-	if(!self_empty)
+	// a kept area is in the document's coordinates already
+	const bool self_empty = self.width <= 0_px || self.height <= 0_px;
+	if(!self_empty && !same_box)
 	{
 		self.x += ox;
 		self.y += oy;
 	}
-	else
+	else if(!same_box)
 	{
 		// paints nothing, but its children move with it
 		self = m_text_leaf ? position() : position(ox + m_pos.x, oy + m_pos.y, 0_px, 0_px);
@@ -297,10 +331,10 @@ yurba::html::position yurba::html::render_item::update_damage(layout_damage& d, 
 	bool kids = valid && sig != bx().m_dmg_children;
 	bool scrolled = valid && (sx != fx().m_dmg_scroll_x || sy != fx().m_dmg_scroll_y);
 
-	if(valid && !m_dmg_dirty && !moved && !kids && !scrolled)
-	{
-		return dmg_tree();
-	}
+	// a scroll repaints the box itself; the walk of the marked boxes finds it when something in the box changes
+	if(d.whole && settled && !damage_marked() && scrolled) return dmg_tree();
+
+	if(valid && !damage_marked() && !moved && !kids && !scrolled) return dmg_tree();
 
 	damage_step step{.ri = *this,
 	                 .d = d,
@@ -317,7 +351,8 @@ yurba::html::position yurba::html::render_item::update_damage(layout_damage& d, 
 	                 .sy = sy,
 	                 .moved = moved,
 	                 .kids = kids,
-	                 .scrolled = scrolled};
+	                 .scrolled = scrolled,
+	                 .settled = settled && !kids && !scrolled && in_fixed == m_dmg_in_fixed};
 	return step.run();
 }
 
@@ -364,6 +399,7 @@ yurba::html::position yurba::html::render_item::damage_step::run()
 		inner.out = &inner_out;
 		inner.viewport = d.viewport;
 		inner.epoch = d.epoch;
+		inner.whole = d.whole;
 		inner.quiet = d.quiet;
 		inner.roots = d.roots;
 		inner.touched_layers = d.touched_layers;
@@ -418,35 +454,95 @@ void yurba::html::render_item::damage_step::keep_children()
 {
 	for(const auto& child : ri.m_children)
 	{
-		if(child->m_dmg_dirty) child->clear_damage_marks();
+		if(child->damage_marked()) child->clear_damage_marks();
 	}
 
-	kids_known = ri.m_dmg_kids_known;
-	overlay_kids_known = ri.m_dmg_overlay_kids_known;
-	kids_now = ri.bx().m_dmg_kids;
+	kids_kept = true;
 	kids = false;
+}
+
+void yurba::html::render_item::damage_step::note_child(const render_item& child, const position& area)
+{
+	const dmg_kid kid{child.src_el().get(), area, child.m_dmg_in_fixed, child.m_dmg_overlay};
+	if(!kids_list->capacity()) kids_list->reserve(std::min(ri.m_children.size(), max_kids));
+
+	if(kids_known && kids_list->size() < max_kids)
+	{
+		kids_list->push_back(kid);
+		if(kid.overlay) overlay_kids++;
+	}
+	else
+	{
+		kids_known = false;
+		if(kid.overlay && overlay_kids_known)
+		{
+			if(overlay_kids++ < max_kids)
+				kids_list->push_back(kid);
+			else
+				overlay_kids_known = false;
+		}
+	}
+
+	if(!unit && kid.in_fixed == in_fixed && area.width > 0_px && area.height > 0_px)
+	{
+		if(tree.width <= 0_px || tree.height <= 0_px)
+			tree = area;
+		else
+			unite(tree, area);
+	}
+
+	overlay_tree = overlay_tree || kid.overlay;
+}
+
+// The list the box has is written over, unless its old entries are still needed. A long one keeps only the layer boxes,
+// so it is made apart.
+void yurba::html::render_item::damage_step::start_kids()
+{
+	const size_t count = ri.m_children.size();
+	if(kids || !count || count > max_kids) return;
+
+	kids_list = &ri.bxw().m_dmg_kids;
+	kids_list->clear();
 }
 
 void yurba::html::render_item::damage_step::visit_children()
 {
-	const bool child_fresh = !valid;
 	const pixel_t cx = ox + ri.m_pos.x - sx;
 	const pixel_t cy = oy + ri.m_pos.y - sy;
 
-	const size_t max_kids = 64;
-	size_t overlay_kids = 0;
+	// the children are where they were: those without a mark have nothing new
+	const bool still = settled && !hidden && !ri.m_dmg_hidden;
+	const bool all = !still || d.whole;
+	bool same = !all && !moved && paint_sig == ri.bx().m_dmg_paint_sig;
+
+	if(all) start_kids();
 
 	for(const auto& child : ri.m_children)
 	{
+		const bool was = valid && child->m_dmg_epoch == d.epoch;
+		const bool marked = child->damage_marked();
+
+		// a text's lines and shadows are its parent's
+		if(!all && was && !marked && !(ri.m_dmg_restyled && child->m_text_leaf)) continue;
+
 		if(child->m_skip || child->src_el()->css().get_display() == display_none)
 		{
+			if(was && !all)
+			{
+				cd.add(child->dmg_tree(), child->m_dmg_in_fixed);
+				same = false;
+			}
+
 			child->m_dmg_epoch = 0;
-			if(child->m_dmg_dirty) child->clear_damage_marks();
+			if(marked) child->clear_damage_marks();
 			continue;
 		}
 
-		bool was = valid && child->m_dmg_epoch == d.epoch;
-		position t = child->update_damage(cd, cx, cy, in_fixed, child_fresh);
+		const position before = child->dmg_tree();
+		const bool was_in_fixed = child->m_dmg_in_fixed;
+		const bool was_overlay = child->m_dmg_overlay;
+		const position t = child->update_damage(cd, cx, cy, in_fixed, !valid, still);
+		same = same && was && t == before && child->m_dmg_in_fixed == was_in_fixed && child->m_dmg_overlay == was_overlay;
 
 		if(!was && kids && ri.m_dmg_kids_known)
 		{
@@ -460,37 +556,24 @@ void yurba::html::render_item::damage_step::visit_children()
 			}
 		}
 
-		const dmg_kid kid{child->src_el().get(), t, child->m_dmg_in_fixed, child->m_dmg_overlay};
-		if(kids_known && kids_now.size() < max_kids)
-		{
-			kids_now.push_back(kid);
-			if(kid.overlay) overlay_kids++;
-		}
-		else
-		{
-			kids_known = false;
-			if(kid.overlay && overlay_kids_known)
-			{
-				if(overlay_kids++ < max_kids)
-					kids_now.push_back(kid);
-				else
-					overlay_kids_known = false;
-			}
-		}
+		if(all) note_child(*child, t);
+	}
 
-		if(!unit && child->m_dmg_in_fixed == in_fixed && t.width > 0_px && t.height > 0_px)
-		{
-			if(tree.width <= 0_px || tree.height <= 0_px)
-			{
-				tree = t;
-			}
-			else
-			{
-				unite(tree, t);
-			}
-		}
+	if(all) return;
 
-		overlay_tree = overlay_tree || child->m_dmg_overlay;
+	if(same)
+	{
+		tree = ri.dmg_tree();
+		overlay_tree = ri.m_dmg_overlay;
+		// a text joined from pieces or split into them has no record yet
+		kids_kept = !ri.m_children.empty();
+		return;
+	}
+
+	start_kids();
+	for(const auto& child : ri.m_children)
+	{
+		if(child->m_dmg_epoch == d.epoch) note_child(*child, child->dmg_tree());
 	}
 }
 
@@ -508,7 +591,7 @@ void yurba::html::render_item::damage_step::drop_removed_children()
 			if(removed) break;
 			if(!k.overlay) continue;
 
-			removed = std::none_of(kids_now.begin(), kids_now.end(), [&](const dmg_kid& n) { return n.el == k.el; });
+			removed = std::none_of(kids_list->begin(), kids_list->end(), [&](const dmg_kid& n) { return n.el == k.el; });
 		}
 
 		if(removed) d.set_full("removed layer box", &ri);
@@ -520,7 +603,7 @@ void yurba::html::render_item::damage_step::drop_removed_children()
 		for(const auto& k : ri.bx().m_dmg_kids)
 		{
 			bool still = false;
-			for(const auto& n : kids_now)
+			for(const auto& n : *kids_list)
 			{
 				if(n.el == k.el)
 				{
@@ -540,19 +623,26 @@ void yurba::html::render_item::damage_step::drop_removed_children()
 
 void yurba::html::render_item::damage_step::store()
 {
-	ri.m_dmg_kids_known = kids_known;
-	ri.m_dmg_overlay_kids_known = kids_known || overlay_kids_known;
-
-	if(!kids_known)
+	if(!kids_kept)
 	{
-		std::erase_if(kids_now, [](const dmg_kid& k) { return !k.overlay; });
+		ri.m_dmg_kids_known = kids_known;
+		ri.m_dmg_overlay_kids_known = kids_known || overlay_kids_known;
 	}
 
-	// a box without children (every text item) keeps none
-	if(ri.m_dmg_overlay_kids_known && (!kids_now.empty() || !ri.bx().m_dmg_kids.empty()))
-		ri.bxw().m_dmg_kids.swap(kids_now);
-	else if(!ri.m_dmg_overlay_kids_known && !ri.bx().m_dmg_kids.empty())
-		ri.bxw().m_dmg_kids.clear();
+	// not written over in place
+	if(!kids_kept && kids_list == &kids_now)
+	{
+		if(!kids_known)
+		{
+			std::erase_if(kids_now, [](const dmg_kid& k) { return !k.overlay; });
+		}
+
+		// a box without children (every text item) keeps none
+		if(ri.m_dmg_overlay_kids_known && (!kids_now.empty() || !ri.bx().m_dmg_kids.empty()))
+			ri.bxw().m_dmg_kids.swap(kids_now);
+		else if(!ri.m_dmg_overlay_kids_known && !ri.bx().m_dmg_kids.empty())
+			ri.bxw().m_dmg_kids.clear();
+	}
 
 	ri.m_dmg_hidden = hidden;
 	ri.m_dmg_self = self;
@@ -569,6 +659,7 @@ void yurba::html::render_item::damage_step::store()
 	ri.m_dmg_in_fixed = in_fixed;
 	ri.m_dmg_overlay = overlay_tree;
 	ri.m_dmg_dirty = false;
+	ri.m_dmg_inside = false;
 	ri.m_dmg_restyled = false;
 }
 
@@ -582,6 +673,19 @@ size_t yurba::html::render_item::dmg_children_sig(const std::unordered_map<const
 		if(child->m_skip || child->src_el()->css().get_display() == display_none) continue;
 
 		uint32_t id = child->m_serial;
+		if(was && child->m_text_leaf)
+		{
+			// one box stands for all the text had
+			if(const auto* before = child->as_text()->before())
+			{
+				for(uint32_t old : before->serials)
+					sig = sig * 1000003u ^ (size_t(old) * 0x9e3779b97f4a7c15ull);
+
+				prev = 0;
+				continue;
+			}
+		}
+
 		if(was)
 		{
 			auto it = was->find(child.get());
@@ -671,10 +775,11 @@ void yurba::html::render_item::dmg_children_replaced(const std::unordered_map<co
 void yurba::html::render_item::clear_damage_marks()
 {
 	m_dmg_dirty = false;
+	m_dmg_inside = false;
 	m_dmg_restyled = false;
 
 	for(const auto& child : m_children)
 	{
-		if(child->m_dmg_dirty) child->clear_damage_marks();
+		if(child->damage_marked()) child->clear_damage_marks();
 	}
 }

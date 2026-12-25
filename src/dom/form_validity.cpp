@@ -133,8 +133,8 @@ namespace yurba::html
 			{
 				if(child->is_text() || child->is_comment()) continue;
 
-				if(child->tag() == _input_ && child->get_attr("checked") && attr_lower(child.get(), "type") == "radio" &&
-				   name == child->get_attr("name", ""))
+				const html_tag* input = child->tag() == _input_ ? child->as_html_tag() : nullptr;
+				if(input && input->checked() && attr_lower(input, "type") == "radio" && name == input->get_attr("name", ""))
 				{
 					return true;
 				}
@@ -185,7 +185,8 @@ namespace yurba::html
 			const element* chosen = nullptr;
 			for(const element* o : options)
 			{
-				if(!o->get_attr("selected")) continue;
+				const html_tag* tag = o->as_html_tag();
+				if(!tag || !tag->checked()) continue;
 
 				// a list box is filled by any selected option
 				if(list) return 0;
@@ -194,7 +195,6 @@ namespace yurba::html
 			}
 
 			if(list) return 1;
-			if(!chosen && !options.empty()) chosen = options[0];
 			if(!chosen) return 1;
 
 			// the first option with an empty value is the "choose one" label, not a choice
@@ -290,10 +290,10 @@ namespace yurba::html
 		if(checkable)
 		{
 			if(!required) return 0;
-			if(type == "checkbox") return get_attr("checked") ? 0 : 1;
+			if(type == "checkbox") return checked() ? 0 : 1;
 
 			const char* name = get_attr("name");
-			if(!name || !*name) return get_attr("checked") ? 0 : 1;
+			if(!name || !*name) return checked() ? 0 : 1;
 
 			return radio_checked(group_scope(this), name) ? 0 : 1;
 		}

@@ -164,7 +164,7 @@ namespace yurba::html
 			rec.full = true;
 			m_container->get_viewport(rec.viewport);
 
-			m_root_render->update_damage(rec, 0_px, 0_px, false, false);
+			m_root_render->update_damage(rec, 0_px, 0_px, false, false, false);
 			return;
 		}
 
@@ -175,7 +175,10 @@ namespace yurba::html
 		d.full = m_layout_damage_full;
 		m_container->get_viewport(d.viewport);
 
-		m_root_render->update_damage(d, 0_px, 0_px, false, false);
+		if(render_item::damage_check_on())
+			m_root_render->check_damage(d);
+		else
+			m_root_render->update_damage(d, 0_px, 0_px, false, false, true);
 
 		if(d.full)
 		{
@@ -216,59 +219,75 @@ namespace yurba::html
 		}
 	}
 
-	// walks the whole render tree, so only after a style change or when forced
+	// YURBA_HTML_EXTENT_CHECK: the kept lists are the ones a whole walk finds
+	void document::check_positioned_lists()
+	{
+		static FILE* check = []
+		{
+			const char* p = getenv("YURBA_HTML_EXTENT_CHECK");
+			return p && *p ? fopen(p, "a") : nullptr;
+		}();
+		if(!check) return;
+
+		const uint64_t kept = m_root_render->positioned_lists_signature();
+		render_item::positioned_lists before;
+		render_item::positioned_lists after;
+		m_root_render->positioned_lists_dump(before);
+		const bool has = m_root_render->fetch_positioned(true);
+
+		if(kept != m_root_render->positioned_lists_signature() || has != m_has_positioned)
+		{
+			m_root_render->positioned_lists_dump(after);
+			fprintf(check, "positioned lists kept differ from a walk\n");
+			for(const auto& [ri, l] : before)
+				if(!after.contains(ri) || after[ri] != l) fprintf(check, "  kept  %s\n", render_item::positioned_list_text(ri, l).c_str());
+			for(const auto& [ri, l] : after)
+				if(!before.contains(ri) || before[ri] != l)
+					fprintf(check, "  walk  %s\n", render_item::positioned_list_text(ri, l).c_str());
+
+			fflush(check);
+		}
+
+		m_has_positioned = has;
+	}
+
 	bool document::fetch_positioned_cached(bool force)
 	{
 		if(!m_root_render) return false;
 
-		// refetch only on such changes; refetching on any style change walked the whole render tree per inline write
+		// refetch only on such changes; refetching on any style change walked the render tree per inline write
 		const uint64_t token = m_positioned_changes * 0x9e3779b97f4a7c15ull ^ render_item::created();
-		if(!force && m_positioned_token == token)
+		if(force || m_positioned_token != token)
 		{
-			// YURBA_HTML_EXTENT_CHECK: the kept lists are the ones a walk finds
-			static FILE* check = []
-			{
-				const char* p = getenv("YURBA_HTML_EXTENT_CHECK");
-				return p && *p ? fopen(p, "a") : nullptr;
-			}();
-			if(check)
-			{
-				const uint64_t kept = m_root_render->positioned_lists_signature();
-				render_item::positioned_lists before;
-				render_item::positioned_lists after;
-				m_root_render->positioned_lists_dump(before);
-				const bool has = m_root_render->fetch_positioned();
-
-				if(kept != m_root_render->positioned_lists_signature() || has != m_has_positioned)
-				{
-					m_root_render->positioned_lists_dump(after);
-					fprintf(check, "positioned lists kept differ from a walk\n");
-					for(const auto& [ri, l] : before)
-						if(!after.contains(ri) || after[ri] != l)
-							fprintf(check, "  kept  %s\n", render_item::positioned_list_text(ri, l).c_str());
-					for(const auto& [ri, l] : after)
-						if(!before.contains(ri) || before[ri] != l)
-							fprintf(check, "  walk  %s\n", render_item::positioned_list_text(ri, l).c_str());
-
-					fflush(check);
-				}
-
-				m_has_positioned = has;
-			}
-
-			return m_has_positioned;
+			m_has_positioned = m_root_render->fetch_positioned(m_positioned_all);
+			m_positioned_all = false;
+			m_positioned_token = token;
 		}
 
-		m_has_positioned = m_root_render->fetch_positioned();
-		m_positioned_token = token;
+		check_positioned_lists();
 		return m_has_positioned;
+	}
+
+	void document::update_lists_for_hit()
+	{
+		if(!m_root_render || needs_layout()) return;
+
+		const uint64_t token = m_positioned_changes * 0x9e3779b97f4a7c15ull ^ render_item::created();
+		if(m_positioned_token == token) return;
+
+		const uint64_t key = token ^ (static_cast<uint64_t>(z_generation()) * 0xff51afd7ed558ccdull);
+		if(m_hit_lists_key == key) return;
+
+		// the next layout still makes its own, and places the boxes in them
+		m_root_render->fetch_positioned(m_positioned_all);
+		m_hit_lists_key = key;
 	}
 
 	void document::paint_changed()
 	{
 		m_paint_generation++;
 		invalidate_content();
-		invalidate_positioned();
+		invalidate_all_positioned();
 	}
 
 	void document::note_container_element(const element* el)
@@ -620,6 +639,7 @@ namespace yurba::html
 		{
 			settle_container_sizes(max_width, ret);
 			settle_first_lines(max_width, ret);
+			check_restyled(max_width, ret);
 		}
 
 		// an auto scrollbar widens content-sized boxes; measure once more
@@ -627,7 +647,7 @@ namespace yurba::html
 		{
 			for(const auto& w : m_sb_shown)
 			{
-				if(auto ri = w.lock()) ri->mark_layout_dirty();
+				if(auto ri = w.lock()) ri->mark_scrollbar_shown();
 			}
 
 			m_sb_shown.clear();
@@ -736,6 +756,12 @@ namespace yurba::html
 			tree_updated = true;
 		}
 
+		if(!m_restyled_svgs.empty())
+		{
+			refresh_restyled_svgs([this](const position& box) { add_paint_box(box); });
+			rt = render_all;
+		}
+
 		times.stamp(times.tree);
 
 		m_layout_dirty = false;
@@ -777,9 +803,7 @@ namespace yurba::html
 			{
 				fetch_positioned_cached(false);
 
-				m_fixed_boxes.clear();
-				m_fixed_overlay.clear();
-				m_fixed_items.clear();
+				clear_fixed_boxes();
 				m_root_render->render_positioned(rt);
 			}
 			else
@@ -793,9 +817,7 @@ namespace yurba::html
 				times.stamp(times.fetched);
 				if(has_positioned)
 				{
-					m_fixed_boxes.clear();
-					m_fixed_overlay.clear();
-					m_fixed_items.clear();
+					clear_fixed_boxes();
 					m_root_render->render_positioned(rt);
 				}
 

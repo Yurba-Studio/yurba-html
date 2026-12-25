@@ -9,8 +9,10 @@
 #include "render_item.h"
 #include "stylesheet.h"
 #include "types.h"
+#include <lexbor/dom/interfaces/document_type.h>
 #include <lexbor/html/html.h>
 #include "document_internal.h"
+#include "html_tag_internal.h"
 
 namespace yurba::html
 {
@@ -86,6 +88,7 @@ namespace yurba::html
 		m_fonts.clear();
 		m_last_font = nullptr;
 		m_retired_fonts.clear();
+		clear_anonymous_styles();
 		m_container = replacement;
 	}
 
@@ -283,6 +286,21 @@ namespace yurba::html
 			break;
 		}
 
+		if(str.xml || str.srcdoc) doc->m_mode = no_quirks_mode;
+
+		if(auto type = parsed->dom_document.doctype)
+		{
+			auto text = [](const lxb_char_t* data, size_t length)
+			{
+				return data ? std::string(reinterpret_cast<const char*>(data), length) : std::string();
+			};
+
+			size_t length = 0;
+			const lxb_char_t* name = lxb_dom_document_type_name(type, &length);
+			doc->m_doctype = {text(name, length), text(type->public_id.data, type->public_id.length),
+			                  text(type->system_id.data, type->system_id.length)};
+		}
+
 		elements_list root_elements;
 		if(lxb_dom_element_t* html = lxb_dom_document_element(&parsed->dom_document))
 		{
@@ -303,6 +321,7 @@ namespace yurba::html
 		if(root && str.xml) name_xml_attributes(root, doc->m_text);
 
 		doc->m_root = root;
+		doc->join_radio_groups();
 		return doc;
 	}
 
@@ -358,7 +377,7 @@ namespace yurba::html
 	void document::ensure_layout()
 	{
 		flush_paint_styles();
-		if(needs_layout())
+		if(needs_layout() || (!t_restyled.empty() && !t_checking_styles))
 		{
 			render(layout_width());
 		}

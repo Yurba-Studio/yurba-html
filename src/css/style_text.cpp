@@ -175,8 +175,7 @@ namespace yurba::html
 				web_color c;
 				css_length l;
 
-				if(parse_color(token, c, container) ||
-				   (token.type == IDENT && (token.ident() == "currentcolor" || token.ident() == "auto")))
+				if(parse_color(token, c, container) || (token.type == IDENT && token.ident() == "currentcolor"))
 					colors++;
 				else if(parse_length(token, l, f_length_percentage | f_positive, style_text_decoration_thickness_strings))
 					lengths++;
@@ -230,8 +229,7 @@ namespace yurba::html
 			return true;
 		}
 
-		constexpr auto allowed_values = split_css_values<2>("auto;currentcolor");
-		if(token.type == IDENT && css_values(allowed_values).has(token.ident()))
+		if(token.type == IDENT && token.ident() == "currentcolor")
 		{
 			add_parsed_property(_text_decoration_color_, property_value(web_color::current_color, important));
 			return true;

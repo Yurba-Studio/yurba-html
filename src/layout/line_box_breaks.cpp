@@ -29,18 +29,14 @@ namespace yurba::html
 		}
 
 		if(prev->is_white_space() || next->is_white_space() || prev->is_break() || next->is_break()) return false;
+		if(breaks_after_itself(prev)) return true;
 
 		auto* pt = prev->as_text();
 		auto* nt = next->as_text();
 
-		// UAX #14 LB7, LB18; break-spaces breaks after its spaces by itself
+		// UAX #14 LB7, LB18
 		if(nt && nt->has_piece() && nt->m_piece != render_text::piece_word) return false;
-
-		if(pt && pt->has_piece() && pt->m_piece != render_text::piece_word)
-		{
-			auto par = prev->src_el()->parent();
-			return !par || par->css().get_ws_collapse() != ws_collapse_break_spaces;
-		}
+		if(pt && pt->has_piece() && pt->m_piece != render_text::piece_word) return true;
 
 		if(pt && nt && pt->has_piece() && nt->has_piece() && prev->src_el() == next->src_el())
 		{
@@ -71,11 +67,14 @@ namespace yurba::html
 			return ret;
 		};
 
-		std::string a = word_text(prev);
-		const std::string b = word_text(next);
+		return text_breaks(word_text(prev), word_text(next), before ? word_text(before) : std::string(), par.get());
+	}
+
+	bool line_box::text_breaks(std::string a, const std::string& b, const std::string& before, const element* par)
+	{
 		if(a.empty() || b.empty()) return false;
 
-		if(before && a.size() < 6) a.insert(0, word_text(before));
+		if(a.size() < 6) a.insert(0, before);
 
 		std::u32string cps;
 		{
@@ -105,7 +104,7 @@ namespace yurba::html
 		}
 
 		std::vector<uint8_t> out;
-		line_breaks(cps, out, el_text::break_options(par.get()));
+		line_breaks(cps, out, el_text::break_options(par));
 
 		return out[junction] != lb_no_break;
 	}
@@ -120,14 +119,26 @@ namespace yurba::html
 	// stuck out of the column where Chrome wraps them.
 	bool line_box::junction_wraps(const std::shared_ptr<render_item>& prev, const std::shared_ptr<render_item>& next)
 	{
-		auto a = prev->src_el()->parent();
-		auto b = next->src_el()->parent();
+		const element* a = prev->src_el()->parent_ptr();
+		const element* b = next->src_el()->parent_ptr();
+
+		// a highlighted word (<span>) next to plain text of the same line
+		if(a && b && a != b)
+		{
+			if(a->parent_ptr() == b)
+				a = b;
+			else if(b->parent_ptr() == a)
+				b = a;
+			else if(a->parent_ptr() == b->parent_ptr())
+				a = b = a->parent_ptr();
+		}
+
 		if(a != b)
 		{
-			auto depth = [](element::ptr e)
+			auto depth = [](const element* e)
 			{
 				int n = 0;
-				for(; e; e = e->parent())
+				for(; e; e = e->parent_ptr())
 					n++;
 
 				return n;
@@ -137,14 +148,14 @@ namespace yurba::html
 			int db = depth(b);
 
 			for(; da > db; da--)
-				a = a->parent();
+				a = a->parent_ptr();
 			for(; db > da; db--)
-				b = b->parent();
+				b = b->parent_ptr();
 
 			while(a && a != b)
 			{
-				a = a->parent();
-				b = b->parent();
+				a = a->parent_ptr();
+				b = b->parent_ptr();
 			}
 		}
 
@@ -217,7 +228,7 @@ namespace yurba::html
 
 			// after a space the edge hangs with it
 			const auto& el = (*it)->get_el();
-			if(el->is_space() || el->is_white_space() || el->is_break()) return {};
+			if((el->is_space() && !breaks_after_itself(el)) || el->is_white_space() || el->is_break()) return {};
 
 			return take_tail(el, it);
 		}

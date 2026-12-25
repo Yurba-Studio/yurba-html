@@ -222,6 +222,21 @@ yurba::html::pixel_t yurba::html::formatting_context::get_line_right(pixel_t y, 
 	return w;
 }
 
+void yurba::html::formatting_context::drop_floats_in(const render_item& box)
+{
+	auto inside = [&](const floated_box& fb)
+	{
+		const render_item* p = fb.el.get();
+		while(p && p != &box)
+			p = p->parent_ptr();
+
+		return p != nullptr;
+	};
+
+	if(std::erase_if(m_floats_left, inside)) m_cache_line_left.invalidate();
+	if(std::erase_if(m_floats_right, inside)) m_cache_line_right.invalidate();
+}
+
 void yurba::html::formatting_context::clear_floats(int context)
 {
 	auto iter = m_floats_left.begin();

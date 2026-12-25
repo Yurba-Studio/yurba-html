@@ -12,6 +12,8 @@ walk. Unlike `std::map`, an insertion or an erasure invalidates iterators and re
 
 Computed styles are shared between elements with the same inputs (the style cache and the sharing pass in
 `document`), and text runs share their style by the inherited fields text uses.
+The cache key has the class of the element's tree: shadow trees with the same sheets are one class (scope groups), so
+the rows of a list of components share styles.
 
 `@property` rules don't turn the cache off. Only an element that declares a registered property, or substitutes one
 with `var()`, isn't stored: its typed value can need more than the key has. YouTube has a single `@property` rule, and

@@ -38,6 +38,7 @@ namespace yurba::html
 			                                 const containing_block_context& self_size, formatting_context* fmt_ctx);
 
 		protected:
+			pixel_t definite_cross_size(const containing_block_context& self_size) const;
 			void init_row(const containing_block_context& self_size, formatting_context* fmt_ctx);
 			void init_column(const containing_block_context& self_size, formatting_context* fmt_ctx);
 			void distribute_free_space(pixel_t container_main_size);

@@ -208,6 +208,14 @@ namespace yurba::html
 		return missing;
 	}
 
+	static void add_pseudo_rule(element& el, const css_selector& sel)
+	{
+		if(auto* pseudo = pseudo_element(&el))
+			pseudo->add_rule(sel.rule_style(), t_rule_context == context_own);
+		else
+			el.add_style(*sel.rule_style());
+	}
+
 	// a rule of ::before, ::after or a part drawn as one; whether it was used
 	bool html_tag::apply_before_after_rule(const css_selector& sel, uint32_t apply)
 	{
@@ -233,7 +241,7 @@ namespace yurba::html
 		{
 			if(!content_none)
 			{
-				el->add_style(*sel.rule_style());
+				add_pseudo_rule(*el, sel);
 			}
 			else
 			{
@@ -251,21 +259,19 @@ namespace yurba::html
 		return true;
 	}
 
+	rule_context html_tag::context_of_rule(const css_selector& sel) const
+	{
+		if(sel.m_scope < 0) return context_own;
+
+		const int rule = rule_tree(sel);
+		if(rule < 0 || rule == tree_scope()) return context_own;
+		if(m_shadow_scope != 0 && rule == m_shadow_scope) return context_host;
+		return m_slotted ? context_slot : context_part;
+	}
+
 	// a rule that matches, unless one of its :hover and the like does not now
 	void html_tag::apply_matched_rule(const css_selector::ptr& sel, uint32_t apply)
 	{
-		// the tree of the rule against the element's own: the shadow tree (:host), the slot's tree (::slotted())
-		// or the tree around the shadow tree the element is in (::part())
-		auto context_of = [this](const css_selector& rule_sel)
-		{
-			if(rule_sel.m_scope < 0) return context_own;
-
-			const int rule = rule_tree(rule_sel);
-			if(rule < 0 || rule == tree_scope()) return context_own;
-			if(m_shadow_scope != 0 && rule == m_shadow_scope) return context_host;
-			return m_slotted ? context_slot : context_part;
-		};
-
 		used_selector used_item(sel, false);
 		used_selector* const us = &used_item;
 
@@ -277,7 +283,7 @@ namespace yurba::html
 				explicit context_guard(rule_context c) { t_rule_context = c; }
 
 				~context_guard() { t_rule_context = saved; }
-		} context(context_of(*sel));
+		} context(context_of_rule(*sel));
 
 		if(sel->is_media_valid() && container_queries_match(*sel) && (apply & select_match_first_line))
 		{
@@ -285,6 +291,7 @@ namespace yurba::html
 			{
 				rare_w().m_first_line_rules.push_back(sel->rule_style());
 				us->m_used = true;
+				remake_drawn_box();
 
 				if(!rare().m_first_line_registered)
 				{
@@ -299,6 +306,7 @@ namespace yurba::html
 			{
 				rare_w().m_first_letter_rules.push_back(sel->rule_style());
 				us->m_used = true;
+				remake_drawn_box();
 			}
 		}
 		else if(sel->is_media_valid() && container_queries_match(*sel))
@@ -337,6 +345,9 @@ namespace yurba::html
 
 	void html::html_tag::apply_stylesheet_self(const html::css& stylesheet)
 	{
+		// their rules come through their parent: a universal selector does not match them
+		if(m_tag == __tag_before_ || m_tag == __tag_after_) return;
+
 		const html_tag* origin = this;
 		if(m_tag == __tag_backdrop_)
 		{
@@ -345,20 +356,18 @@ namespace yurba::html
 		}
 
 		shadow_doc_guard shadow_doc(this);
-		std::vector<int> candidates;
+		std::optional<rematch_scope> own_scope;
+		if(!rematch_scope::t_current) own_scope.emplace();
+
+		rematch_scope& scope = *rematch_scope::t_current;
+		std::vector<int>& candidates = scope.candidates;
 		origin->rule_candidates(stylesheet, candidates);
 
-		// ancestor name filter: during a walk it's ready, otherwise built here
-		element::ptr par = parent();
-		const bool walk_filter = t_walk.active && t_walk.top == par.get();
-		css_bloom ancestors;
-		if(!walk_filter)
-		{
-			for(auto p = par; p; p = p->parent())
-			{
-				p->add_names(ancestors);
-			}
-		}
+		// ancestor name filter: during a walk it's ready
+		const element* par = parent_ptr();
+		const bool walk_filter = t_walk.active && t_walk.top == par;
+		static const css_bloom no_names;
+		const css_bloom& ancestors = walk_filter ? no_names : scope.names_above(par);
 
 		for(int index : candidates)
 		{
@@ -391,6 +400,264 @@ namespace yurba::html
 			uint32_t apply = select(*sel, false);
 
 			if(apply != select_no_match) apply_matched_rule(sel, apply);
+		}
+	}
+
+	namespace
+	{
+		constexpr uint32_t pseudo_element_match =
+			select_match_with_before | select_match_with_after | select_match_first_letter | select_match_first_line;
+
+		// can a change of the names switch the selector; states: they hold an attribute, and any pseudo-class may read it
+		bool selector_names(const css_selector& sel, const name_changes& names, bool states)
+		{
+			for(css_compound_ref ref = sel.chain(); ref; ref = ref.left())
+			{
+				for(const auto& attr : ref.attrs())
+				{
+					if(attr.type == select_pseudo_class)
+					{
+						if(states) return true;
+					}
+					else if(std::ranges::contains(names, std::pair<attr_select_type, string_id>(attr.type, attr.name)))
+					{
+						return true;
+					}
+
+					for(const auto& nested : attr.selector_list())
+					{
+						if(selector_names(*nested, names, states)) return true;
+					}
+				}
+			}
+
+			return false;
+		}
+
+		// the rule's pseudo-element, empty_id if none
+		string_id pseudo_element_of(const css_selector& sel)
+		{
+			for(const auto& attr : sel.right().m_attrs)
+			{
+				if(attr.type == select_pseudo_element) return attr.name;
+			}
+
+			return empty_id;
+		}
+
+		bool holds(const css& sheet, const css_selector& sel)
+		{
+			const size_t pos = static_cast<size_t>(sel.m_pos);
+			return pos < sheet.selectors().size() && sheet.selectors()[pos].get() == &sel;
+		}
+	} // namespace
+
+	bool own_name(const std::pair<attr_select_type, string_id>& name)
+	{
+		static const string_id class_attr = _id("class");
+		static const string_id id_attr = _id("id");
+		return name.first != select_attr || name.second == class_attr || name.second == id_attr;
+	}
+
+	// no boxes of its own made from rules (::before, ::first-letter, ::first-line), which only matching again keeps right
+	bool html_tag::only_plain_rules() const
+	{
+		if(may_have_pseudo_children() || is_one_of(m_tag, __tag_before_, __tag_after_, __tag_backdrop_)) return false;
+
+		const auto& r = rare();
+		if(!r.m_first_letter_rules.empty() || !r.m_first_line_rules.empty() || !r.m_first_letter.expired()) return false;
+
+		return std::ranges::none_of(m_children, [](const element::ptr& child) { return child->tag() == __tag_first_line_; });
+	}
+
+	// c.usable stays false where the rules can't be told from the names
+	void html_tag::find_tests(const html::css* const (&sheets)[3], rule_changes& c) const
+	{
+		// an input's or a meter's ::before rules are for its parts, and an image draws no such boxes
+		const bool plain_box = !is_replaced() && !is_one_of(m_tag, _input_, _textarea_, _progress_, _meter_);
+
+		for(size_t i = 0; i < c.before.size(); i++)
+		{
+			const css_selector& sel = *c.before[i].m_selector;
+			const string_id pseudo = pseudo_element_of(sel);
+			if(pseudo != empty_id && (!plain_box || (pseudo != _before_ && pseudo != _after_))) return;
+
+			const int sheet = i < m_master_styles ? 0 : holds(*sheets[1], sel) ? 1 : 2;
+			if(!holds(*sheets[sheet], sel)) return; // its sheet was changed since
+			if(!c.before_sheets.empty() && sheet < c.before_sheets.back()) return;
+
+			c.before_sheets.push_back(static_cast<int8_t>(sheet));
+		}
+
+		const bool states = !std::ranges::all_of(c.names, own_name);
+		std::vector<int> found;
+
+		for(int s = 0; s < 3; s++)
+		{
+			rule_candidates(*sheets[s], found);
+
+			// a rule it matched may be no candidate any more: the class it is found by is gone
+			for(size_t i = 0; i < c.before.size(); i++)
+			{
+				if(c.before_sheets[i] == s) found.push_back(c.before[i].m_selector->m_pos);
+			}
+
+			std::ranges::sort(found);
+			found.erase(std::unique(found.begin(), found.end()), found.end());
+
+			for(int pos : found)
+			{
+				const auto& sel = sheets[s]->selectors()[static_cast<size_t>(pos)];
+				if(!sel->m_cross_scope && !selector_names(*sel, c.names, states)) continue;
+				if(sel->containers() || c.tests.size() == rule_changes::max_tests) return;
+
+				c.tests.push_back({s, sel});
+			}
+		}
+
+		c.usable = true;
+	}
+
+	std::shared_ptr<const matched_rules> html_tag::make_rules(const rule_changes& c, const rule_changes::outcome& now,
+	                                                          style_pool& pool) const
+	{
+		auto out = std::make_shared<matched_rules>();
+		auto& list = out->used.edit();
+
+		auto add = [&](const css_selector::ptr& sel, bool used)
+		{
+			list.emplace_back(sel, used);
+			if(!used) return;
+
+			// ::before { content: none } makes no box and gives the element nothing
+			const auto& rule = sel->rule_style();
+			if(pseudo_element_of(*sel) != empty_id)
+			{
+				const auto& content = rule->get_property(_content_);
+				if(content.is<std::string>() && content.get<std::string>() == "none") return;
+			}
+
+			out->sources.emplace_back(rule, context_of_rule(*sel));
+		};
+
+		size_t old = 0;
+		size_t test = 0;
+		for(int s = 0; s < 3; s++)
+		{
+			while(true)
+			{
+				const css_selector* had = old < c.before.size() && c.before_sheets[old] == s ? c.before[old].m_selector.get() : nullptr;
+				const css_selector* tested = test < c.tests.size() && c.tests[test].sheet == s ? c.tests[test].sel.get() : nullptr;
+				if(!had && !tested) break;
+
+				if(!tested || (had && had->m_pos < tested->m_pos))
+				{
+					add(c.before[old].m_selector, c.before[old].m_used);
+					old++;
+					continue;
+				}
+
+				if(now[test] != 0) add(c.tests[test].sel, now[test] == 2);
+				if(had == tested) old++;
+				test++;
+			}
+
+			if(s == 0)
+			{
+				out->master = static_cast<uint32_t>(list.size());
+				out->master_sources = out->sources.size();
+			}
+		}
+
+		out->same = out->used.same(c.before);
+		if(out->same)
+			out->used = c.before;
+		else
+			out->used.rehome(pool);
+
+		return out;
+	}
+
+	std::shared_ptr<const matched_rules> html_tag::changed_rules(const html::css* const (&sheets)[3], std::vector<rule_changes>& kept,
+	                                                             style_pool& pool, const name_changes& names)
+	{
+		if(!m_styles_computed || !only_plain_rules()) return nullptr;
+
+		shadow_doc_guard shadow_doc(this);
+
+		const std::array<size_t, 3> versions = {sheets[0]->version(), sheets[1]->version(), sheets[2]->version()};
+		const int scope = scope_class_of(this, tree_scope());
+		const int shadow = scope_class_of(this, m_shadow_scope);
+
+		auto alike = [&](const rule_changes& c)
+		{
+			if(c.tag != m_tag || c.id != m_id || c.scope != scope || c.shadow != shadow || c.slotted != m_slotted) return false;
+			if(c.versions != versions || c.names != names || !c.before.same(m_used_styles)) return false;
+			if(!std::equal(c.classes.begin(), c.classes.end(), m_classes.begin(), m_classes.end())) return false;
+
+			return std::equal(c.attrs.begin(), c.attrs.end(), m_attrs.begin(), m_attrs.end(),
+			                  [](const std::string& name, const auto& attr) { return name == attr.first; });
+		};
+
+		auto it = std::ranges::find_if(kept, alike);
+		if(it == kept.end())
+		{
+			rule_changes c;
+			c.before = m_used_styles;
+			c.names = names;
+			c.versions = versions;
+			c.tag = m_tag;
+			c.id = m_id;
+			c.classes.assign(m_classes.begin(), m_classes.end());
+			for(const auto& attr : m_attrs)
+				c.attrs.push_back(attr.first);
+
+			c.scope = scope;
+			c.shadow = shadow;
+			c.slotted = m_slotted;
+			find_tests(sheets, c);
+
+			if(kept.size() >= 32) kept.erase(kept.begin());
+			it = kept.insert(kept.end(), std::move(c));
+		}
+
+		if(!it->usable) return nullptr;
+
+		std::optional<rematch_scope> own_scope;
+		if(!rematch_scope::t_current) own_scope.emplace();
+
+		rule_changes::outcome now{};
+		for(size_t i = 0; i < it->tests.size(); i++)
+		{
+			const css_selector& sel = *it->tests[i].sel;
+			const uint32_t apply = select(sel, false);
+			if(apply == select_no_match) continue;
+			if((apply & pseudo_element_match) || pseudo_element_of(sel) != empty_id) return nullptr;
+
+			now[i] = sel.is_media_valid() && (!(apply & select_match_pseudo_class) || select(sel, true) != select_no_match) ? 2 : 1;
+		}
+
+		for(const auto& [outcome, rules] : it->results)
+		{
+			if(outcome == now) return rules;
+		}
+
+		auto rules = make_rules(*it, now, pool);
+		it->results.emplace_back(now, rules);
+		return rules;
+	}
+
+	void html_tag::take_rules(const matched_rules& rules)
+	{
+		m_used_styles = rules.used;
+		m_master_styles = rules.master;
+		m_style.clear();
+		m_var_decls.clear();
+
+		for(size_t i = 0; i <= rules.sources.size(); i++)
+		{
+			if(i == rules.master_sources && m_hints) m_style.queue(m_hints, context_own);
+			if(i < rules.sources.size()) m_style.queue(rules.sources[i].first, rules.sources[i].second);
 		}
 	}
 
@@ -512,6 +779,13 @@ namespace yurba::html
 			}
 		}
 
+		// prepare_box gave these boxes their rules: no selector matches them
+		if(m_tag == __tag_first_line_ || rare().m_is_first_letter_box)
+		{
+			if(!m_var_decls.empty()) m_style.restore_vars(m_var_decls.get());
+			return;
+		}
+
 		m_style.clear();
 		m_var_decls.clear();
 		m_inline_changed = false;
@@ -525,14 +799,19 @@ namespace yurba::html
 
 			if(index++ == m_master_styles && m_hints)
 			{
-				m_style.combine(*m_hints);
+				m_style.queue(m_hints, context_own);
 			}
 
 			if(usel_selector->is_media_valid() && container_queries_match(*usel_selector))
 			{
 				int apply = select(*usel_selector, false);
 
-				if(apply != select_no_match && !(apply & (select_match_first_letter | select_match_first_line)))
+				if(apply & (select_match_first_letter | select_match_first_line))
+				{
+					// m_first_letter_rules and m_first_line_rules stay as they are
+					usel_used = m_used_styles[used_index].m_used;
+				}
+				else if(apply != select_no_match)
 				{
 					if(apply & select_match_pseudo_class)
 					{
@@ -543,7 +822,7 @@ namespace yurba::html
 								element::ptr el = get_element_after(*usel_selector->rule_style(), false);
 								if(el)
 								{
-									el->add_style(*usel_selector->rule_style());
+									add_pseudo_rule(*el, *usel_selector);
 								}
 
 								usel_used = true;
@@ -553,7 +832,7 @@ namespace yurba::html
 								element::ptr el = get_element_before(*usel_selector->rule_style(), false);
 								if(el)
 								{
-									el->add_style(*usel_selector->rule_style());
+									add_pseudo_rule(*el, *usel_selector);
 								}
 
 								usel_used = true;
@@ -570,7 +849,7 @@ namespace yurba::html
 						element::ptr el = get_element_after(*usel_selector->rule_style(), false);
 						if(el)
 						{
-							el->add_style(*usel_selector->rule_style());
+							add_pseudo_rule(*el, *usel_selector);
 						}
 
 						usel_used = true;
@@ -580,7 +859,7 @@ namespace yurba::html
 						element::ptr el = get_element_before(*usel_selector->rule_style(), false);
 						if(el)
 						{
-							el->add_style(*usel_selector->rule_style());
+							add_pseudo_rule(*el, *usel_selector);
 						}
 
 						usel_used = true;
@@ -598,7 +877,7 @@ namespace yurba::html
 
 		if(m_hints && m_master_styles >= m_used_styles.size())
 		{
-			m_style.combine(*m_hints);
+			m_style.queue(m_hints, context_own);
 		}
 	}
 
@@ -606,7 +885,7 @@ namespace yurba::html
 	{
 		if(!m_style.empty())
 		{
-			m_hints = std::make_unique<style>(m_style);
+			m_hints = std::make_shared<style>(m_style);
 			m_style.clear();
 		}
 
@@ -625,7 +904,7 @@ namespace yurba::html
 
 		if(m_hints)
 		{
-			m_style.combine(*m_hints);
+			m_style.queue(m_hints, context_own);
 		}
 	}
 

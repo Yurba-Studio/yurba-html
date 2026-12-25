@@ -67,14 +67,18 @@ namespace yurba::html
 			el->css_w().set_width(css_length(static_cast<float>(f.geometry.width), css_units_px));
 			el->css_w().set_height(css_length(static_cast<float>(f.geometry.height), css_units_px));
 
+			// it is in the geometry's matrix
+			el->css_w().clear_transform();
+
 			containing_block_context cb;
 			cb.width = f.geometry.width;
 			cb.width.type = containing_block_context::cbc_value_type_absolute;
 			cb.height = f.geometry.height;
 			cb.height.type = containing_block_context::cbc_value_type_absolute;
 
+			const render_item::size_only_scope whole(false);
 			f.ri->render(0_px, 0_px, cb, nullptr);
-			if(f.ri->fetch_positioned()) f.ri->render_positioned();
+			if(f.ri->fetch_positioned(true)) f.ri->render_positioned();
 		}
 	}
 

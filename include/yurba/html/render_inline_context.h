@@ -7,6 +7,7 @@ namespace yurba::html
 {
 	class render_text;
 	struct text_line_piece;
+	struct text_flow;
 
 	class render_item_inline_context : public render_item_block
 	{
@@ -35,6 +36,8 @@ namespace yurba::html
 			// some lines' text items are joined (join_text); queued for joining after this layout
 			bool m_text_joined = false;
 			bool m_join_queued = false;
+			// the last layout made line items itself (lay_out_flow)
+			bool m_flowed = false;
 			// when it was last laid out (document::join_settled_text's clock): text that keeps changing stays split
 			uint32_t m_laid_out_ms = 0;
 			// when it was joined, and how long its layout must stay put first: doubled each time it is split again soon
@@ -44,6 +47,10 @@ namespace yurba::html
 			// before anything lays out or measures the text: back to one item per piece, queued to join again
 			// lines: keep the line boxes valid (not when they are about to be rebuilt)
 			void split_for_layout(bool lines = true);
+			// texts that have one box get a box per word again, as the old layout and measuring need them
+			static void expand_texts(const std::shared_ptr<render_item>& holder);
+			static void replace_boxes(element& text, const std::vector<std::shared_ptr<render_item>>& old,
+			                          const std::vector<std::shared_ptr<render_item>>& made);
 			struct join_holder;
 			struct join_run;
 			struct join_state;
@@ -65,11 +72,27 @@ namespace yurba::html
 			void fix_line_width(element_float flt, const containing_block_context& self_size, formatting_context* fmt_ctx) override;
 
 			struct content_builder;
+			// from the words' boxes
+			void lay_out_words(content_builder& content, const containing_block_context& self_size);
+
+			struct flow_box;
+			struct flow_text;
+			struct flow_filler;
+			// whether the lines can be filled from the texts' pieces, collected in flow
+			bool can_flow(text_flow& flow, const containing_block_context& self_size, const formatting_context* fmt_ctx);
+			void lay_out_flow(text_flow& flow, const containing_block_context& self_size, const containing_block_context& kids,
+			                  formatting_context* fmt_ctx);
+			static bool settle_flow_text(flow_text& text);
+			static void claim_area(render_item& box, const damage_state& old);
+			static void drop_piece_tables(const render_item& holder);
 			std::list<std::unique_ptr<line_box_item>> finish_last_box(bool end_of_render, const containing_block_context& self_size);
 			void place_inline(std::unique_ptr<line_box_item> item, const containing_block_context& self_size, formatting_context* fmt_ctx);
 			void measure_atomic(line_box_item& item, const containing_block_context& self_size, formatting_context* fmt_ctx);
 			void measure_text(line_box_item& item, const containing_block_context& self_size);
 			void move_below_floats(const line_box_item& item, const containing_block_context& self_size, formatting_context* fmt_ctx);
+			// what an inside marker and text-indent take at the start of the first line
+			pixel_t first_line_space(const containing_block_context& self_size) const;
+			void add_line(pixel_t top, pixel_t left, pixel_t width, const containing_block_context& self_size);
 			pixel_t new_box(const std::unique_ptr<line_box_item>& el, const containing_block_context& self_size,
 			                formatting_context* fmt_ctx);
 			void apply_vertical_align() override;

@@ -97,7 +97,12 @@ namespace yurba::html
 			pixel_t get_first_baseline(baseline::_baseline_type type) const;
 			// place() lays the item out again stretched; its earlier layout was only a measurement
 			bool stretched_in_row() const;
+			// stretched to the line's height without a look at its content
+			bool takes_line_height() const;
 			bool stretched_in_column() const;
+			// the fit-content width (of the box-sizing box) in a column of this width; negative: it takes a layout to know
+			bool states_column_width() const;
+			pixel_t fit_column_width(const containing_block_context& self_size, formatting_context* fmt_ctx) const;
 			// The size mode for the height a column container gives this item: definite for the item's content only
 			// when the container's height is, or the item's own height or flex basis is a length (css-flexbox-1 §9.8).
 			uint32_t column_height_mode(const containing_block_context& self_size) const;

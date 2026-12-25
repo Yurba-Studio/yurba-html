@@ -1,7 +1,13 @@
 #include "el_svg_internal.h"
 #include "document_container.h"
 #include "render_item.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
+#include <optional>
 
 namespace yurba::html
 {
@@ -133,19 +139,12 @@ namespace yurba::html
 
 			void set_attributes(const element::ptr& el, yurba::svg::Element& made)
 			{
-				std::string css = svg_css_declarations(el);
-				const bool has_css = !css.empty();
+				const std::string css = svg_css_declarations(el);
 				std::string name_buf;
 				for(const auto& attr : el->attributes())
 				{
 					const std::string& name = svg_attribute_name(attr.first, name_buf);
-					if(name.empty()) continue;
-
-					if(has_css && name == "style")
-					{
-						css += attr.second;
-						continue;
-					}
+					if(name.empty() || name == "style") continue;
 
 					std::string resolved;
 					const std::string* value = &attr.second;
@@ -159,7 +158,7 @@ namespace yurba::html
 					note_references(name, *value);
 				}
 
-				if(has_css)
+				if(!css.empty())
 				{
 					made.setMarkupAttribute("style", css);
 					note_references("style", css);
@@ -225,21 +224,18 @@ namespace yurba::html
 			}
 	};
 
-	std::shared_ptr<svg_picture> el_svg::build_picture(size_t lo, size_t hi, pixel_t width, pixel_t height, const web_color& color,
-	                                                   const std::string& paint, slice& out)
+	static void set_root_attributes(el_svg& svg, yurba::svg::Element& root, pixel_t width, pixel_t height, const web_color& color,
+	                                const std::string& paint)
 	{
-		auto doc = yurba::svg::Document::create();
-		yurba::svg::Element root = doc->documentElement();
-
 		std::string name_buf;
-		for(const auto& attr : attributes())
+		for(const auto& attr : svg.attributes())
 		{
 			const std::string& name = svg_attribute_name(attr.first, name_buf);
 			if(name.empty()) continue;
 
 			if(std::any_of(std::begin(svg_root_skip), std::end(svg_root_skip), [&](const char* skip) { return name == skip; })) continue;
 
-			root.setMarkupAttribute(svg_name(name), attr.second);
+			root.setMarkupAttribute(el_svg::svg_name(name), attr.second);
 		}
 
 		root.setMarkupAttribute("width", format_number((float) width));
@@ -261,6 +257,75 @@ namespace yurba::html
 
 			root.setMarkupAttribute("style", declarations);
 		}
+	}
+
+	struct shape_values
+	{
+			yurba::svg::Box paint;
+			yurba::svg::Box fill;
+			yurba::svg::Matrix matrix;
+
+			explicit shape_values(const yurba::svg::Element& shape)
+				: paint(shape.getBoundingBox()), fill(shape.getFillBoundingBox()), matrix(shape.getGlobalMatrix())
+			{
+			}
+
+			void write(float paint_box[4], float fill_box[4], float to[6]) const
+			{
+				const float all[] = {paint.x, paint.y,  paint.w,  paint.h,  fill.x,   fill.y,   fill.w,
+				                     fill.h,  matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f};
+				std::copy_n(all, 4, paint_box);
+				std::copy_n(all + 4, 4, fill_box);
+				std::copy_n(all + 8, 6, to);
+			}
+	};
+
+	// The shape in a document with nothing but it and the groups around it: what else is in the SVG has no part in where
+	// it is. Nothing if something has, a style sheet or an element it refers to, or if it is most of the SVG.
+	static std::optional<shape_values> shape_alone(el_svg& svg, const element::ptr& el, size_t most, pixel_t width, pixel_t height)
+	{
+		size_t count = 0;
+		number_svg(el, count, nullptr, nullptr);
+		if(count > most) return std::nullopt;
+
+		std::vector<element::ptr> groups;
+		for(element::ptr e = el->parent(); e.get() != &svg; e = e->parent())
+		{
+			if(!e) return std::nullopt;
+
+			const std::string tag = lowcase(e->get_tagName());
+			if(tag != "g" && tag != "a" && tag != "svg") return std::nullopt;
+			groups.push_back(e);
+		}
+
+		auto doc = yurba::svg::Document::create();
+		yurba::svg::Element at = doc->documentElement();
+		set_root_attributes(svg, at, width, height, svg.css().get_color(), svg.css().get_svg_paint());
+
+		svg_builder b;
+		b.hi = SIZE_MAX;
+		for(auto e = groups.rbegin(); e != groups.rend(); ++e)
+		{
+			at = at.appendChild(el_svg::svg_name((*e)->get_tagName()));
+			if(at.isNull()) return std::nullopt;
+			b.set_attributes(*e, at);
+		}
+
+		b.refs.clear();
+		b.add(el, at, false);
+		if(b.built.empty() || !b.refs.empty()) return std::nullopt;
+
+		doc->finishBuild();
+		return shape_values(b.built.front().second);
+	}
+
+	std::shared_ptr<svg_picture> el_svg::build_picture(size_t lo, size_t hi, pixel_t width, pixel_t height, const web_color& color,
+	                                                   const std::string& paint, slice& out)
+	{
+		auto doc = yurba::svg::Document::create();
+		yurba::svg::Element root = doc->documentElement();
+
+		set_root_attributes(*this, root, width, height, color, paint);
 
 		svg_builder b;
 		b.lo = lo;
@@ -494,7 +559,23 @@ namespace yurba::html
 		auto ri = get_render_item();
 		if(!ri || !el) return false;
 
-		pictures* pics = get_pictures(image_side(ri->pos().width), image_side(ri->pos().height));
+		static const bool check = std::getenv("YURBA_HTML_SVG_CHECK") != nullptr;
+		const pixel_t width = image_side(ri->pos().width);
+		const pixel_t height = image_side(ri->pos().height);
+
+		std::optional<shape_values> alone;
+		if(m_pictures_stale && m_shapes_alone < 4 && width > 0_px && height > 0_px && !m_content.contains("<style"))
+		{
+			alone = shape_alone(*this, el, m_element_count / 4, width, height);
+			if(alone) m_shapes_alone++;
+			if(alone && !check)
+			{
+				alone->write(paint_box, fill_box, matrix);
+				return true;
+			}
+		}
+
+		pictures* pics = get_pictures(width, height);
 		if(!pics) return false;
 
 		auto mine = std::find_if(pics->order.begin(), pics->order.end(), [&](const auto& e) { return e.lock() == el; });
@@ -523,24 +604,26 @@ namespace yurba::html
 		if(!found) return false;
 
 		std::lock_guard<std::mutex> guard(*found->picture->lock);
-		const yurba::svg::Box paint = shape.getBoundingBox();
-		const yurba::svg::Box fill = shape.getFillBoundingBox();
-		const yurba::svg::Matrix m = shape.getGlobalMatrix();
+		shape_values(shape).write(paint_box, fill_box, matrix);
 
-		paint_box[0] = paint.x;
-		paint_box[1] = paint.y;
-		paint_box[2] = paint.w;
-		paint_box[3] = paint.h;
-		fill_box[0] = fill.x;
-		fill_box[1] = fill.y;
-		fill_box[2] = fill.w;
-		fill_box[3] = fill.h;
-		matrix[0] = m.a;
-		matrix[1] = m.b;
-		matrix[2] = m.c;
-		matrix[3] = m.d;
-		matrix[4] = m.e;
-		matrix[5] = m.f;
+		if(alone)
+		{
+			float p[4];
+			float f[4];
+			float m[6];
+			alone->write(p, f, m);
+			const bool same =
+				!std::memcmp(p, paint_box, sizeof(p)) && !std::memcmp(f, fill_box, sizeof(f)) && !std::memcmp(m, matrix, sizeof(m));
+			std::fprintf(stderr, "svg check: %s %s\n", el->get_tagName(), same ? "same" : "DIFFERENT");
+			if(!same)
+			{
+				std::fprintf(stderr, "  alone %g %g %g %g, %g %g %g %g, %g %g %g %g %g %g\n", p[0], p[1], p[2], p[3], f[0], f[1], f[2],
+				             f[3], m[0], m[1], m[2], m[3], m[4], m[5]);
+				std::fprintf(stderr, "  whole %g %g %g %g, %g %g %g %g, %g %g %g %g %g %g\n", paint_box[0], paint_box[1], paint_box[2],
+				             paint_box[3], fill_box[0], fill_box[1], fill_box[2], fill_box[3], matrix[0], matrix[1], matrix[2], matrix[3],
+				             matrix[4], matrix[5]);
+			}
+		}
 
 		return true;
 	}

@@ -828,6 +828,18 @@ namespace yurba::html
 		}
 	}
 
+	bool element_animations::inherit_base(int prop, const anim_value& value)
+	{
+		if(m_has_base) m_base[prop] = value;
+
+		for(auto& tr : m_transitions)
+		{
+			if(tr.property == prop) tr.to = value;
+		}
+
+		return !m_overridden[prop];
+	}
+
 	bool element_animations::apply(html_tag* el, double now, uint64_t* changed_props)
 	{
 		t_size_keywords = el->css().extra().interpolate_size == 1;
@@ -985,6 +997,7 @@ namespace yurba::html
 		{
 			std::erase_if(m_transitions, [&](const transition_state& tr) { return transition_property_name(tr.property) == name; });
 			std::erase_if(m_custom_transitions, [&](const custom_transition& tr) { return _s(tr.name) == name; });
+			std::erase_if(m_written_transitions, [&](const written_transition& tr) { return _s(tr.name) == name; });
 			return;
 		}
 
@@ -1067,18 +1080,23 @@ namespace yurba::html
 			out.push_back(i);
 		}
 
-		for(const auto& tr : m_custom_transitions)
+		auto add_named = [&out](const auto& list)
 		{
-			info i;
-			i.transition = true;
-			i.name = _s(tr.name);
-			i.start = tr.start < 0 ? NAN : tr.start;
-			i.duration = tr.duration;
-			i.delay = tr.delay;
-			i.finished = tr.finished;
+			for(const auto& tr : list)
+			{
+				info i;
+				i.transition = true;
+				i.name = _s(tr.name);
+				i.start = tr.start < 0 ? NAN : tr.start;
+				i.duration = tr.duration;
+				i.delay = tr.delay;
+				i.finished = tr.finished;
 
-			out.push_back(i);
-		}
+				out.push_back(i);
+			}
+		};
+		add_named(m_custom_transitions);
+		add_named(m_written_transitions);
 	}
 
 	void element_animations_deleter::operator()(element_animations* p) const

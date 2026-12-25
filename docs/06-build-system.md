@@ -115,6 +115,7 @@ powershell -File cmake\cmake-build.ps1 -Project ..\<OtherProject> -Preset x64-re
 | `-Target` | comma-separated targets |
 | `-Jobs` | parallel jobs, default 6, also for the nested builds of the projects used |
 | `-Fresh` | configure from scratch |
+| `-Define` | CMake variables, comma-separated, such as `YURBA_PGO=optimize`; configures the build folder again |
 
 Each `cl.exe` can take 1-2 GB: keep the job count low on a machine with 16 GB of RAM.
 
@@ -150,6 +151,23 @@ target_link_libraries(my_app PRIVATE yurba-html)
 ```
 
 Headers and defines travel only through `PUBLIC` target properties: no project includes another through `../` paths.
+
+### Libraries of different ages
+
+A program outside the workspace links the libraries as they are, so one of them can be older than the headers the others
+were compiled with. Classes then have different layouts in different libraries, and the program crashes at run time.
+`yurba_export` makes the linker find this: every static `yurba-*` library gets an object with a hash of the public
+headers (`include/`) of its project and of each project under it
+([`detect_mismatch`](https://learn.microsoft.com/en-us/cpp/preprocessor/detect-mismatch)), and hashes that differ stop
+the link:
+
+```
+yurba-html.lib(yurba-html-headers.cpp.obj) : error LNK2038: mismatch detected for 'YurbaHTML headers': value
+'834da9a60ea2' doesn't match value 'a5bb5b0b43f0' in yurba-embed.lib(yurba-embed-headers.cpp.obj)
+```
+
+Build the projects the program finds with `find_package`, each with `-Target yurba_libs`, and link again. YurbaSVG and
+YurbaDisplay have no hash of their own: their headers are in the hashes of the projects that use them.
 
 ## Cache variables
 

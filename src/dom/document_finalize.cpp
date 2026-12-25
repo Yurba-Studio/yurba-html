@@ -174,6 +174,12 @@ namespace yurba::html
 		for(size_t index = 0; index < doc.m_css.size(); index++)
 			apply_sheet(index);
 
+		// a tree uses its own selectors or a group's: later sheets of these trees don't go to groups
+		for(const auto& css : doc.m_css)
+		{
+			if(css.scope > 0) doc.m_direct_scopes.insert(css.scope);
+		}
+
 		doc.m_early_sheets.clear();
 	}
 

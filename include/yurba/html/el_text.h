@@ -10,6 +10,25 @@ namespace yurba::html
 {
 	class render_text;
 	struct text_line_piece;
+
+	// A word, a part of a word with breaks inside, or a space of a text
+	struct text_piece
+	{
+			// bytes of the displayed text
+			uint32_t begin = 0;
+			uint32_t end = 0;
+			float width = -1; // < 0: not measured
+			// room for fallback fonts (el_text::used_extent)
+			float above = 0;
+			float below = 0;
+			// a part: its word starts this many bytes before begin and ends this many after end
+			uint16_t word_back = 0;
+			uint16_t word_ahead = 0;
+			uint8_t kind = 0; // render_text::piece_kind
+
+			bool part() const { return word_back != 0 || word_ahead != 0; }
+	};
+
 	// bidi class R or AL
 	bool bidi_strong_rtl(char32_t c);
 
@@ -35,9 +54,36 @@ namespace yurba::html
 			bool m_has_shy = false;
 			// false when the element is itself one piece (a word element, el_space)
 			bool m_pieces = false;
-			mutable int8_t m_rtl = -1; // -1 if unknown
-			mutable std::vector<uint8_t> m_breaks;
-			mutable std::string m_breaks_key;
+			mutable int8_t m_rtl = -1;             // -1 if unknown
+			mutable std::vector<uint8_t> m_breaks; // empty: to be found again
+			mutable line_break_options m_breaks_for;
+			mutable bool m_breaks_ascii = false;
+
+			// The pieces of the text with their sizes, so that boxes made anew are not measured again. Joined lines keep
+			// the widths themselves (text_line_piece::measured): joining drops the table.
+			struct piece_table
+			{
+					// what it was made for
+					uint_ptr font = 0;
+					white_space spaces = white_space_normal;
+					bool normal_line = false;
+					bool parts = false; // words are cut at the breaks inside
+					line_break_options breaks;
+					// a word too long for text_piece's fields
+					bool too_long = false;
+					// the piece asked for last: they are asked for in order
+					size_t at = 0;
+					std::vector<text_piece> pieces;
+			};
+
+			std::unique_ptr<piece_table> m_piece_table;
+			// for the font and the style fields sizes depend on
+			bool table_fits(uint_ptr font) const;
+			piece_table& pieces_for(uint_ptr font);
+			void fill_piece_table(piece_table& table) const;
+			void measure_piece(text_piece& p, const piece_table& table) const;
+			// the whole piece a box stands for; nullptr: none in the table
+			const text_piece* measured_piece(const render_text& t, uint_ptr font);
 
 			void share_parent_style(const element::ptr& el_parent);
 			void apply_text_transform();
@@ -45,6 +91,7 @@ namespace yurba::html
 			                 std::map<size_t, int>& points) const;
 			void add_word_items(const std::shared_ptr<render_item>& parent_ri, std::shared_ptr<render_item> ri, size_t begin, size_t end,
 			                    bool scratch = false);
+			bool breaks_only_by_table() const;
 
 		public:
 			el_text(const char* text, const document::ptr& doc);
@@ -96,7 +143,14 @@ namespace yurba::html
 
 			bool uses_pieces() const { return m_pieces; }
 
+			void drop_piece_table() { m_piece_table.reset(); }
+
 			void add_render_items(const std::shared_ptr<render_item>& parent_ri);
+			// a box per word and space at the end of parent_ri's children; whole: the text's one box, taken out of them
+			void add_piece_items(const std::shared_ptr<render_item>& parent_ri, const std::shared_ptr<render_item>& whole);
+			// the pieces, measured; nullptr when they can't be laid out without boxes: hyphens, breaks between any two
+			// characters, right-to-left text, a part taken by ::first-letter or ::first-line
+			const std::vector<text_piece>* flow_pieces();
 			// soft hyphens removed
 			std::string fragment_text(const render_text& frag, bool with_hyphen) const;
 			void measure_fragment(render_text& frag) const;
@@ -114,7 +168,10 @@ namespace yurba::html
 			// a line item's piece (render_text::line_pieces), as piece_text gives it for the piece's own item
 			std::string line_piece_text(const text_line_piece& p) const;
 			bool collapses_spaces() const;
+			// a tab's width is a space's until its line gives it another (tab_width)
 			void piece_size(const std::shared_ptr<render_item>& ri, size& sz);
+			// from a place this far from the start edge of the text's block to the next tab stop
+			pixel_t tab_width(pixel_t at) const;
 			// line-height: normal: sz grows by the room fallback fonts need, t keeps the part above the baseline
 			void used_extent(render_text* t, const std::string& text, uint_ptr font, size& sz) const;
 			bool wraps_anywhere(const render_item* ri) const;
@@ -144,16 +201,33 @@ namespace yurba::html
 
 		private:
 			struct marked_text;
+
+			// the part of the line this text takes, in drawing coordinates
+			struct text_span
+			{
+					pixel_t left;
+					pixel_t right;
+					// the text's top before rounding, from the rounded one
+					pixel_t cut_y = 0;
+			};
+
 			// doc_pos: the item's box in document coordinates
 			bool get_ellipsis_limit(const position& doc_pos, const position& draw_pos, pixel_t& limit) const;
 			// one item's text, or one piece of a line item
 			void draw_placed(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-			                 const position& doc_pos, bool white, const std::shared_ptr<render_item>& ri, const css_properties& css) const;
+			                 const position& doc_pos, bool white, const std::shared_ptr<render_item>& ri, const css_properties& css,
+			                 const text_span& span) const;
 			bool get_line_right(const std::shared_ptr<render_item>& ri, const position& draw_pos, pixel_t& right) const;
 			void draw_with_ellipsis(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-			                        pixel_t limit, const css_properties& css) const;
+			                        pixel_t limit, const css_properties& css, const text_span& span) const;
 			void draw_text_run(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-			                   const css_properties& css) const;
+			                   const css_properties& css, const text_span& span) const;
+			void draw_shadows(uint_ptr hdc, const std::string& text, uint_ptr font, const position& pos, const css_properties& css,
+			                  const text_span& span) const;
+			// color: the text's; whole: the lines are that colour too (a shadow, a mask)
+			void draw_decorations(uint_ptr hdc, int lines, web_color color, bool whole, const position& pos, const css_properties& css,
+			                      const text_span& span) const;
+			text_span span_on_line(const render_item& ri, const position& pos, pixel_t x) const;
 
 		private:
 			// What ::first-letter, ::first-line and soft hyphens need, allocated at the first write: most text has none

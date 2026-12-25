@@ -192,6 +192,7 @@ void yurba::html::css_properties::compute(const html_tag* el, const document::pt
 	compute_mask(el, doc);
 	compute_flex(el, doc);
 	compute_extra(el, doc);
+	compute_text_decoration(el, doc);
 
 	// in a turned vertical flow, physical sizes and sides become logical
 	m_turned = el->turned_flow_dir();
@@ -1018,16 +1019,8 @@ void yurba::html::css_properties::compute_extra(const html_tag* el, const docume
 	if(m_vertical_align == va_length && m_va_shift.units() != css_units_percentage)
 		doc->cvt_units(m_va_shift, g_text().m_font_metrics, 0_px);
 
-	// tabs are drawn as spaces, so a length becomes a space count
 	if(g_text().m_tab_size.units() != css_units_none && !g_text().m_tab_size.is_predefined())
-	{
-		css_length len = g_text().m_tab_size;
-		doc->cvt_units(len, g_text().m_font_metrics, 0_px);
-
-		pixel_t space = g_text().m_font ? doc->container()->text_width(" ", g_text().m_font) : pixel_t(get_font_size().value() / 4);
-		float n = space > 0_px ? std::round((float) len.val() / (float) space) : 0.0f;
-		g_text().m_tab_size = css_length(std::max(0.0f, n), css_units_none);
-	}
+		doc->cvt_units(g_text().m_tab_size, g_text().m_font_metrics, 0_px);
 #undef EXTRA
 }
 

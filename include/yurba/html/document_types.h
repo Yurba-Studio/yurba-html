@@ -1,6 +1,7 @@
 #ifndef YURBA_HTML_DOCUMENT_TYPES_H
 #define YURBA_HTML_DOCUMENT_TYPES_H
 
+#include <array>
 #include <cstring>
 #include <future>
 #include <memory>
@@ -55,6 +56,51 @@ namespace yurba::html
 			virtual void begin_attrs_group(const std::string& descr) = 0;
 			virtual void end_attrs_group() = 0;
 			virtual void add_attr(const std::string& name, const std::string& value) = 0;
+	};
+
+	// what a restyle is for: the classes, ids and attributes that changed
+	using name_changes = std::vector<std::pair<attr_select_type, string_id>>;
+
+	// an element's rules after a change of names
+	struct matched_rules
+	{
+			used_list used;
+			uint32_t master = 0; // how many of them are the browser's own
+			// the declarations of those in use, in order; presentational hints go after the first master_sources
+			std::vector<std::pair<std::shared_ptr<style>, rule_context>> sources;
+			size_t master_sources = 0;
+			bool same = false; // as before the change
+	};
+
+	// The rules to test after a change of names, for elements alike in all that picks an element's rules: the rows of a list
+	// share them, and the lists they lead to. Lives as long as the style cache.
+	struct rule_changes
+	{
+			struct test
+			{
+					int sheet = 0;
+					css_selector::ptr sel;
+			};
+
+			static constexpr size_t max_tests = 24;
+			// of each test: 0 no match, 1 matches but a state or a media query is off, 2 in use
+			using outcome = std::array<int8_t, max_tests>;
+
+			used_list before;
+			std::vector<int8_t> before_sheets; // of each rule before
+			name_changes names;
+			std::array<size_t, 3> versions{}; // of the sheets
+			string_id tag = empty_id;
+			string_id id = empty_id;
+			std::vector<string_id> classes;
+			std::vector<std::string> attrs;
+			int scope = 0;
+			int shadow = 0;
+			bool slotted = false;
+
+			bool usable = false;
+			std::vector<test> tests;
+			std::vector<std::pair<outcome, std::shared_ptr<const matched_rules>>> results;
 	};
 
 	class html_tag;
@@ -114,6 +160,22 @@ namespace yurba::html
 			bool has_near = false;
 	};
 
+	// What a restyle by changed names made of one element (document::keep_known_restyle), for the others with the same style
+	// before, the same parent's style and the same new rules. Only of a change that needs no more than a repaint or a layout.
+	struct known_restyle
+	{
+			std::shared_ptr<const matched_rules> rules;
+			std::shared_ptr<css_properties> parent;
+			std::shared_ptr<css_properties> before;
+
+			std::shared_ptr<css_properties> after;
+			used_list used;
+			std::shared_ptr<props_map> props;
+			std::shared_ptr<props_map> ua_values;
+			style::build_state state;
+			uint64_t layout_sig = 0;
+	};
+
 	struct style_cache_entry
 	{
 			std::shared_ptr<css_properties> parent; // held, so a write to it makes a copy
@@ -128,6 +190,8 @@ namespace yurba::html
 			std::shared_ptr<props_map> ua_values;
 			style::build_state state;
 			std::string style_attr;
+			std::shared_ptr<props_map> hints;          // of the presentational attributes, the pool's copy
+			std::vector<std::shared_ptr<style>> rules; // html_tag::pseudo_rules
 			string_id tag = empty_id;
 			bool replaced = false;
 			int scope = 0;
@@ -136,6 +200,13 @@ namespace yurba::html
 			std::shared_ptr<const style::subst_delta> subst;
 			// keyed by inline_style_entry::near_text (style_attr): only transform and z-index are computed again
 			bool is_near = false;
+	};
+
+	struct doctype_names
+	{
+			std::string name;
+			std::string public_id;
+			std::string system_id;
 	};
 } // namespace yurba::html
 

@@ -186,6 +186,22 @@ namespace yurba::html
 
 	// no ancestor can match either; stops descendant walks that would be exponential
 	static thread_local bool t_select_fails_completely = false;
+	static thread_local ancestor_memo* t_ancestor_memo = nullptr;
+
+	ancestor_memo::ancestor_memo() : m_saved(t_ancestor_memo)
+	{
+		t_ancestor_memo = this;
+	}
+
+	ancestor_memo::~ancestor_memo()
+	{
+		t_ancestor_memo = m_saved;
+	}
+
+	ancestor_memo* ancestor_memo::current()
+	{
+		return t_ancestor_memo;
+	}
 
 	int html::html_tag::select(const css_selector& selector, bool apply_pseudo)
 	{
@@ -294,6 +310,35 @@ namespace yurba::html
 			{
 			case combinator_descendant:
 			{
+				if(t_ancestor_memo)
+				{
+					auto& known = t_ancestor_memo->of(left_part);
+					std::vector<const element*> asked;
+					bool found = false;
+
+					for(element::ptr el = up; el && !found; el = t_rule_scope < 0 ? el->parent() : scoped_parent(el.get()))
+					{
+						if(auto it = known.find(el.get()); it != known.end())
+						{
+							found = it->second;
+							break;
+						}
+
+						asked.push_back(el.get());
+						t_select_fails_completely = false;
+						found = el->select_chain(left_part, apply_pseudo) != select_no_match;
+						if(t_select_fails_completely) break;
+					}
+
+					for(const element* el : asked)
+						known.emplace(el, found);
+
+					if(found) break;
+
+					t_select_fails_completely = true;
+					return select_no_match;
+				}
+
 				int res = select_no_match;
 				for(element::ptr el = up; el; el = t_rule_scope < 0 ? el->parent() : scoped_parent(el.get()))
 				{
@@ -629,11 +674,22 @@ namespace yurba::html
 		return false;
 	}
 
-	uint64_t html_tag::children_style_signature() const
+	uint64_t html_tag::children_style_signature(uint64_t* hand) const
 	{
 		// nothing inherits from a leaf (a map's tiles and markers): no hashing of its style before and after a restyle.
 		// 0 is what an element not yet styled gives
-		if(m_children.empty()) return 0;
+		const document::ptr doc = get_document();
+		auto signatures = [&](bool whole)
+		{
+			if(doc) return doc->style_signatures(css_shared(), whole);
+			return css().inherit_signatures();
+		};
+
+		if(m_children.empty())
+		{
+			if(hand) *hand = signatures(false).second;
+			return 0;
+		}
 
 		bool own_box = css().get_display() == display_inline;
 		for(const auto& child : m_children)
@@ -664,7 +720,9 @@ namespace yurba::html
 		// <body> takes the viewport's overflow from the root's
 		const uint64_t viewport = is_root() ? css().viewport_overflow_signature() : 0;
 
-		return (own_box ? css().inherit_signature() : css().child_signature() ^ 0x9e3779b97f4a7c15ull) ^ viewport;
+		const auto [whole, child] = signatures(own_box);
+		if(hand) *hand = child;
+		return (own_box ? whole : child ^ 0x9e3779b97f4a7c15ull) ^ viewport;
 	}
 
 	void html_tag::restore_vars()

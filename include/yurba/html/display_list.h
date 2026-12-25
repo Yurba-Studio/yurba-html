@@ -100,6 +100,11 @@ namespace yurba::html
 					pixel_t stroke = 0;
 			};
 
+			struct text_line_cmd
+			{
+					text_line line;
+			};
+
 			struct marker_cmd
 			{
 					list_marker marker;
@@ -262,10 +267,10 @@ namespace yurba::html
 					document_container* frame = nullptr;
 			};
 
-			using command = std::variant<text_cmd, marker_cmd, image_cmd, svg_cmd, slice_cmd, solid_cmd, linear_cmd, radial_cmd, conic_cmd,
-			                             borders_cmd, shadow_cmd, clip_cmd, clip_shape_cmd, del_clip_cmd, push_layer_cmd, begin_mask_cmd,
-			                             mask_composite_cmd, pop_layer_cmd, push_filter_cmd, pop_filter_cmd, backdrop_cmd, cached_layer_cmd,
-			                             end_cached_layer_cmd, canvas_cmd, media_cmd, frame_cmd>;
+			using command = std::variant<text_cmd, text_line_cmd, marker_cmd, image_cmd, svg_cmd, slice_cmd, solid_cmd, linear_cmd,
+			                             radial_cmd, conic_cmd, borders_cmd, shadow_cmd, clip_cmd, clip_shape_cmd, del_clip_cmd,
+			                             push_layer_cmd, begin_mask_cmd, mask_composite_cmd, pop_layer_cmd, push_filter_cmd, pop_filter_cmd,
+			                             backdrop_cmd, cached_layer_cmd, end_cached_layer_cmd, canvas_cmd, media_cmd, frame_cmd>;
 
 			const std::vector<command>& commands() const { return m_commands; }
 

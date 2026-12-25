@@ -1,5 +1,6 @@
 #include "document.h"
 #include "html_tag.h"
+#include "render_block.h"
 #include "render_item.h"
 #include "render_inline.h"
 #include "types.h"
@@ -37,6 +38,9 @@ namespace yurba::html
 					uint32_t serial = 0;
 					bool anonymous = false;
 					bool line = false; // a line item: pieces stand for it
+					bool word = false; // one of a text's many
+					bool skip = false;
+					std::vector<text_line_piece> shown;
 					render_item::damage_state state;
 					std::vector<render_item::damage_state> pieces;
 					std::vector<size_t> anonymous_children; // indices in boxes
@@ -81,6 +85,13 @@ namespace yurba::html
 
 				auto* t = ri->as_text();
 				const auto* pieces = t ? t->line_pieces() : nullptr;
+				if(t)
+				{
+					b.word = t->m_scratch;
+					b.skip = t->skip();
+					if(!b.word) b.shown = t->shown_pieces();
+				}
+
 				if(pieces)
 				{
 					b.line = true;
@@ -94,6 +105,9 @@ namespace yurba::html
 
 			for(const auto& child : ri->children())
 			{
+				// taken out of the document: no new box stands for it
+				if(!child->src_el()->parent_ptr()) continue;
+
 				const size_t c = collect(child);
 				if(old.boxes[c].anonymous) old.boxes[i].anonymous_children.push_back(c);
 			}
@@ -147,6 +161,7 @@ namespace yurba::html
 			bool reused(const std::shared_ptr<render_item>& ri, const std::vector<size_t>& olds) const;
 			void count(const std::shared_ptr<render_item>& ri);
 			const std::vector<piece>* pieces_of(const element* el, const std::vector<size_t>& olds);
+			std::unique_ptr<text_boxes_before> boxes_before(const std::vector<size_t>& olds) const;
 			const old_box* old_anonymous(render_item& parent, const old_box* old_parent, const render_item* ri) const;
 			void walk(const std::shared_ptr<render_item>& ri, const old_box* old_parent);
 	};
@@ -178,7 +193,7 @@ namespace yurba::html
 	{
 		const element* el = ri->src_el().get();
 		auto it = old.by_element.find(el);
-		if(it != old.by_element.end() && reused(ri, it->second)) return;
+		if(it != old.by_element.end() ? reused(ri, it->second) : !el->is_anonymous()) return;
 
 		fresh_count[el]++;
 		for(const auto& child : ri->children())
@@ -211,6 +226,28 @@ namespace yurba::html
 		return &out;
 	}
 
+	std::unique_ptr<text_boxes_before> document::damage_adoption::boxes_before(const std::vector<size_t>& olds) const
+	{
+		auto ret = std::make_unique<text_boxes_before>();
+		const bool words = std::ranges::any_of(olds, [&](size_t i) { return old.boxes[i].word; });
+
+		for(size_t i : olds)
+		{
+			const old_box& b = old.boxes[i];
+			if(b.line)
+				ret->pieces.insert(ret->pieces.end(), b.pieces.begin(), b.pieces.end());
+			else
+				ret->pieces.push_back(b.state);
+
+			if(b.skip) continue;
+
+			ret->serials.push_back(b.serial);
+			if(!words) ret->lines.push_back({b.state, b.shown});
+		}
+
+		return ret;
+	}
+
 	// anonymous wrappers are new elements every build: the one at the same place among the old box's anonymous
 	// children stands for it, or everything in it would be new
 	const document::old_box_list::entry* document::damage_adoption::old_anonymous(render_item& parent, const old_box* old_parent,
@@ -239,6 +276,16 @@ namespace yurba::html
 			if(reused(ri, it->second)) return;
 
 			size_t k = taken[el]++;
+
+			// its layout tells which line stands for which
+			auto* text = ri->as_text();
+			if(text && !text->has_piece() && !text->is_fragment() && fresh_count[el] == 1)
+			{
+				text->set_before(boxes_before(it->second));
+				was[ri.get()] = old.boxes[it->second.front()].serial;
+				return;
+			}
+
 			if(auto* pieces = pieces_of(el, it->second))
 			{
 				if(pieces->size() == fresh_count[el])
@@ -259,6 +306,8 @@ namespace yurba::html
 			auto parent = ri->parent();
 			if(parent) match = old_anonymous(*parent, old_parent, ri.get());
 		}
+		else
+			return; // a new element: all in it is painted as new
 
 		if(match)
 		{
@@ -380,9 +429,7 @@ namespace yurba::html
 		m_reusable_renders.clear();
 		m_root_render = fresh;
 
-		m_fixed_boxes.clear();
-		m_fixed_overlay.clear();
-		m_fixed_items.clear();
+		clear_fixed_boxes();
 
 		m_paint_generation++;
 		invalidate_content();
@@ -406,7 +453,16 @@ namespace yurba::html
 		auto ri = it->second;
 		m_reusable_renders.erase(it);
 		ri->m_reused = true;
+		render_item_block::renumber(ri);
 		return ri;
+	}
+
+	void document::forget_reusable_renders(const element* owner, const element* built)
+	{
+		if(m_reusable_renders.empty()) return;
+
+		for(const element* el = owner; el && el != built; el = el->parent_ptr())
+			m_reusable_renders.erase(el);
 	}
 
 	bool document::rebuild_render_block_all(const element::ptr& target, const std::shared_ptr<render_item>& parent_ri,
@@ -474,25 +530,75 @@ namespace yurba::html
 
 		if(m_tree_dirty || !m_root_render || !m_root) return;
 
-		// each target with the parents changed under it
-		std::vector<std::pair<element::ptr, std::vector<element::ptr>>> targets;
-		std::unordered_map<const element*, size_t> target_index;
+		std::vector<std::pair<size_t, element::ptr>> parents; // with the depth
+		std::unordered_set<const element*> seen;
 		for(const auto& weak : pending)
 		{
 			auto parent = weak.lock();
-			if(!parent) continue;
+			if(!parent || !seen.insert(parent.get()).second) continue;
 
-			element::ptr top = parent;
+			const element* top = parent.get();
 			bool hidden = parent->css().get_display() == display_none;
+			size_t depth = 0;
 
-			while(top->parent())
+			while(const element* up = top->parent_ptr())
 			{
-				top = top->parent();
+				top = up;
+				depth++;
 				if(top->css().get_display() == display_none) hidden = true;
 			}
 
-			if(top != m_root || hidden) continue;
+			if(top == m_root.get() && !hidden) parents.emplace_back(depth, parent);
+		}
 
+		// The outer ones first: the boxes they make for new children are made from what is inside by now.
+		std::stable_sort(parents.begin(), parents.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
+		static const bool update_off = []
+		{
+			const char* v = getenv("YURBA_HTML_BOX_UPDATE");
+			return v && *v == '0';
+		}();
+		static const bool check = getenv("YURBA_HTML_BOX_CHECK") != nullptr;
+
+		const uint32_t first_new = render_item::s_serial.load(std::memory_order_relaxed);
+		std::vector<element::ptr> updated;
+
+		auto box_owner = [](element::ptr el)
+		{
+			while(el && el->css().get_display() == display_contents)
+				el = el->parent();
+
+			return el;
+		};
+
+		auto made_now = [&](const element::ptr& el)
+		{
+			const auto ri = el->get_render_item();
+			return ri && ri->serial() >= first_new;
+		};
+
+		if(!update_off)
+		{
+			std::erase_if(parents,
+			              [&](const auto& p)
+			              {
+							  const auto owner = box_owner(p.second);
+							  if(!owner) return false;
+							  if(!updated.empty() && made_now(owner)) return true;
+							  if(!update_block_children(owner)) return false;
+
+							  if(render_item::layout_log_on()) log_rebuild("children updated", owner);
+							  updated.push_back(owner);
+							  return true;
+						  });
+		}
+
+		// each target with the parents changed under it
+		std::vector<std::pair<element::ptr, std::vector<element::ptr>>> targets;
+		std::unordered_map<const element*, size_t> target_index;
+		for(const auto& [parent_depth, parent] : parents)
+		{
 			auto target = render_block_of(parent);
 			if(!target)
 			{
@@ -521,7 +627,7 @@ namespace yurba::html
 			}
 		}
 
-		if(targets.empty()) return;
+		if(targets.empty() && updated.empty()) return;
 
 		// The deepest first, each with only its own changes: a target inside another is then an unchanged subtree the
 		// outer rebuild keeps. With all changes given to the outermost one, a node added to <body> (Reddit's hover
@@ -547,6 +653,12 @@ namespace yurba::html
 				tree_changed();
 				return;
 			}
+		}
+
+		if(check)
+		{
+			for(const auto& owner : updated)
+				check_block_children(owner);
 		}
 
 		// only the rebuilt paths lost their ink (rebuild_render_block): a new paint generation made the next hit test

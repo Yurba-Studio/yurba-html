@@ -1,5 +1,6 @@
 #include "types.h"
 #include "render_flex.h"
+#include "render_inline_context.h"
 #include "html_tag.h"
 #include <cstring>
 
@@ -277,7 +278,11 @@ void yurba::html::render_item_flex::layout_pass::place_lines()
 {
 	bool is_wrap_reverse = flex.css().get_flex_wrap() == flex_wrap_wrap_reverse;
 
-	flex_align_content align_content = flex.css().get_flex_align_content();
+	// the line of a nowrap container is as wide as the container, and align-content does nothing
+	const bool nowrap = flex.css().get_flex_wrap() == flex_wrap_nowrap;
+	flex_align_content align_content = nowrap ? flex_align_content_stretch : flex.css().get_flex_align_content();
+	const bool stretch = align_content == flex_align_content_stretch;
+
 	if(flex.m_lines.size() == 1 || free_cross_size < 0_px)
 	{
 		if(align_content == flex_align_content_space_between)
@@ -290,9 +295,9 @@ void yurba::html::render_item_flex::layout_pass::place_lines()
 		}
 	}
 
-	if(flex.css().align_content_safe() && free_cross_size < 0_px) align_content = flex_align_content_flex_start;
+	if(!nowrap && flex.css().align_content_safe() && free_cross_size < 0_px) align_content = flex_align_content_flex_start;
 
-	if(flex.css().get_flex_align_content() == flex_align_content_stretch && free_cross_size > 0_px)
+	if(stretch && free_cross_size > 0_px)
 	{
 		pixel_t add = free_cross_size / pixel_t(static_cast<int>(flex.m_lines.size()));
 
@@ -584,7 +589,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_flex::init()
 			}
 
 			auto anon_el = std::make_shared<html_tag>(src_el());
-			auto anon_ri = new_render<render_item_block>(anon_el);
+			auto anon_ri = new_render<render_item_inline_context>(anon_el);
 
 			for(const auto& inl : inlines)
 			{
@@ -626,7 +631,7 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_flex::init()
 			else
 			{
 				auto anon_el = std::make_shared<html_tag>(el->src_el());
-				auto anon_ri = new_render<render_item_block>(anon_el);
+				auto anon_ri = new_render<render_item_inline_context>(anon_el);
 
 				anon_ri->add_child(el->init());
 				anon_ri->parent(shared_from_this());
@@ -822,9 +827,24 @@ void yurba::html::render_item_flex::compute_intrinsic(const containing_block_con
 	finish_intrinsic(min_w, max_w, min_content, max_content, content_min);
 }
 
+bool yurba::html::render_item_flex::fits_own_height() const
+{
+	const auto& c = css();
+	const bool wrapping_column =
+		c.get_flex_wrap() != flex_wrap_nowrap && is_one_of(c.get_flex_direction(), flex_direction_column, flex_direction_column_reverse);
+
+	return !wrapping_column && c.get_aspect_ratio() <= 0 && !c.get_row_gap().has_percentage() && !src_el()->is_replaced() &&
+	       src_el()->tag() != _button_ && !is_one_of(c.overflow_x(), overflow_auto, overflow_scroll) &&
+	       !is_one_of(c.overflow_y(), overflow_auto, overflow_scroll) && !is_content_keyword(c.get_min_height()) &&
+	       !is_content_keyword(c.get_max_height());
+}
+
 bool yurba::html::render_item_flex::computes_intrinsic() const
 {
+	// a wrapping column has one line unless something limits its height
 	bool column_wrap = css().get_flex_wrap() != flex_wrap_nowrap &&
-	                   is_one_of(css().get_flex_direction(), flex_direction_column, flex_direction_column_reverse);
+	                   is_one_of(css().get_flex_direction(), flex_direction_column, flex_direction_column_reverse) &&
+	                   !(css().get_height().is_predefined() && !is_stretch(css().get_height()) && css().get_max_height().is_predefined() &&
+	                     !is_stretch(css().get_max_height()));
 	return intrinsic_used("flexbox") && css().get_writing_mode() == writing_mode_horizontal_tb && !column_wrap;
 }

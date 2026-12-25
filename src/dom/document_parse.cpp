@@ -12,6 +12,7 @@
 #include "el_comment.h"
 #include "el_control.h"
 #include "el_meter.h"
+#include "el_option.h"
 #include "el_div.h"
 #include "el_font.h"
 #include "el_image.h"
@@ -528,7 +529,7 @@ namespace yurba::html
 		if(href != attrs.end() && href->second.contains("/cdn-cgi/l/email-protection#"))
 		{
 			std::string email = decode_cf_email(href->second.substr(href->second.find('#') + 1));
-			if(!email.empty()) href->second = "mailto:" + email;
+			if(!email.empty()) attrs.set("href", "mailto:" + email);
 		}
 
 		return attrs;
@@ -620,7 +621,7 @@ namespace yurba::html
 			elements.push_back(ret);
 			create_flat(node, elements, parseTextNode);
 		}
-		else if(auto svg = std::dynamic_pointer_cast<el_svg>(ret))
+		else if(auto svg = ret && ret->tag() == _svg_ ? std::dynamic_pointer_cast<el_svg>(ret) : nullptr)
 		{
 			create_svg(node, ret, *svg);
 			elements.push_back(ret);
@@ -636,6 +637,12 @@ namespace yurba::html
 			m_parse_depth++;
 			for(lxb_dom_node_t* c = lxb::first_child(node); c; c = c->next)
 			{
+				if(c->type == LXB_DOM_NODE_TYPE_TEXT)
+				{
+					ret->appendChild(create_text_node(c, parseTextNode));
+					continue;
+				}
+
 				child.clear();
 				create_node(c, child, parseTextNode, true);
 				std::for_each(child.begin(), child.end(), [&ret](element::ptr& el) { ret->appendChild(el); });
@@ -643,17 +650,28 @@ namespace yurba::html
 
 			m_parse_depth--;
 
-			if(!strcmp(tag, "input") || !strcmp(tag, "textarea") || !strcmp(tag, "select"))
+			const string_id id = ret->tag();
+			if(id == _textarea_ || (!m_finalized && (id == _input_ || id == _select_)))
 			{
+				// in a finalized document the others get theirs when inserted (add_field_texts)
 				add_field_text(ret);
 			}
-			else if(auto meter = !strcmp(tag, "progress") || !strcmp(tag, "meter") ? dynamic_cast<el_meter*>(ret.get()) : nullptr)
+			else if(auto meter = id == _progress_ || id == _meter_ ? dynamic_cast<el_meter*>(ret.get()) : nullptr)
 			{
 				meter->ensure_parts();
 			}
 
 			elements.push_back(ret);
 		}
+	}
+
+	element::ptr document::create_text_node(void* gnode, bool parseTextNode)
+	{
+		const std::string text = lxb::text(static_cast<lxb_dom_node_t*>(gnode));
+		auto el = make_element<el_text>(text, shared_from_this());
+		if(parseTextNode || text.find_first_not_of(" \t\n\f\r") == std::string::npos) el->use_pieces();
+
+		return el;
 	}
 
 	void document::create_node(void* gnode, elements_list& elements, bool parseTextNode, bool process_root)
@@ -679,17 +697,7 @@ namespace yurba::html
 
 		case LXB_DOM_NODE_TYPE_TEXT:
 		{
-			const std::string text = lxb::text(node);
-			if(!parseTextNode && text.find_first_not_of(" \t\n\f\r") != std::string::npos)
-			{
-				elements.push_back(make_element<el_text>(text, shared_from_this()));
-			}
-			else
-			{
-				auto el = make_element<el_text>(text, shared_from_this());
-				el->use_pieces();
-				elements.push_back(el);
-			}
+			elements.push_back(create_text_node(node, parseTextNode));
 		}
 		break;
 
@@ -729,6 +737,134 @@ namespace yurba::html
 		}
 	}
 
+	// the element of this kind, without a name yet
+	element::ptr document::make_by_tag(string_id tag_id, const document::ptr& self)
+	{
+		element::ptr ret;
+		switch(tag_id)
+		{
+		case _br_:
+			ret = make_element<el_break>(self);
+			break;
+
+		case _p_:
+			ret = make_element<el_para>(self);
+			break;
+
+		case _img_:
+			ret = make_element<el_image>(self);
+			break;
+
+		case _canvas_:
+			ret = make_element<el_canvas>(self);
+			break;
+
+		case _video_:
+		case _audio_:
+			ret = make_element<el_media>(self);
+			break;
+
+		case _iframe_:
+			ret = make_element<el_iframe>(self);
+			m_frame_elements.push_back(ret);
+			break;
+
+		case _embed_:
+		case _object_:
+			ret = make_element<el_embed>(self);
+			m_frame_elements.push_back(ret);
+			break;
+
+		case _input_:
+		case _textarea_:
+		case _select_:
+			ret = make_element<el_control>(self);
+			break;
+
+		case _progress_:
+		case _meter_:
+			ret = make_element<el_meter>(self);
+			break;
+
+		case _option_:
+			ret = make_element<el_option>(self);
+			break;
+
+		case _svg_:
+			ret = make_element<el_svg>(self);
+			break;
+
+		case _table_:
+			ret = make_element<el_table>(self);
+			break;
+
+		case _td_:
+		case _th_:
+		case _col_:
+		case _colgroup_:
+			ret = make_element<el_td>(self); // also maps a column's width attribute
+			break;
+
+		case _link_:
+			ret = make_element<el_link>(self);
+			break;
+
+		case _title_:
+			ret = make_element<el_title>(self);
+			break;
+
+		case _a_:
+			ret = make_element<el_anchor>(self);
+			break;
+
+		case _tr_:
+			ret = make_element<el_tr>(self);
+			break;
+
+		case _style_:
+			ret = make_element<el_style>(self);
+			break;
+
+		case _base_:
+			ret = make_element<el_base>(self);
+			break;
+
+		case _body_:
+			ret = make_element<el_body>(self);
+			break;
+
+		case _div_:
+			ret = make_element<el_div>(self);
+			break;
+
+		case _script_:
+			ret = make_element<el_script>(self);
+			break;
+
+		case _font_:
+			ret = make_element<el_font>(self);
+			break;
+
+		default:
+			ret = make_element<html_tag>(self);
+			break;
+		}
+		return ret;
+	}
+
+	element::ptr document::copy_element(const html_tag& from)
+	{
+		const document::ptr self = shared_from_this();
+		static const string_map none;
+
+		element::ptr ret = m_container ? m_container->create_element(from.get_tagName(), none, self) : nullptr;
+		if(!ret) ret = make_by_tag(from.tag(), self);
+
+		ret->set_tag_id(from.tag());
+		if(auto tag = ret->as_html_tag()) tag->copy_attributes(from);
+		return ret;
+	}
+
 	element::ptr document::create_element(const char* tag_name, const string_map& attributes)
 	{
 		element::ptr newTag;
@@ -755,110 +891,7 @@ namespace yurba::html
 		{
 			// one lookup instead of a strcmp per kind; tag_name as given (an upper-case name stays a plain html_tag,
 			// as the comparisons had it)
-			switch(tag_id)
-			{
-			case _br_:
-				newTag = make_element<el_break>(this_doc);
-				break;
-
-			case _p_:
-				newTag = make_element<el_para>(this_doc);
-				break;
-
-			case _img_:
-				newTag = make_element<el_image>(this_doc);
-				break;
-
-			case _canvas_:
-				newTag = make_element<el_canvas>(this_doc);
-				break;
-
-			case _video_:
-			case _audio_:
-				newTag = make_element<el_media>(this_doc);
-				break;
-
-			case _iframe_:
-				newTag = make_element<el_iframe>(this_doc);
-				m_frame_elements.push_back(newTag);
-				break;
-
-			case _embed_:
-			case _object_:
-				newTag = make_element<el_embed>(this_doc);
-				m_frame_elements.push_back(newTag);
-				break;
-
-			case _input_:
-			case _textarea_:
-			case _select_:
-				newTag = make_element<el_control>(this_doc);
-				break;
-
-			case _progress_:
-			case _meter_:
-				newTag = make_element<el_meter>(this_doc);
-				break;
-
-			case _svg_:
-				newTag = make_element<el_svg>(this_doc);
-				break;
-
-			case _table_:
-				newTag = make_element<el_table>(this_doc);
-				break;
-
-			case _td_:
-			case _th_:
-			case _col_:
-			case _colgroup_:
-				newTag = make_element<el_td>(this_doc); // also maps a column's width attribute
-				break;
-
-			case _link_:
-				newTag = make_element<el_link>(this_doc);
-				break;
-
-			case _title_:
-				newTag = make_element<el_title>(this_doc);
-				break;
-
-			case _a_:
-				newTag = make_element<el_anchor>(this_doc);
-				break;
-
-			case _tr_:
-				newTag = make_element<el_tr>(this_doc);
-				break;
-
-			case _style_:
-				newTag = make_element<el_style>(this_doc);
-				break;
-
-			case _base_:
-				newTag = make_element<el_base>(this_doc);
-				break;
-
-			case _body_:
-				newTag = make_element<el_body>(this_doc);
-				break;
-
-			case _div_:
-				newTag = make_element<el_div>(this_doc);
-				break;
-
-			case _script_:
-				newTag = make_element<el_script>(this_doc);
-				break;
-
-			case _font_:
-				newTag = make_element<el_font>(this_doc);
-				break;
-
-			default:
-				newTag = make_element<html_tag>(this_doc);
-				break;
-			}
+			newTag = make_by_tag(tag_id, this_doc);
 		}
 
 		if(newTag)
@@ -902,6 +935,7 @@ namespace yurba::html
 
 			child->parse_attributes();
 			if(auto tag = dynamic_cast<html_tag*>(child.get())) tag->save_presentational_hints();
+			add_field_texts(this, child);
 
 			child->apply_stylesheet(m_master_css);
 			if(auto tag = dynamic_cast<html_tag*>(child.get())) tag->apply_presentational_hints();

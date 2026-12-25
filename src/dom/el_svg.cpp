@@ -60,6 +60,7 @@ namespace yurba::html
 		m_url_stale = true;
 		m_parts.clear();
 		m_pictures_stale = true;
+		m_shapes_alone = 0;
 		m_source_version++;
 	}
 
@@ -76,6 +77,12 @@ namespace yurba::html
 
 	bool el_svg::refresh_source()
 	{
+		if(m_source_dirty)
+		{
+			update_source();
+			return true;
+		}
+
 		bool has_elements =
 			std::any_of(m_children.begin(), m_children.end(), [](const element::ptr& c) { return c->as_html_tag() != nullptr; });
 		if(!has_elements) return false;
@@ -94,9 +101,11 @@ namespace yurba::html
 		return true;
 	}
 
-	// a shape under the pointer got its :hover style: the picture is made again
+	// a shape got another style (:hover, a changed style sheet): the picture is made again
 	void el_svg::descendant_styles_changed(const std::function<void(const position&)>& redraw_box)
 	{
+		m_restyled = false;
+
 		// the HTML of a foreignObject is drawn with the SVG, not as boxes of the page
 		if(!refresh_source() && m_foreign.empty()) return;
 
@@ -108,6 +117,8 @@ namespace yurba::html
 
 	void el_svg::update_source()
 	{
+		m_source_dirty = false;
+
 		std::string root_attrs;
 		std::string content;
 		std::set<std::string> ids;
@@ -152,9 +163,17 @@ namespace yurba::html
 		if(auto doc = get_document()) doc->commit_svg_definitions(content);
 		set_source(std::move(root_attrs), std::move(content), std::move(ids));
 
+		const bool had_foreign = !m_foreign.empty();
 		m_parts = std::move(parts);
 		m_foreign = std::move(foreign);
 		m_element_count = next;
+
+		// The size and place of a foreignObject's HTML are set when the SVG is laid out. Its own box may be the same, and
+		// then its kept layout was used: the HTML stayed as wide as before.
+		if((had_foreign || !m_foreign.empty()) && get_render_item())
+		{
+			if(auto doc = get_document()) doc->mark_layout_dirty(shared_from_this());
+		}
 	}
 
 	void el_svg::parse_attributes()

@@ -170,7 +170,7 @@ namespace yurba::html
 		return false;
 	}
 
-	void document::range_rects(const text_range& range, position::vector& rects) const
+	void document::range_rects(const text_range& range, position::vector& rects, std::vector<element::ptr>* texts) const
 	{
 		rects.clear();
 		if(!range.start_el || !range.end_el) return;
@@ -191,7 +191,7 @@ namespace yurba::html
 		if(up_start.back() != m_root || up_end.back() != m_root)
 		{
 			collect_runs(m_root, runs, nullptr, true, transform_matrix(), false, true);
-			runs_range_rects(m_container, runs, nullptr, range, rects);
+			client_rects(m_container, runs, range, rects, texts);
 			return;
 		}
 
@@ -211,7 +211,7 @@ namespace yurba::html
 		}
 
 		collect_runs(up_start[up_start.size() - 1 - common], runs, clip, visible, xform, transformed, true);
-		runs_range_rects(m_container, runs, nullptr, range, rects);
+		client_rects(m_container, runs, range, rects, texts);
 	}
 
 	void document::page_text(std::vector<page_text_run>& out, const element::ptr& within) const
@@ -224,6 +224,8 @@ namespace yurba::html
 		out.reserve(runs.size());
 		for(auto& r : runs)
 		{
+			if(r.unplaced) continue;
+
 			page_text_run p;
 			p.el = r.el;
 			p.base = r.base;
@@ -374,6 +376,14 @@ namespace yurba::html
 
 	bool document::set_selection(const text_range& range, const std::function<void(const position&)>& redraw_box)
 	{
+		// the boxes need a layout: script sets the selection without one, and the next frame repaints
+		if(!redraw_box)
+		{
+			m_selection = range;
+			m_selection_version++;
+			return true;
+		}
+
 		position before = selection_paint_box(*this, m_selection, range_box(m_selection));
 
 		m_selection = range;
@@ -381,11 +391,8 @@ namespace yurba::html
 
 		position after = selection_paint_box(*this, m_selection, range_box(m_selection));
 
-		if(redraw_box)
-		{
-			if(!before.empty()) redraw_box(before);
-			if(!after.empty()) redraw_box(after);
-		}
+		if(!before.empty()) redraw_box(before);
+		if(!after.empty()) redraw_box(after);
 
 		return !before.empty() || !after.empty();
 	}

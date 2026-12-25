@@ -408,13 +408,14 @@ namespace yurba::html
 					int order_counter = 0;
 					bool has_logical = false;
 					bool has_vars = false;
+					bool custom = false;
 			};
 
 			build_state state() const
 			{
 				if(!m_queue.empty()) flush();
 
-				return {m_order_counter, m_has_logical, m_has_vars};
+				return {m_order_counter, m_has_logical, m_has_vars, has_custom()};
 			}
 
 			// the queue, unbuilt, is dropped
@@ -432,6 +433,7 @@ namespace yurba::html
 				m_order_counter = st.order_counter;
 				m_has_logical = st.has_logical;
 				m_has_vars = st.has_vars;
+				m_custom_state = st.custom ? 1 : 0;
 			}
 
 			// Another element's declarations whose sources differ from this one's queue only in the declarations of

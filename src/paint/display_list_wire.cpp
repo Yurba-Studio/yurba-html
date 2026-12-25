@@ -8,7 +8,7 @@ namespace yurba::html
 	namespace
 	{
 		// bumped when the layout below changes
-		const uint32_t wire_version = 1;
+		const uint32_t wire_version = 2;
 
 		class out_bytes
 		{
@@ -177,6 +177,22 @@ namespace yurba::html
 			p.y = in.px();
 			p.width = in.px();
 			p.height = in.px();
+		}
+
+		void put(out_bytes& o, const text_line& l)
+		{
+			o.i32(l.kind);
+			put(o, l.color);
+			for(float v : {l.left, l.right, l.y, l.thickness, l.start, l.dash, l.gap, l.swing})
+				o.f32(v);
+		}
+
+		void get(in_bytes& in, text_line& l)
+		{
+			l.kind = in.en<text_line::kind_t>(text_line::wave);
+			get(in, l.color);
+			for(float* v : {&l.left, &l.right, &l.y, &l.thickness, &l.start, &l.dash, &l.gap, &l.swing})
+				*v = in.f32();
 		}
 
 		void put(out_bytes& o, const pointF& p)
@@ -541,6 +557,10 @@ namespace yurba::html
 						put(o, c.pos);
 						o.px(c.stroke);
 					}
+					else if constexpr(std::is_same_v<T, text_line_cmd>)
+					{
+						put(o, c.line);
+					}
 					else if constexpr(std::is_same_v<T, marker_cmd>)
 					{
 						std::string image = c.marker.image;
@@ -761,6 +781,14 @@ namespace yurba::html
 				get(in, c.pos);
 				c.stroke = in.px();
 				list.m_commands.emplace_back(std::move(c));
+				break;
+			}
+
+			case tag<text_line_cmd>:
+			{
+				text_line_cmd c;
+				get(in, c.line);
+				list.m_commands.emplace_back(c);
 				break;
 			}
 

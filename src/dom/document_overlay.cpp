@@ -392,6 +392,33 @@ namespace yurba::html
 		m_fixed_items.push_back(ri);
 	}
 
+	void document::clear_fixed_boxes()
+	{
+		m_fixed_boxes.clear();
+		m_fixed_overlay.clear();
+		m_fixed_items.clear();
+		m_fixed_hidden.clear();
+	}
+
+	// A dialog that opens transparent and then fades in changes no layout when it starts to show.
+	bool document::show_fixed_boxes()
+	{
+		const size_t shown = m_fixed_items.size();
+		std::erase_if(m_fixed_hidden,
+		              [&](const std::weak_ptr<render_item>& w)
+		              {
+						  auto ri = w.lock();
+						  if(!ri || ri->src_el()->get_render_item() != ri) return true;
+
+						  position pos;
+						  bool any = false;
+						  ri->painted_bounds(pos, any, 0_px, 0_px);
+						  if(any) add_fixed_box(pos, ri->is_overlay_box(), ri);
+						  return any;
+					  });
+		return m_fixed_items.size() != shown;
+	}
+
 	void document::add_sticky(const std::shared_ptr<render_item>& ri)
 	{
 		for(const auto& w : m_sticky)

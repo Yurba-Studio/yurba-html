@@ -7,6 +7,7 @@
 #include "utf8_strings.h"
 #include "line_break.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 // a page has tens of thousands of text items: one fits a 256-byte heap block (its shared_ptr count block is apart, see
@@ -23,7 +24,8 @@ bool yurba::html::bidi_strong_rtl(char32_t c)
 void yurba::html::el_text::text_changed()
 {
 	m_rtl = -1;
-	m_breaks_key.clear();
+	m_breaks.clear();
+	m_piece_table.reset();
 
 	if(has_rtl())
 	{
@@ -169,14 +171,32 @@ bool yurba::html::el_text::is_white_space() const
 	return ws == white_space_normal || ws == white_space_nowrap || ws == white_space_pre_line;
 }
 
-// clamped: a huge tab-size or NaN would convert to INT_MIN on MSVC
-static std::string tab_spaces(const yurba::html::element::ptr& par)
+yurba::html::pixel_t yurba::html::el_text::tab_width(pixel_t at) const
 {
-	int spaces = par ? par->css().get_tab_size() : 8;
-	if(spaces < 0) spaces = 8;
-	if(spaces > 1000) spaces = 1000;
+	const element* par = parent_ptr();
+	const element* block = par;
+	while(block && is_one_of(block->css().get_display(), display_inline, display_contents))
+		block = block->parent_ptr();
 
-	return std::string(static_cast<size_t>(spaces), ' ');
+	if(!block || !block->css().get_font()) return 0_px;
+
+	// a space is the block's with its spacing, however the tab itself is styled, as in Chrome
+	const auto& css = block->css();
+	const float letter = css.get_letter_spacing().val();
+	const float space = static_cast<float>(get_document()->container()->text_width(" ", css.get_font()));
+	const css_length& stops = par->css().get_tab_stops();
+
+	float stop = stops.units() == css_units_none ? stops.val() * space : stops.val();
+	if(!(stop > 0)) stop = letter;
+	if(!(stop > 0) || !std::isfinite(stop)) return 0_px;
+
+	const float from = static_cast<float>(at);
+	float width = stop - (from - std::floor(from / stop) * stop);
+
+	// less than half a space is no gap: on to the stop after it
+	if(width < (space - letter - css.get_word_spacing().val()) / 2) width += stop;
+
+	return pixel_t(width);
 }
 
 static std::string without_soft_hyphens(const std::string& text, size_t begin, size_t end)
@@ -372,6 +392,9 @@ static std::string full_width_text(const std::string& text, int tt)
 
 void yurba::html::el_text::apply_text_transform()
 {
+	m_breaks.clear();
+	m_piece_table.reset();
+
 	if(css().get_text_transform() != text_transform_none)
 	{
 		m_transformed_text = m_text;
@@ -439,7 +462,7 @@ void yurba::html::el_text::compute_styles(bool /*recursive*/)
 	{
 		if(m_text == "\t")
 		{
-			m_transformed_text = tab_spaces(el_parent);
+			m_transformed_text = std::string(8, ' ');
 			m_use_transformed = true;
 		}
 
@@ -599,10 +622,7 @@ std::string yurba::html::el_text::piece_text(int kind, size_t begin, size_t end,
 		return white ? " " : std::string();
 
 	case render_text::piece_tab:
-	{
-		if(white) return " ";
-		return tab_spaces(parent());
-	}
+		return " ";
 
 	case render_text::piece_space:
 	{
@@ -642,6 +662,165 @@ bool yurba::html::el_text::collapses_spaces() const
 	return ws == white_space_normal || ws == white_space_nowrap || ws == white_space_pre_line;
 }
 
+bool yurba::html::el_text::table_fits(uint_ptr font) const
+{
+	if(!m_piece_table) return false;
+
+	const auto& table = *m_piece_table;
+	const auto par = parent();
+	return par && table.font == font && table.spaces == css().get_white_space() &&
+	       table.normal_line == par->css().line_height().css_value.is_predefined();
+}
+
+yurba::html::el_text::piece_table& yurba::html::el_text::pieces_for(uint_ptr font)
+{
+	const auto par = parent();
+	const white_space spaces = css().get_white_space();
+	const bool parts = spaces != white_space_nowrap && spaces != white_space_pre && breaks_only_by_table();
+	if(parts) line_breaks(); // brings m_breaks_for up to date
+
+	if(table_fits(font) && m_piece_table->parts == parts)
+	{
+		const auto& was = m_piece_table->breaks;
+		if(!parts ||
+		   (was.line_break == m_breaks_for.line_break && was.word_break == m_breaks_for.word_break && was.cjk == m_breaks_for.cjk))
+		{
+			return *m_piece_table;
+		}
+	}
+
+	scratch_scope scratch;
+
+	m_piece_table = std::make_unique<piece_table>();
+	auto& table = *m_piece_table;
+	table.font = font;
+	table.spaces = spaces;
+	table.normal_line = par && par->css().line_height().css_value.is_predefined();
+	table.parts = parts;
+	table.breaks = m_breaks_for;
+	fill_piece_table(table);
+	return table;
+}
+
+void yurba::html::el_text::fill_piece_table(piece_table& table) const
+{
+	const std::string& text = display_text();
+	if(text.size() > UINT32_MAX)
+	{
+		table.too_long = true;
+		return;
+	}
+
+	auto add = [&](size_t b, size_t e, size_t from, size_t to, uint8_t kind)
+	{
+		if(from - b > 0xFFFF || e - to > 0xFFFF) table.too_long = true;
+
+		text_piece p;
+		p.begin = static_cast<uint32_t>(from);
+		p.end = static_cast<uint32_t>(to);
+		p.word_back = static_cast<uint16_t>(from - b);
+		p.word_ahead = static_cast<uint16_t>(e - to);
+		p.kind = kind;
+		table.pieces.push_back(p);
+	};
+
+	document_container::text_pieces(text,
+	                                [&](size_t b, size_t e, bool space)
+	                                {
+										const char c = text[b];
+										const uint8_t kind = !space      ? render_text::piece_word
+		                                                     : c == '\t' ? render_text::piece_tab
+		                                                     : c == '\n' ? render_text::piece_newline
+		                                                                 : render_text::piece_space;
+
+										size_t from = b;
+										for(size_t at = b + 1; !space && table.parts && at < e; at++)
+										{
+											if(m_breaks[at] == lb_no_break) continue;
+
+											add(b, e, from, at, kind);
+											from = at;
+										}
+
+										add(b, e, from, e, kind);
+									});
+}
+
+void yurba::html::el_text::measure_piece(text_piece& p, const piece_table& table) const
+{
+	p.width = 0;
+
+	const bool space = p.kind != render_text::piece_word;
+	if(p.kind == render_text::piece_newline && is_one_of(table.spaces, white_space_pre, white_space_pre_line, white_space_pre_wrap)) return;
+
+	const std::string text =
+		p.part() ? without_soft_hyphens(display_text(), p.begin, p.end) : piece_text(p.kind, p.begin, p.end, space && collapses_spaces());
+	auto* container = get_document()->container();
+	p.width = container->text_width(text.c_str(), table.font);
+
+	// as used_extent
+	pixel_t a = 0_px;
+	pixel_t d = 0_px;
+	if(!table.normal_line || text.empty() || !container->text_used_extent(text.c_str(), table.font, a, d)) return;
+
+	const font_metrics& fm = parent()->css().get_font_metrics();
+	p.above = std::max(0_px, a - fm.ascent);
+	p.below = std::max(0_px, d - fm.descent);
+}
+
+const std::vector<yurba::html::text_piece>* yurba::html::el_text::flow_pieces()
+{
+	const auto& own = css();
+	const uint_ptr font = own.get_font();
+	const std::string& text = display_text();
+	if(!m_pieces || !font || text.empty() || m_has_shy || hidden_bytes() != 0 || first_line_bytes() != 0 || has_rtl()) return nullptr;
+
+	if(own.get_white_space() != white_space_nowrap && own.get_white_space() != white_space_pre)
+	{
+		if(is_one_of(own.get_word_break(), word_break_break_all, word_break_break_word) ||
+		   own.get_overflow_wrap() == overflow_wrap_anywhere || !breaks_only_by_table())
+		{
+			return nullptr;
+		}
+
+		// whether it breaks after such a hyphen depends on the character before the text (word_breaks)
+		if(text.size() > 1 && (text[0] == '-' || text.starts_with("\xE2\x80\x90"))) return nullptr;
+	}
+
+	auto& table = pieces_for(font);
+	if(table.too_long) return nullptr;
+
+	for(auto& p : table.pieces)
+	{
+		if(p.width < 0) measure_piece(p, table);
+	}
+
+	return &table.pieces;
+}
+
+const yurba::html::text_piece* yurba::html::el_text::measured_piece(const render_text& t, uint_ptr font)
+{
+	// others are one piece, or white space that is often on no line: nothing to keep
+	if(!t.m_scratch) return nullptr;
+
+	auto& table = table_fits(font) ? *m_piece_table : pieces_for(font);
+	auto& all = table.pieces;
+	size_t i = table.at;
+	if(i >= all.size() || all[i].begin != t.m_piece_begin) i++;
+
+	if(i >= all.size() || all[i].begin != t.m_piece_begin)
+	{
+		i = std::ranges::lower_bound(all, t.m_piece_begin, {}, [](const text_piece& p) { return size_t(p.begin); }) - all.begin();
+	}
+
+	if(i >= all.size() || all[i].begin != t.m_piece_begin || all[i].end != t.m_piece_end || all[i].part()) return nullptr;
+
+	table.at = i;
+	if(all[i].width < 0) measure_piece(all[i], table);
+
+	return &all[i];
+}
+
 void yurba::html::el_text::piece_size(const std::shared_ptr<render_item>& ri, size& sz)
 {
 	auto* t = ri ? ri->as_text() : nullptr;
@@ -657,6 +836,16 @@ void yurba::html::el_text::piece_size(const std::shared_ptr<render_item>& ri, si
 	if(!font || ri->is_break())
 	{
 		sz = size(0_px, 0_px);
+		return;
+	}
+
+	if(const auto* known = measured_piece(*t, font))
+	{
+		t->m_piece_width = pixel_t(known->width);
+		t->m_piece_font = font;
+		t->m_extra_above = pixel_t(known->above);
+		sz.width = t->m_piece_width;
+		sz.height = own.get_font_metrics().height + (pixel_t(known->above) + pixel_t(known->below));
 		return;
 	}
 

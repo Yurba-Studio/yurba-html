@@ -10,6 +10,7 @@ add_library(yurba-html STATIC
     src/paint/background.cpp
     src/paint/display_list.cpp
     src/paint/display_list_wire.cpp
+    src/paint/text_decoration.cpp
     src/text/codepoint.cpp
     src/css/css_borders.cpp
     src/css/css_calc.cpp
@@ -39,6 +40,7 @@ add_library(yurba-html STATIC
     src/dom/document.cpp
     src/dom/document_render_tree.cpp
     src/dom/document_render_blocks.cpp
+    src/dom/document_box_update.cpp
     src/dom/document_restyle.cpp
     src/dom/document_layout.cpp
     src/dom/document_parse.cpp
@@ -72,6 +74,7 @@ add_library(yurba-html STATIC
     src/dom/el_control_edit.cpp
     src/dom/el_control_caret.cpp
     src/dom/el_meter.cpp
+    src/dom/el_option.cpp
     src/dom/form_validity.cpp
     src/dom/text_selection.cpp
     src/dom/text_selection_runs.cpp
@@ -130,12 +133,16 @@ add_library(yurba-html STATIC
     src/layout/render_image.cpp
     src/layout/render_inline_context.cpp
     src/layout/text_join.cpp
+    src/layout/text_flow.cpp
+    src/layout/text_flow_layout.cpp
+    src/layout/text_check.cpp
     src/layout/render_item.cpp
     src/layout/render_item_scroll.cpp
     src/layout/render_item_positioned.cpp
     src/layout/render_item_abspos.cpp
     src/layout/render_item_anchor.cpp
     src/layout/render_item_damage.cpp
+    src/layout/damage_check.cpp
     src/layout/render_item_draw.cpp
     src/layout/render_item_hit.cpp
     src/layout/render_item_multicol.cpp

@@ -8,6 +8,7 @@
 #include "attr_key.h"
 #include "document.h"
 #include "painted_renders.h"
+#include "el_control.h"
 #include "el_text.h"
 #include "element_animations.h"
 #include "html_microsyntaxes.h"
@@ -51,12 +52,33 @@ namespace yurba::html
 	{
 		m_anonymous = true;
 
+		// below display: contents a style reads more than the parent's
+		const document::ptr doc = parent->css().get_display() != display_contents ? get_document() : nullptr;
+		if(const auto* made = doc ? doc->find_anonymous_style(parent->css_shared().get(), style) : nullptr)
+		{
+			this->parent(parent);
+
+			m_style = *made->declared;
+			m_css.share(made->css);
+			m_layout_sig = made->layout_sig;
+			m_layout_sig_valid = true;
+			m_styles_computed = true;
+			m_style_epoch++;
+
+			doc->note_style_change();
+			doc->note_positioned_change();
+			return;
+		}
+
 		html::style st;
 		st.add(style);
 		add_style(st);
 
 		this->parent(parent);
 		compute_styles();
+
+		if(doc)
+			doc->keep_anonymous_style(style, {parent->css_shared(), std::make_shared<html::style>(m_style), css_shared(), m_layout_sig});
 	}
 
 	bool html::html_tag::appendChild(const element::ptr& el)
@@ -65,6 +87,7 @@ namespace yurba::html
 		{
 			el->parent(shared_from_this());
 			m_children.push_back(el);
+			if(m_tag == _select_ || m_tag == _optgroup_) el_control::options_added(*this, *el);
 			return true;
 		}
 
@@ -81,6 +104,7 @@ namespace yurba::html
 
 		el->parent(shared_from_this());
 		m_children.insert(it, el);
+		if(m_tag == _select_ || m_tag == _optgroup_) el_control::options_added(*this, *el);
 		return true;
 	}
 
@@ -90,10 +114,16 @@ namespace yurba::html
 		{
 			el->parent(nullptr);
 			m_children.remove(el);
+			if(el->tag() == _option_ || el->tag() == _optgroup_) content_removed();
 			return true;
 		}
 
 		return false;
+	}
+
+	void html::html_tag::content_removed()
+	{
+		if(m_tag == _select_ || m_tag == _optgroup_) el_control::options_removed(*this);
 	}
 
 	void html::html_tag::remove_attr(const char* name)
@@ -137,6 +167,7 @@ namespace yurba::html
 		m_used_styles.clear();
 		m_master_styles = 0;
 		m_style.clear();
+		if(auto* pseudo = pseudo_element(this)) pseudo->forget_rules();
 		m_var_decls.clear();
 
 		if(m_rare_part) m_rare_part->m_first_letter_rules.clear();
@@ -251,10 +282,7 @@ namespace yurba::html
 			}
 
 			// values keep their case: attribute selectors are case-sensitive even in quirks mode
-			if(auto it = m_attrs.find(name); it != m_attrs.end())
-				it->second.assign(_val);
-			else
-				m_attrs[std::string(name)] = _val;
+			m_attrs.set(name, _val);
 
 			attr_generations[1].fetch_add(1, std::memory_order_relaxed);
 
@@ -273,9 +301,11 @@ namespace yurba::html
 				}
 
 				m_classes.clear();
-				for(const auto& cls : split_string(val, whitespace, "", ""))
+				for(size_t at = val.find_first_not_of(whitespace); at != std::string::npos;)
 				{
-					m_classes.push_back(_id(cls));
+					const size_t end = val.find_first_of(whitespace, at);
+					m_classes.push_back(_id(val.substr(at, end - at)));
+					at = end == std::string::npos ? end : val.find_first_not_of(whitespace, end);
 				}
 			}
 			else if(name == "id")
@@ -288,6 +318,39 @@ namespace yurba::html
 
 				m_id = _id(val);
 			}
+		}
+	}
+
+	void html_tag::copy_attributes(const html_tag& from)
+	{
+		if(from.m_attrs.empty()) return;
+
+		m_attrs = from.m_attrs;
+		attr_generations[1].fetch_add(1, std::memory_order_relaxed);
+
+		if(m_attrs.contains("style"))
+		{
+			m_inline_changed = true;
+			attr_generations[0].fetch_add(1, std::memory_order_relaxed);
+		}
+
+		const document::ptr doc = get_document();
+		const document::ptr source = from.get_document();
+		if(doc == source || (doc && source && doc->mode() == source->mode()))
+		{
+			m_classes = from.m_classes;
+			m_id = from.m_id;
+			return;
+		}
+
+		read_names();
+	}
+
+	void html_tag::read_names()
+	{
+		for(const char* name : {"class", "id"})
+		{
+			if(const auto it = m_attrs.find(name); it != m_attrs.end()) html_tag::set_attr(name, std::string(it->second).c_str());
 		}
 	}
 
@@ -542,7 +605,7 @@ namespace yurba::html
 		if(m_animations || !m_styles_computed) return false;
 		if(!css().get_animations().empty()) return false;
 		if(css().get_field_sizing() == field_sizing_content) return false;
-		return true;
+		return rare().m_first_letter_rules.empty() && rare().m_first_line_rules.empty();
 	}
 
 	void html_tag::share_pseudo_elements_from(const html_tag& src, const std::function<void(const element::ptr&)>& apply)
@@ -561,11 +624,23 @@ namespace yurba::html
 
 			tag->add_style(pseudo->m_style);
 			tag->share_styles_from(*pseudo);
+			if(auto *to = pseudo_element(tag.get()), *from = pseudo_element(pseudo.get()); to && from) to->take_rules(*from);
 			tag->set_initialized(true);
 
 			for(const auto& content : tag->children())
 				apply(content);
 		}
+	}
+
+	void html_tag::positioned_changed(document* doc)
+	{
+		doc->note_positioned_change();
+		run_on_renderers(
+			[](const std::shared_ptr<render_item>& ri)
+			{
+				ri->note_positioned_below();
+				return true;
+			});
 	}
 
 	void html_tag::share_styles_from(const html_tag& src)
@@ -575,7 +650,7 @@ namespace yurba::html
 		if(auto doc = get_document())
 		{
 			doc->note_style_change();
-			doc->note_positioned_change();
+			positioned_changed(doc.get());
 		}
 
 		m_style = src.m_style;
@@ -597,6 +672,29 @@ namespace yurba::html
 								ri->note_restyled();
 								return true;
 							});
+	}
+
+	html_tag::kept_styles html_tag::keep_styles() const
+	{
+		return {m_tag, m_style, m_var_decls, m_used_styles, m_master_styles, m_css.shared(), m_text_css, m_layout_sig, m_layout_sig_valid};
+	}
+
+	void html_tag::take_styles(const kept_styles& from, document& doc)
+	{
+		doc.note_style_change();
+		positioned_changed(&doc);
+
+		m_style = from.declared;
+		m_var_decls = from.vars;
+		m_used_styles = from.used;
+		m_master_styles = from.master;
+		m_css.share(from.css);
+		m_text_css = from.text_css;
+		m_layout_sig = from.layout_sig;
+		m_layout_sig_valid = from.layout_sig_valid;
+		m_styles_computed = true;
+
+		if(css().get_container_type() != container_type_normal) doc.note_container_element(this);
 	}
 
 	void html_tag::add_animated_props()
@@ -681,6 +779,10 @@ namespace yurba::html
 		case _p_:
 		case _div_:
 			return one_of({"align"});
+		case _input_:
+			return one_of({"size", "type"});
+		case _textarea_:
+			return one_of({"cols", "rows"});
 		default:
 			return false;
 		}
@@ -700,7 +802,7 @@ namespace yurba::html
 		if(m_style.empty())
 			m_hints.reset();
 		else
-			m_hints = std::make_unique<style>(m_style);
+			m_hints = std::make_shared<style>(m_style);
 
 		m_style = kept;
 	}

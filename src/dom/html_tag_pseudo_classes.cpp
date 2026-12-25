@@ -360,7 +360,7 @@ namespace yurba::html
 		case _any_link_:
 			return (m_tag == _a_ || m_tag == _area_) && has_attr("href") ? 1 : 0;
 		case _checked_:
-			return (is_checkable && has_attr("checked")) || (m_tag == _option_ && has_attr("selected")) ? 1 : 0;
+			return (is_checkable || m_tag == _option_) && checked() ? 1 : 0;
 		case _indeterminate_:
 			// a checkbox gets the state from the script
 			return (m_tag == _progress_ && !has_attr("value")) || (is_checkable && has_pseudo_class(_indeterminate_)) ? 1 : 0;
@@ -533,11 +533,12 @@ namespace yurba::html
 
 	namespace
 	{
-		// what the sibling selectors (:nth-child, :first-child, +, ~ ...) count: elements, not text or comments
+		// what the sibling selectors (:nth-child, :first-child, +, ~ ...) count: elements, not text, comments or pseudo-elements
 		// (www.daum.net: a comment Svelte leaves before the first column made it not :first-child, the columns swapped)
 		bool sibling_node(const element::ptr& e)
 		{
-			return e->css().get_display() != display_inline_text && !e->is_comment();
+			return e->css().get_display() != display_inline_text && !e->is_comment() && e->tag() != __tag_before_ &&
+			       e->tag() != __tag_after_;
 		}
 	} // namespace
 

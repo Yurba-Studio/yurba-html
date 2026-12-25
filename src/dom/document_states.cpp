@@ -5,6 +5,7 @@
 #include "stylesheet.h"
 #include "types.h"
 #include "document_internal.h"
+#include <utility>
 
 namespace yurba::html
 {
@@ -173,12 +174,23 @@ namespace yurba::html
 				{el, note.cls, set, set.whole && set.whole_depth > 0 && set.keys.empty() && !set.slotted ? set.whole_depth : 0});
 		}
 
-		if(set.siblings && el->parent())
+		if((set.siblings || !set.sibling_keys.empty()) && el->parent())
 		{
+			invalidation_set below;
+			below.keys = set.sibling_keys;
+			const walk keyed{el, note.cls, below, 0};
+
 			bool after = false;
 			for(const auto& sibling : el->parent()->children())
 			{
-				if(after) check_subtree(sibling, note.cls);
+				if(after && set.siblings)
+					check_subtree(sibling, note.cls);
+				else if(after)
+				{
+					if(auto tag = sibling->as_html_tag(); tag && tag->has_selector_key(set.sibling_keys)) check(sibling, note.cls);
+					walk_below(keyed, sibling, 0);
+				}
+
 				if(sibling == el) after = true;
 			}
 		}
@@ -234,7 +246,7 @@ namespace yurba::html
 	// elements the rules naming the state can reach (the invalidation set of ":hover") are looked at, and of those only
 	// the ones where such a rule now matches differently are restyled. A state taken away and given back (the
 	// ancestors shared by the old and the new element under the pointer) is no change.
-	bool document::apply_state_notes(std::vector<element::ptr>* svgs)
+	bool document::apply_state_notes()
 	{
 		if(m_state_notes.empty()) return false;
 
@@ -262,30 +274,35 @@ namespace yurba::html
 		else if(!targets.empty())
 			restyle_targets(targets, nullptr);
 
-		if(svgs)
-		{
-			for(const auto& t : targets)
-			{
-				for(auto p = t->parent(); p; p = p->parent())
-				{
-					if(!std::dynamic_pointer_cast<el_svg>(p)) continue;
+		return !targets.empty() || m_pending_structure.size() != structure;
+	}
 
-					if(!std::ranges::contains(*svgs, p)) svgs->push_back(p);
-					break;
-				}
-			}
+	void document::note_svg_restyled(element* el)
+	{
+		// the outermost one draws
+		el_svg* found = nullptr;
+		for(element* e = el; e; e = e->parent_ptr())
+		{
+			if(e->tag() != _svg_) continue;
+			if(auto svg = dynamic_cast<el_svg*>(e)) found = svg;
 		}
 
-		return !targets.empty() || m_pending_structure.size() != structure;
+		if(found && found->note_restyled()) m_restyled_svgs.push_back(found->shared_from_this());
+	}
+
+	void document::refresh_restyled_svgs(const std::function<void(const position&)>& redraw_box)
+	{
+		for(const auto& weak : std::exchange(m_restyled_svgs, {}))
+		{
+			if(auto svg = weak.lock()) svg->descendant_styles_changed(redraw_box);
+		}
 	}
 
 	bool document::update_changed_styles(const std::function<void(const position&)>& redraw_box)
 	{
-		std::vector<element::ptr> svgs;
-		if(!apply_state_notes(&svgs)) return false;
+		if(!apply_state_notes()) return false;
 
-		for(const auto& svg : svgs)
-			svg->descendant_styles_changed(redraw_box);
+		refresh_restyled_svgs(redraw_box);
 
 		m_paint_generation++;
 		invalidate_content();

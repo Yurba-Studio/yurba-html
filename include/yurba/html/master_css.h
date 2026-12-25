@@ -687,6 +687,14 @@ address
 	font-style: italic;
 }
 
+small {
+	font-size: smaller
+}
+
+big {
+	font-size: larger
+}
+
 sub {
 	vertical-align: sub;
 	font-size: smaller;

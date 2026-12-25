@@ -14,13 +14,14 @@ namespace yurba::html
 			                               formatting_context* fmt_ctx) override;
 			void compute_intrinsic(const containing_block_context& cb, formatting_context* fmt_ctx, pixel_t& min_content,
 			                       pixel_t& max_content, pixel_t& content_min) override;
-			margin_strut top_strut_uncached(pixel_t cb_width);
+			margin_strut adjoined_top_uncached(pixel_t cb_width);
 			bool predict_empty_uncached(pixel_t cb_width);
 
 		public:
 			margin_strut top_strut(pixel_t cb_width) override;
+			margin_strut adjoined_top(pixel_t cb_width) override;
 			bool predict_empty(pixel_t cb_width) override;
-			margin_strut through_strut(pixel_t cb_width) override;
+			margin_strut through_strut(pixel_t cb_width, bool own_bottom = true) override;
 
 			explicit render_item_block_context(std::shared_ptr<element> src_el) : render_item_block(std::move(src_el)) {}
 

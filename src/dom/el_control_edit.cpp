@@ -69,6 +69,8 @@ namespace yurba::html
 		m_value_dirty = true;
 		if(unedited) m_change_base = m_value;
 
+		const bool scrolled = m_scroll != 0_px;
+
 		// HTML: only a new value moves the caret to its end; the same one keeps the selection
 		if(changed)
 		{
@@ -78,7 +80,21 @@ namespace yurba::html
 
 		if(changed || !user)
 		{
-			rebuild_text();
+			auto doc = get_document();
+			if(!user && !initialized() && is_text_field() && !m_value.empty())
+			{
+				// boxes it has none of yet are made as it is inserted
+				refresh_text();
+			}
+			else if(user || scrolled || !initialized() || !is_text_field() || !doc || !doc->is_finalized())
+			{
+				rebuild_text();
+			}
+			else if(!m_text_stale)
+			{
+				m_text_stale = true;
+				doc->add_stale_field(std::static_pointer_cast<el_control>(shared_from_this()));
+			}
 		}
 
 		if(changed)
@@ -280,14 +296,44 @@ namespace yurba::html
 		if(user) notify("input");
 	}
 
+	void el_control::read_default_value()
+	{
+		std::string text;
+		for(const auto& child : m_children)
+		{
+			if(child->is_text()) child->get_text(text);
+		}
+
+		set_default_value(text);
+	}
+
+	void el_control::text_children_changed()
+	{
+		if(!multi_line() || m_rebuilding) return;
+
+		const std::string before = m_value;
+		read_default_value();
+
+		const bool has_box =
+			std::any_of(m_children.begin(), m_children.end(), [](const element::ptr& child) { return child->tag() == __tag_field_text_; });
+		if(m_value == before && (has_box || !initialized())) return;
+
+		refresh_text();
+		if(auto doc = get_document(); doc && m_value != before) doc->validity_changed(shared_from_this());
+	}
+
 	void el_control::set_default_value(const std::string& value)
 	{
-		m_default = value;
-		normalize_newlines(m_default);
+		std::string text = value;
+		normalize_newlines(text);
 
 		// A leading newline in the content isn't part of the value.
-		if(!m_default.empty() && m_default[0] == '\n') m_default.erase(0, 1);
+		if(!text.empty() && text[0] == '\n') text.erase(0, 1);
 
+		// the same one leaves the caret where it is
+		if(text == m_default && (m_value_dirty || m_value == text)) return;
+
+		m_default = std::move(text);
 		if(!m_value_dirty)
 		{
 			m_value = m_default;

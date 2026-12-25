@@ -96,8 +96,42 @@ void yurba::html::el_before_after_base::compute_styles(bool recursive)
 
 void yurba::html::el_before_after_base::add_style(const style& style)
 {
+	m_rules_known = false;
 	html_tag::add_style(style);
+	add_content(style);
+}
 
+void yurba::html::el_before_after_base::add_rule(const std::shared_ptr<style>& rule, bool own_tree)
+{
+	if(own_tree)
+		m_rules.push_back(rule);
+	else
+		m_rules_known = false;
+
+	queue_style(rule);
+	add_content(*rule);
+}
+
+void yurba::html::el_before_after_base::refresh_styles(bool recursive)
+{
+	forget_rules();
+	html_tag::refresh_styles(recursive);
+}
+
+void yurba::html::el_before_after_base::forget_rules()
+{
+	m_rules.clear();
+	m_rules_known = true;
+}
+
+void yurba::html::el_before_after_base::take_rules(const el_before_after_base& src)
+{
+	m_rules = src.m_rules;
+	m_rules_known = src.m_rules_known;
+}
+
+void yurba::html::el_before_after_base::add_content(const style& style)
+{
 	elements_list children(m_children.begin(), m_children.end());
 	auto quotes = std::move(m_quotes);
 	auto counters = std::move(m_counters);
@@ -379,6 +413,9 @@ void yurba::html::el_before_after_base::add_function(const std::string& fnc, con
 		std::string p_name = params;
 		trim(p_name);
 		lcase(p_name);
+
+		// also one that is not there yet
+		if(auto doc = get_document()) doc->note_content_attr(_id(p_name));
 
 		element::ptr el_parent = parent();
 		if(el_parent)

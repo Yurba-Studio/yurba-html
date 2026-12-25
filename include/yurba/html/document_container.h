@@ -11,6 +11,7 @@
 #include "css_clip_path.h"
 #include "media.h"
 #include "svg_picture.h"
+#include "text_decoration.h"
 #include <memory>
 #include <vector>
 #include <functional>
@@ -199,6 +200,9 @@ namespace yurba::html
 			                              pixel_t /*width*/, const html::position& /*pos*/)
 			{
 			}
+
+			// a line of text-decoration
+			virtual void draw_text_line(html::uint_ptr /*hdc*/, const html::text_line& /*line*/) {}
 
 			virtual pixel_t pt_to_px(float pt) const = 0;
 			virtual pixel_t get_default_font_size() const = 0;

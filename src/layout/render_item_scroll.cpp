@@ -7,6 +7,188 @@
 #include <algorithm>
 #include <cmath>
 
+// at its content's height the box needs no vertical scrollbar
+bool yurba::html::render_item::as_tall_as_content(const containing_block_context& cb) const
+{
+	if((cb.size_mode & containing_block_context::size_mode_exact_height) != 0)
+	{
+		return (cb.size_mode & containing_block_context::size_mode_indefinite_height) != 0;
+	}
+
+	const auto& c = css();
+	return c.get_height().is_predefined() && c.get_max_height().is_predefined() && c.get_aspect_ratio() <= 0 &&
+	       !is_one_of(c.get_position(), element_position_absolute, element_position_fixed);
+}
+
+namespace
+{
+	using namespace yurba::html;
+
+	// Adds up a rough area of the text in a box until there is more than enough of it. Too little is fine, too much is not.
+	void add_content_area(const render_item& item, float width, float enough, float& area)
+	{
+		const bool rows = is_one_of(item.css().get_display(), display_block, display_list_item, display_flow_root);
+
+		for(const auto& child : item.children())
+		{
+			if(area >= enough) return;
+
+			const auto& el = child->src_el();
+			const auto& c = child->css();
+			const float size = (float) c.get_font_size();
+
+			if(el->is_break())
+			{
+				area += width * size;
+				continue;
+			}
+
+			if(el->is_text())
+			{
+				// a word or a space
+				area += size * size * 0.7f;
+				continue;
+			}
+
+			if(is_one_of(c.get_position(), element_position_absolute, element_position_fixed)) continue;
+			if(!c.get_height().is_predefined() || !c.get_max_height().is_predefined() || c.get_overflow() != overflow_visible) continue;
+
+			const float before = area;
+			add_content_area(*child, width, enough, area);
+
+			// a paragraph takes whole lines
+			if(rows && area > before && c.get_float() == float_none && is_one_of(c.get_display(), display_block, display_list_item))
+				area = std::max(area, before + width * size);
+		}
+	}
+
+	// The height a box gets from its container or its CSS, 0 if it isn't known before the layout. Rather too much: borders,
+	// padding and max-height are left in.
+	float known_height(const render_item& item, const containing_block_context& cb)
+	{
+		if((cb.size_mode & containing_block_context::size_mode_exact_height) != 0) return (float) cb.height.value;
+
+		const auto& c = item.css();
+		const auto& height = c.get_height();
+		if(height.is_predefined() || is_one_of(c.get_position(), element_position_absolute, element_position_fixed)) return 0;
+
+		if(!height.has_percentage()) return (float) item.src_el()->get_document()->to_pixels(height, c.get_font_metrics(), 0_px);
+		if(cb.height_indefinite || cb.height.type == containing_block_context::cbc_value_type_auto) return 0;
+
+		return (float) height.calc_percent(cb.height);
+	}
+
+	// A long text clearly needs a scrollbar in a box of a given height. Without this it was laid out whole, only to be laid
+	// out again a scrollbar narrower.
+	bool clearly_overflows(const render_item& item, const containing_block_context& cb)
+	{
+		const float width = (float) cb.render_width.value;
+		const float height = known_height(item, cb);
+		if(width <= 0 || height <= 0) return false;
+
+		const float enough = width * height * 4;
+		float area = 0;
+		add_content_area(item, width, enough, area);
+		return area >= enough;
+	}
+
+	// The width may come from the content's, which was measured without a guessed scrollbar
+	bool width_may_follow_content(const render_item& item)
+	{
+		for(const render_item* box = &item; !box->is_root(); box = box->parent().get())
+		{
+			const auto around = box->parent();
+			if(!around) return true;
+
+			const auto& c = box->css();
+			if(c.get_float() != float_none || is_one_of(c.get_position(), element_position_absolute, element_position_fixed)) return true;
+			if(!is_one_of(c.get_display(), display_block, display_flex, display_grid, display_flow_root, display_list_item)) return true;
+
+			const auto& p = around->css();
+			const bool in_flex = is_one_of(p.get_display(), display_flex, display_inline_flex);
+			if(is_one_of(p.get_display(), display_grid, display_inline_grid)) return true;
+
+			if(in_flex && is_one_of(p.get_flex_direction(), flex_direction_row, flex_direction_row_reverse)) return true;
+			if(!c.get_width().is_predefined())
+			{
+				if(c.get_width().units() != css_units_percentage) return false;
+				continue;
+			}
+
+			if(c.get_width().predef() != width_auto) return true;
+			if(!in_flex) continue;
+
+			auto align = c.get_flex_align_self();
+			if(align == flex_align_items_auto) align = p.get_flex_align_items();
+			if(!is_one_of(align, flex_align_items_normal, flex_align_items_stretch)) return true;
+		}
+		return false;
+	}
+} // namespace
+
+// A flex container measures its item as tall as its content and then gives it its height. Each layout starts with the
+// scrollbar it had at the same kind of height, or both would lay the content out twice.
+void yurba::html::render_item::start_scrollbar(const containing_block_context& cb)
+{
+	// the width by the content has the bar's room in it
+	const bool by_content = (cb.size_mode & containing_block_context::size_mode_content) != 0;
+
+	// A new box starts with the scrollbar the last box of its tag and classes had: a single-page app makes the page's
+	// scroller anew for each address, and finding the scrollbar laid the page out twice.
+	auto doc = src_el()->get_document();
+	if(!fx().m_sb_v_used && !by_content && !as_tall_as_content(cb) &&
+	   ((doc->has_scrollbar_shapes() && cold().layout.generation < 0 && doc->scrollbar_shape_known(scrollbar_shape())) ||
+	    ((m_layout_dirty || cold().layout.generation < 0) && clearly_overflows(*this, cb))))
+	{
+		fxw().m_sb_v_used = true;
+		fxw().m_sb_v_guess = true;
+	}
+
+	fxw().m_sb_v_on = (by_content || !as_tall_as_content(cb)) && fx().m_sb_v_used;
+}
+
+std::string yurba::html::render_item::scrollbar_shape() const
+{
+	const auto& el = src_el();
+	const char* classes = el->get_attr("class");
+	return std::string(el->get_tagName()) + "." + (classes ? classes : "");
+}
+
+void yurba::html::render_item::finish_scrollbar(const containing_block_context& cb)
+{
+	if(measuring_min_content() || (cb.size_mode & containing_block_context::size_mode_content) != 0) return;
+	if(s_size_only && as_tall_as_content(cb)) return;
+
+	const bool found = fx().m_sb_v_on != fx().m_sb_v_used || (fx().m_sb_v_guess && fx().m_sb_v_on && width_may_follow_content(*this));
+	fx_set(&flow_part::m_sb_v_guess, false);
+	if(!found) return;
+
+	fxw().m_sb_v_used = fx().m_sb_v_on;
+	src_el()->get_document()->note_scrollbar_shape(scrollbar_shape(), fx().m_sb_v_on);
+	src_el()->get_document()->scrollbar_shown(shared_from_this());
+}
+
+void yurba::html::render_item::mark_scrollbar_shown()
+{
+	const uint32_t exact = containing_block_context::size_mode_exact_width;
+	auto around = parent();
+	if(!around || !m_cold || m_layout_dirty || (m_cold->layout.cb.size_mode & exact) == 0)
+	{
+		mark_layout_dirty();
+		return;
+	}
+
+	around->mark_layout_dirty();
+	m_cold->intrinsic.clear();
+
+	// A measurement finds its scrollbars itself; only a width taken from the content's was found without this one.
+	const auto& c = css();
+	const bool fills = c.get_width().is_predefined() && !is_content_keyword(c.get_width()) && c.get_float() == float_none &&
+	                   !is_one_of(c.get_position(), element_position_absolute, element_position_fixed) &&
+	                   is_one_of(c.get_display(), display_block, display_flex, display_grid, display_flow_root);
+	if(!fills) std::erase_if(m_cold->measure, [&](const layout_cache& m) { return (m.cb.size_mode & exact) == 0; });
+}
+
 bool yurba::html::render_item::update_auto_scrollbars()
 {
 	if(!fx().m_sb_v_auto && !fx().m_sb_h_auto) return false;
@@ -18,11 +200,23 @@ bool yurba::html::render_item::update_auto_scrollbars()
 	bool v = fx().m_sb_v_auto && content.height > m_pos.height + 0.5_px;
 	bool h = fx().m_sb_h_auto && (content.width > m_pos.width + 0.5_px || left_overflow() < -0.5_px);
 
-	// later passes only add bars, so they don't flicker
+	// a scrollbar that only its own room makes necessary is not to come from a guess
+	if(fx().m_sb_pass == 0 && fx().m_sb_v_guess && fx().m_sb_v_on && content.height < m_pos.height * 2) v = false;
+
 	if(fx().m_sb_pass > 0)
 	{
+		// later passes only add bars, so they don't flicker
 		v = v || fx().m_sb_v_on;
 		h = h || fx().m_sb_h_on;
+	}
+	else if(fx().m_sb_v_on && !v)
+	{
+		// the bar that goes leaves its room
+		h = h && (content.width > m_pos.width + fx().m_sb_v + 0.5_px || left_overflow() < -0.5_px);
+	}
+	else if(fx().m_sb_h_on && !h)
+	{
+		v = v && content.height > m_pos.height + fx().m_sb_h + 0.5_px;
 	}
 
 	if(v == fx().m_sb_v_on && h == fx().m_sb_h_on) return false;
@@ -470,6 +664,14 @@ void yurba::html::render_item::calc_document_size(yurba::html::size& sz, pixel_t
 		return;
 	}
 
+	if(m_text_leaf)
+	{
+		extent_visits++;
+		calc_document_size_raw(sz, x, y);
+		if(!s_scrollbar_probe_depth && !extent_check_off) m_ext_dirty = false;
+		return;
+	}
+
 	const int visits = extent_visits++;
 	size own{pixel_t(extent_none), pixel_t(extent_none)};
 	calc_document_size_self(own, x, y);
@@ -549,9 +751,36 @@ void yurba::html::render_item::calc_document_size_self(yurba::html::size& sz, pi
 	}
 }
 
-void yurba::html::render_item::calc_document_size_raw(yurba::html::size& sz, pixel_t x, pixel_t y)
+void yurba::html::render_item::calc_document_size_raw(yurba::html::size& result, pixel_t x, pixel_t y)
 {
 	if(is_hanging_space()) return;
+
+	if(as_text())
+	{
+		if(is_visible() && (m_pos.width > 0_px || m_pos.height > 0_px))
+		{
+			result.width = std::max(result.width, x + right());
+			result.height = std::max(result.height, y + bottom());
+		}
+
+		return;
+	}
+
+	// what is fixed to the viewport is nobody's overflow, but its scroll containers still need their sizes
+	bool to_viewport = css().get_position() == element_position_fixed && !is_root();
+	for(auto p = parent(); to_viewport && p; p = p->parent())
+		to_viewport = !p->contains_fixed();
+
+	// one inside a transformed box keeps its place in the document
+	if(css().get_position() == element_position_fixed && !to_viewport && parent())
+	{
+		const position at = parent()->get_placement();
+		x -= at.x;
+		y -= at.y;
+	}
+
+	size outside;
+	size& sz = to_viewport ? outside : result;
 
 	auto inline_processed = for_inline_boxes(
 		[&sz, &x, &y](const position& box, bool, bool)
@@ -565,14 +794,15 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& sz, pix
 
 	if(!inline_processed)
 	{
-		if(is_visible())
+		// visibility: hidden keeps the place and the scrolling
+		if(!m_skip && !m_force_hidden && css().get_display() != display_none)
 		{
 			// border boxes; flex/grid items and floats with margins, css-overflow-3 §2.2
 			const bool empty_box = ((m_pos.width + bx().m_padding.width() + bx().m_borders.width() <= 0_px &&
 			                         m_pos.height + bx().m_padding.height() + bx().m_borders.height() <= 0_px) ||
 			                        (src_el()->is_anonymous() && m_pos.height <= 0_px)) &&
 			                       !is_root();
-			if(src_el()->css().get_position() != element_position_fixed && !empty_box)
+			if(!to_viewport && !empty_box)
 			{
 				bool margin_box = is_root() || is_flex_item() || is_grid_item() || css().get_float() != float_none;
 
@@ -585,6 +815,14 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& sz, pix
 			{
 				size child_size = scrollable_content_size();
 				pixel_t min_left = left_overflow();
+
+				// positioned content is placed after the layout has decided on the scrollbars
+				if(fx().m_sb_v_auto && !fx().m_sb_v_on && !fx().m_sb_v_used && !s_scrollbar_probe_depth &&
+				   child_size.height > m_pos.height + 0.5_px)
+				{
+					fxw().m_sb_v_used = true;
+					src_el()->get_document()->scrollbar_shown(shared_from_this());
+				}
 
 				if(!fx().m_scroll_view)
 				{
@@ -645,7 +883,7 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& sz, pix
 
 void yurba::html::render_item::update_scroll_extent()
 {
-	if(!fx().m_scroll_view || !is_visible()) return;
+	if(!fx().m_scroll_view || m_skip || m_force_hidden || css().get_display() == display_none) return;
 	if(!is_one_of(src_el()->css().get_overflow(), overflow_scroll, overflow_auto, overflow_hidden)) return;
 
 	fx().m_scroll_view->set(m_pos, scrollable_content_size(), left_overflow());

@@ -32,15 +32,19 @@ namespace yurba::html
 
 	void document::retire_fonts(const std::vector<std::string>& families)
 	{
+		clear_anonymous_styles();
 		if(families.empty()) return;
+
+		auto uses = [&families](const std::string& key)
+		{
+			// the key starts with the family list
+			const std::string list = lowcase(key.substr(0, key.find('\0')));
+			return std::any_of(families.begin(), families.end(), [&](const std::string& f) { return !f.empty() && list.contains(f); });
+		};
 
 		for(auto it = m_fonts.begin(); it != m_fonts.end();)
 		{
-			// the key starts with the family list
-			std::string list = lowcase(it->first.substr(0, it->first.find('\0')));
-			bool uses = std::any_of(families.begin(), families.end(), [&](const std::string& f) { return !f.empty() && list.contains(f); });
-
-			if(uses)
+			if(uses(it->first))
 			{
 				if(it->second.font) m_retired_fonts.push_back(it->second.font);
 				if(m_last_font == &it->second) m_last_font = nullptr;
@@ -158,9 +162,9 @@ namespace yurba::html
 		{
 			std::vector<const element*> pa;
 			std::vector<const element*> pb;
-			for(const element* e = a; e; e = e->parent().get())
+			for(const element* e = a; e; e = e->parent_ptr())
 				pa.push_back(e);
-			for(const element* e = b; e; e = e->parent().get())
+			for(const element* e = b; e; e = e->parent_ptr())
 				pb.push_back(e);
 
 			if(pa.empty() || pb.empty() || pa.back() != pb.back()) return -1;
@@ -177,11 +181,12 @@ namespace yurba::html
 			if(i == 0) return 1; // a is an ancestor of b
 			if(j == 0) return 0;
 
-			const element* common = pa[i]; // the first shared ancestor
-			for(const auto& child : common->children())
+			// from the end: a new sheet is among the last children
+			const auto& children = pa[i]->children(); // of the first shared ancestor
+			for(auto it = children.rbegin(); it != children.rend(); ++it)
 			{
-				if(child.get() == pa[i - 1]) return 1;
-				if(child.get() == pb[j - 1]) return 0;
+				if(it->get() == pa[i - 1]) return 0;
+				if(it->get() == pb[j - 1]) return 1;
 			}
 
 			return -1;
@@ -220,8 +225,11 @@ namespace yurba::html
 
 	bool document::sheet_follows(const element* owner, int other) const
 	{
+		if(!other) return false;
+
+		// one without an owner is adopted by the tree: those come after its elements' sheets
 		auto it = m_sheet_owners.find(other);
-		if(it == m_sheet_owners.end()) return false;
+		if(it == m_sheet_owners.end()) return true;
 
 		auto el = it->second.lock();
 		return el && tree_precedes(owner, el.get()) == 1;
@@ -442,6 +450,17 @@ namespace yurba::html
 		}
 	}
 
+	void document::note_sheet_host(int scope, int sheet)
+	{
+		if(m_sheet_hosts.contains(sheet)) return;
+
+		auto host = shadow_host(scope);
+		if(!host) return;
+
+		m_sheet_hosts[sheet] = host;
+		if(m_sheet_hosts.size() >= m_sheet_hosts_sweep) sweep_sheet_hosts();
+	}
+
 	void document::sweep_sheet_hosts()
 	{
 		std::vector<int> gone;
@@ -501,13 +520,13 @@ namespace yurba::html
 			// place against the document's
 			if(auto owner = style_sheet_owner(sheet))
 			{
-				for(size_t i = 0; i < m_css.size(); i++)
+				// the sheets are in the document's order, and a new one is mostly the last
+				for(size_t i = m_css.size(); i-- > 0;)
 				{
-					if(m_css[i].sheet == sheet || !m_css[i].sheet || m_css[i].scope != scope || !sheet_follows(owner.get(), m_css[i].sheet))
-						continue;
+					if(m_css[i].sheet == sheet || !m_css[i].sheet || m_css[i].scope != scope) continue;
+					if(!sheet_follows(owner.get(), m_css[i].sheet)) break;
 
 					at = static_cast<int>(i);
-					break;
 				}
 			}
 		}
@@ -591,14 +610,7 @@ namespace yurba::html
 	{
 		clear_style_cache();
 
-		if(scope > 0 && sheet && !m_sheet_owners.contains(sheet) && !m_sheet_hosts.contains(sheet))
-		{
-			if(auto host = shadow_host(scope))
-			{
-				m_sheet_hosts[sheet] = host;
-				if(m_sheet_hosts.size() >= m_sheet_hosts_sweep) sweep_sheet_hosts();
-			}
-		}
+		if(scope > 0 && sheet && !m_sheet_owners.contains(sheet)) note_sheet_host(scope, sheet);
 
 		if(!str || !str[0]) return;
 
@@ -644,7 +656,8 @@ namespace yurba::html
 		static const bool no_groups = no_sharing() || getenv("YURBA_HTML_NO_SCOPE_GROUPS") != nullptr;
 		if(css.scope > 0 && !no_groups && !doc.m_direct_scopes.contains(css.scope) && doc.add_grouped_sheet(media_list))
 		{
-			std::string().swap(doc.m_css.back().text);
+			// the group has its rules, and m_css is read before the first styling only
+			doc.m_css.pop_back();
 			doc.m_layout_dirty = true;
 			return;
 		}
@@ -843,9 +856,12 @@ namespace yurba::html
 
 	bool document::media_changed()
 	{
+		clear_anonymous_styles();
+
 		float old_width = m_media.width.value();
 		float old_height = m_media.height.value();
 		float old_resolution = m_media.resolution.value();
+		bool old_dark = m_media.dark_color_scheme;
 
 		container()->get_media_features(m_media);
 
@@ -854,10 +870,13 @@ namespace yurba::html
 
 		// so do border widths snapped to device px, and fonts carry metrics rounded in device px
 		bool device_scale = old_resolution != 0 && m_media.resolution.value() != old_resolution;
-		if(update_media_lists(m_media) || viewport || device_scale)
+
+		// color-scheme: light dark, for light-dark(), system colors and the browser's own controls
+		bool scheme = m_scheme_styles && m_media.dark_color_scheme != old_dark;
+		if(update_media_lists(m_media) || viewport || device_scale || scheme)
 		{
 			// restyle_new_siblings' kept styles belong to the old media.
-			m_share_sources.clear();
+			clear_share_sources();
 			m_inline_styles.clear();
 
 			if(m_root_render && m_finalized)

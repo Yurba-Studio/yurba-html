@@ -70,7 +70,8 @@ notices. The container only draws a player's current frame (`draw_media`).
 
 Form controls are drawn by the engine; a `<select>` popup is requested with `show_select_popup`, which may show its
 own or let the engine draw one, and reports the choice with `document::select_option()`. `-webkit-text-stroke` is
-drawn by `draw_text_stroke`; a container without it leaves the text filled only.
+drawn by `draw_text_stroke`; a container without it leaves the text filled only. The lines of `text-decoration` come
+through `draw_text_line`, one call for a bar, a row of dots or dashes, or a wave.
 
 | Callback | When |
 | --- | --- |

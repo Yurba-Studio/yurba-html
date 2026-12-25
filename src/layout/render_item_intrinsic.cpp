@@ -111,6 +111,8 @@ yurba::html::render_item::intrinsic_sizes yurba::html::render_item::intrinsic(co
 		}
 	}
 
+	if(fx().m_sb_v_auto) fxw().m_sb_v_on = fx().m_sb_v_used;
+
 	pixel_t min_content = 0_px;
 	pixel_t max_content = 0_px;
 	pixel_t content_min = 0_px;

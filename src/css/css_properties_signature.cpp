@@ -169,7 +169,7 @@ namespace yurba::html
 		s.add_len(g_text().m_font_weight);
 		s.add(g_text().m_font_style);
 		s.add_s(g_text().m_font_variation_settings);
-		s.add_len(g_text().m_css_line_height);
+		s.add_len(g_text().m_line_height.css_value);
 		s.add_len(g_text().m_css_text_indent);
 		s.add_len(g_text().m_letter_spacing);
 		s.add_len(g_text().m_word_spacing);
@@ -260,6 +260,17 @@ namespace yurba::html
 		return inherited_signature(layout_signature(), true);
 	}
 
+	std::pair<uint64_t, uint64_t> css_properties::inherit_signatures() const
+	{
+		const uint64_t flow = flow_signature();
+
+		sig_hash s;
+		s.add(flow);
+		s.add(box_signature());
+		s.add(viewport_overflow_signature());
+		return {inherited_signature(s.h, true), inherited_signature(flow, false)};
+	}
+
 	uint64_t css_properties::child_signature() const
 	{
 		return inherited_signature(flow_signature(), false);
@@ -298,7 +309,6 @@ namespace yurba::html
 		add_color(g_text().m_accent_color);
 		add_color(g_text().m_scrollbar_thumb);
 		add_color(g_text().m_scrollbar_track);
-		add_color(g_paint().m_text_decoration_color);
 		add_color(g_text().m_text_emphasis_color);
 		if(own_box)
 		{
@@ -318,8 +328,7 @@ namespace yurba::html
 		add((uint64_t) g_text().m_image_rendering);
 		add((uint64_t) g_text().m_print_color_adjust);
 		add((uint64_t) (m_zoom * 1000));
-		add((uint64_t) g_paint().m_text_decoration_line);
-		add(g_paint().m_text_decoration_style);
+		add(text_decorations_print(g_paint().m_text_decorations));
 		add((uint64_t) g_text().m_text_emphasis_position);
 		add_s(g_text().m_svg_paint);
 		{

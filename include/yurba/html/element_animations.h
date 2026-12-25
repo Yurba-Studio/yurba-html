@@ -190,6 +190,9 @@ namespace yurba::html
 			// changed gets a (1 << anim_property) bit per changed property
 			bool apply(html_tag* el, double now, uint64_t* changed = nullptr);
 			void start_pending(double now);
+			// The value an inherited property gets from the parent's running animation: the base, and the target of a
+			// transition of its own. False if the element shows an animated value instead.
+			bool inherit_base(int prop, const anim_value& value);
 			bool is_running(double now) const;
 			// Element.animate() keyframes apply after the CSS animations, in the order they were made
 			void script_set(html_tag* el, int id, const keyframes_rule::ptr& rule);

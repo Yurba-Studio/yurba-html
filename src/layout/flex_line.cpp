@@ -325,6 +325,26 @@ void yurba::html::flex_line::init(pixel_t container_main_size, bool fit_containe
 		init_column(self_size, fmt_ctx);
 }
 
+// css-flexbox-1 §9.4 step 8: the line of a nowrap row with a definite height is that tall; negative when not known
+yurba::html::pixel_t yurba::html::flex_line::definite_cross_size(const containing_block_context& self_size) const
+{
+	if(multi_line || self_size.height.type != containing_block_context::cbc_value_type_absolute || self_size.height_indefinite)
+	{
+		return -1_px;
+	}
+
+	auto limited = [](const containing_block_context::typed_pixel& v)
+	{
+		return v.type != containing_block_context::cbc_value_type_auto && v.type != containing_block_context::cbc_value_type_none;
+	};
+
+	pixel_t line = self_size.height.value;
+	if(limited(self_size.max_height)) line = std::min(line, pixel_t(self_size.max_height.value));
+	if(limited(self_size.min_height)) line = std::max(line, pixel_t(self_size.min_height.value));
+
+	return line;
+}
+
 void yurba::html::flex_line::init_row(const containing_block_context& self_size, formatting_context* fmt_ctx)
 {
 	def_value<pixel_t> first_baseline_top = 0_px;
@@ -351,16 +371,32 @@ void yurba::html::flex_line::init_row(const containing_block_context& self_size,
 		}
 	}
 
+	const pixel_t container_cross = definite_cross_size(self_size);
+
 	for(auto& item : items)
 	{
 		// only measured if stretched later, so both layouts stay cached
 		auto item_cb =
 			self_size.item_width(item->main_size - item->el->render_offset_width(), containing_block_context::size_mode_exact_width);
 
+		// the item will be as tall as the container, whatever its content is
+		if(container_cross >= 0_px && item->takes_line_height())
+		{
+			item->el->calc_outlines(self_size.render_width);
+			item->el->pos().width = std::max(item->main_size - item->el->content_offset_width(), 0_px);
+			main_size += item->el->width();
+			non_baseline_height = container_cross;
+			continue;
+		}
+
 		if(item->stretched_in_row())
 			item->el->measure(0_px, 0_px, item_cb, fmt_ctx, false);
 		else
+		{
+			// a baseline is read from the item's lines
+			const render_item::size_only_scope scope(render_item::s_size_only && (item->align & 0xFF) != flex_align_items_baseline);
 			item->el->render(0_px, 0_px, item_cb, fmt_ctx, false);
+		}
 
 		if((item->align & 0xFF) == flex_align_items_baseline)
 		{
@@ -466,7 +502,9 @@ void yurba::html::flex_line::init_column(const containing_block_context& self_si
 		const bool stretched =
 			stretch_cross && item->stretched_in_column() && item_width.is_predefined() && !render_item::is_content_keyword(item_width);
 
-		rendered_width rw = stretched ? rendered_width() : item->el->measure(0_px, 0_px, self_size, fmt_ctx, false);
+		const pixel_t fit = stretched ? -1_px : item->fit_column_width(self_size, fmt_ctx);
+
+		rendered_width rw = stretched || fit >= 0_px ? rendered_width() : item->el->measure(0_px, 0_px, self_size, fmt_ctx, false);
 		pixel_t el_ret_width = rw.natural_width;
 
 		// a percentage is unresolvable while the container is measured
@@ -482,6 +520,10 @@ void yurba::html::flex_line::init_column(const containing_block_context& self_si
 		if(stretched)
 		{
 			css_width = pixel_t(self_size.render_width) - item->el->content_offset_width() + item->el->box_sizing_width();
+		}
+		else if(fit >= 0_px)
+		{
+			css_width = fit;
 		}
 		else if(!specified)
 		{

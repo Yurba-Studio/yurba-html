@@ -62,7 +62,7 @@ namespace yurba::html
 			mix((uint64_t) t.m_font);
 			mix(col(t.m_color));
 			mix(len(t.m_font_size));
-			mix(len(t.m_css_line_height));
+			mix(len(t.m_line_height.css_value));
 			mix((uint64_t) t.m_visibility | (uint64_t) t.m_white_space << 8 | (uint64_t) t.m_text_align << 16 |
 			    (uint64_t) (uint32_t) t.m_pointer_events << 24 | (uint64_t) (uint32_t) t.m_user_select << 32);
 			mix(t.m_cursor.size() | (uint64_t) t.m_font_family.size() << 16 | (uint64_t) t.m_svg_paint.size() << 32);

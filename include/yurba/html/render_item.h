@@ -36,6 +36,8 @@ namespace yurba::html
 			position viewport;
 			unsigned epoch = 0;
 			bool full = false;
+			// every box is walked, not only the marked ones (check_damage)
+			bool whole = false;
 			// nonzero inside a subtree that paints nothing
 			int quiet = 0;
 			// areas added so far, merged or not
@@ -74,6 +76,7 @@ namespace yurba::html
 		protected:
 			std::shared_ptr<element> m_element;
 			std::weak_ptr<render_item> m_parent;
+			render_item* m_parent_raw = nullptr; // m_parent's object, while it lives
 			std::list<std::shared_ptr<render_item>> m_children;
 			position m_pos;
 			bool m_skip = false;
@@ -95,10 +98,17 @@ namespace yurba::html
 			bool m_sb_noted = false;
 			// a word or a space: no children, and what it paints is recomputed, not kept
 			bool m_text_leaf = false;
+			// the last fetch_positioned found nothing to list below this box; clearing it clears it in every box above
+			bool m_none_positioned = false;
 			// the box is fixed, or holds a fixed box its overflow doesn't clip
 			bool m_ink_fixed = false;
 			// holds an absolute box whose containing block may be above this box
 			bool m_ink_abs = false;
+			// Layouts made while measuring. The boxes inside are not where the latest one (m_cold->layout) has them, as they
+			// took kept sizes or were measured again since:
+			bool m_inside_moved = false;
+			// this box isn't where its container's latest layout has it, or its inside is not
+			bool m_moved = false;
 
 			// deferred until render_positioned(): flex and grid measure their items many times
 			struct static_render
@@ -107,7 +117,7 @@ namespace yurba::html
 					pixel_t x = 0_px;
 					pixel_t y = 0_px;
 					containing_block_context cb;
-					bool inline_level = false;
+					bool other_edge = false;
 			};
 
 			int m_ink_generation = -1;
@@ -116,6 +126,10 @@ namespace yurba::html
 			// the subtree may have changed since calc_document_size last walked it; a clean item's ancestors may be dirty,
 			// but a dirty item never has a clean ancestor whose walk reached it
 			bool m_ext_dirty = true;
+			// ancestors of a dirty item are dirty too; a new item starts clean, its cache generation won't match anyway
+			bool m_layout_dirty = false;
+			// the last fetch_positioned didn't list the box itself; means something only while m_none_positioned is set
+			bool m_not_listed = false;
 			// the placement pass during or before which the subtree last changed (s_place_clock)
 			unsigned m_place_mod = 0;
 			// What the box and its subtree painted at the last damage check, document coordinates (viewport coordinates
@@ -139,16 +153,31 @@ namespace yurba::html
 			bool m_dmg_kids_known = false;
 			// with too many children to keep, the ones holding fixed or sticky boxes are still kept
 			bool m_dmg_overlay_kids_known = false;
-			// ancestors are marked too, so a check can stop at unmarked boxes
+			// Laid out since the last check, or something in it was: its children may have moved. Ancestors have the mark too,
+			// so a check can stop at unmarked boxes.
 			bool m_dmg_dirty = true;
+			// it or something in it was restyled, the ancestors marked too
+			bool m_dmg_inside = false;
 			bool m_dmg_restyled = false;
 
 		public:
 			// init() skips a reused item; its caches stay
 			bool m_reused = false;
+			bool m_clamp_ellipsis = false;
+			bool m_clamp_hidden = false;
 			int m_made_display = -1;
 
 		protected:
+			struct scrollbar_room
+			{
+					pixel_t v = 0_px;
+					pixel_t h = 0_px;
+					pixel_t left = 0_px; // of v
+					pixel_t bar = 0_px;
+					bool v_on = false;
+					bool h_on = false;
+			};
+
 			struct layout_cache
 			{
 					int generation = -1;
@@ -160,12 +189,23 @@ namespace yurba::html
 					html::margins margin_box;
 					html::margins padding_box;
 					html::margins border_box;
+					scrollbar_room bars; // in padding_box
 					rendered_width ret;
 					pixel_t bottom_strut_pos = 0_px;
 					pixel_t bottom_strut_neg = 0_px;
 					bool collapsed_through = false;
 					// doesn't depend on its formatting context's floats
 					bool float_free = false;
+					// min-content measuring breaks words differently at the same width
+					bool min_content = false;
+
+					// what the parent's block flow needs besides (keep_flow)
+					bool flow_kept = false;
+					bool floats_before = false;
+					pixel_t flow_width = 0_px;
+					pixel_t own_top = 0_px;
+					pixel_t top_strut_pos = 0_px;
+					pixel_t top_strut_neg = 0_px;
 			};
 
 			struct intrinsic_cache
@@ -201,12 +241,14 @@ namespace yurba::html
 					html::margins margins;
 					// a fixed box among its own positioned boxes, at any depth: those are listed again on every pass
 					bool fixed_below = false;
+					bool static_other_edge = false;
 
 					bool same_inputs(const placement_key& o) const
 					{
 						return valid && o.valid && generation == o.generation && epoch == o.epoch && parent_epoch == o.parent_epoch &&
 						       cb == o.cb && viewport == o.viewport && parent_box == o.parent_box && off_x == o.off_x && off_y == o.off_y &&
-						       static_x == o.static_x && static_y == o.static_y && scroll_x == o.scroll_x && scroll_y == o.scroll_y;
+						       static_x == o.static_x && static_y == o.static_y && static_other_edge == o.static_other_edge &&
+						       scroll_x == o.scroll_x && scroll_y == o.scroll_y;
 					}
 			};
 
@@ -251,6 +293,9 @@ namespace yurba::html
 					layout_cache layout;
 					std::vector<layout_cache> measure;
 					std::vector<intrinsic_cache> intrinsic;
+					// relative_heights_inside(), for this layout pass
+					unsigned heights_pass = 0;
+					bool relative_heights = false;
 			};
 
 			std::unique_ptr<cold_state> m_cold;
@@ -285,10 +330,29 @@ namespace yurba::html
 			void compressible_min(pixel_t& min_content) const;
 			bool compressible_control() const;
 			static std::string intrinsic_path(const std::shared_ptr<element>& el);
-			// ancestors of a dirty item are dirty too; a new item starts clean, its cache generation won't match anyway
-			bool m_layout_dirty = false;
-			bool restore_layout(const layout_cache& c, pixel_t x, pixel_t y, const containing_block_context& cb, bool second_pass,
-			                    bool ignore_heights = false);
+			// before a layout or a restored one, while measuring
+			void note_moved();
+			// after its content is laid out
+			void note_laid_out();
+			bool moved_inside() const;
+			bool restore_layout(const layout_cache& c, pixel_t x, pixel_t y, const containing_block_context& cb, bool second_pass);
+			bool same_layout_height(const layout_cache& c, const containing_block_context& cb, pixel_t& height);
+			// a layout kept by measuring, while only sizes are asked for
+			const layout_cache* restore_measured(pixel_t x, pixel_t y, const containing_block_context& cb, bool second_pass,
+			                                     bool float_free);
+			void keep_measured(const layout_cache& lc);
+
+			// the content is laid out the same whatever height the box is given
+			virtual bool content_ignores_height() const { return false; }
+
+			// a box given the height its content made is laid out as it was with an auto height
+			virtual bool fits_own_height() const { return false; }
+
+			// its content is laid out for real even while it is measured
+			virtual bool lays_out_whole() const { return false; }
+
+			// some box inside has a height that depends on its container's
+			bool relative_heights_inside();
 
 			containing_block_context calculate_containing_block_context(const containing_block_context& cb_context);
 			void calc_cb_length(const css_length& len, pixel_t percent_base, containing_block_context::typed_pixel& out_value,
@@ -316,6 +380,7 @@ namespace yurba::html
 			struct child_hit;
 			struct children_painter;
 			struct damage_step;
+			struct damage_check;
 			struct ink_area;
 			struct layer_painter;
 
@@ -350,6 +415,10 @@ namespace yurba::html
 			void set_scroll_view(std::shared_ptr<scroll_view> view) { fxw().m_scroll_view = std::move(view); }
 
 			const std::shared_ptr<scroll_view>& get_scroll_view() const { return fx().m_scroll_view; }
+
+			bool uses_scrollbar() const { return fx().m_sb_v_used; }
+
+			void use_scrollbar() { fxw().m_sb_v_used = true; }
 
 			// part of the padding
 			pixel_t scrollbar_v() const { return fx().m_sb_v; }
@@ -428,6 +497,9 @@ namespace yurba::html
 				}
 			}
 
+			// its automatic scrollbar appeared: the boxes around may be wider, its own layouts at a given width stay
+			void mark_scrollbar_shown();
+
 			bool is_layout_dirty() const { return m_layout_dirty; }
 
 			// the next render() lays this box out even at the same containing block; its measured sizes stay
@@ -501,7 +573,13 @@ namespace yurba::html
 			// flex and grid items by order; store holds the list when it differs
 			const std::list<std::shared_ptr<render_item>>& paint_order(std::list<std::shared_ptr<render_item>>& store) const;
 
-			std::list<std::shared_ptr<render_item>>& children() { return m_children; }
+			std::list<std::shared_ptr<render_item>>& children()
+			{
+				note_positioned_below();
+				return m_children;
+			}
+
+			const std::list<std::shared_ptr<render_item>>& children() const { return m_children; }
 
 			position& pos() { return m_pos; }
 
@@ -555,6 +633,9 @@ namespace yurba::html
 
 			std::shared_ptr<render_item> parent() const { return m_parent.lock(); }
 
+			// parent() without taking a reference
+			render_item* parent_ptr() const { return m_parent.expired() ? nullptr : m_parent_raw; }
+
 			const margins& get_margins() const { return bx().m_margins; }
 
 			// to change them; makes the box part
@@ -576,11 +657,12 @@ namespace yurba::html
 
 			pixel_t content_offset_height() const { return content_offset_top() + content_offset_bottom(); }
 
+			// what is around the CSS width: the room of a scrollbar is inside it
 			pixel_t render_offset_left() const
 			{
 				if(css().get_box_sizing() == box_sizing_content_box)
 				{
-					return bx().m_margins.left + bx().m_borders.left + bx().m_padding.left;
+					return bx().m_margins.left + bx().m_borders.left + bx().m_padding.left - fx().m_sb_vl;
 				}
 
 				return bx().m_margins.left;
@@ -590,7 +672,7 @@ namespace yurba::html
 			{
 				if(css().get_box_sizing() == box_sizing_content_box)
 				{
-					return bx().m_margins.right + bx().m_borders.right + bx().m_padding.right;
+					return bx().m_margins.right + bx().m_borders.right + bx().m_padding.right - (fx().m_sb_v - fx().m_sb_vl);
 				}
 
 				return bx().m_margins.right;
@@ -612,7 +694,7 @@ namespace yurba::html
 			{
 				if(css().get_box_sizing() == box_sizing_content_box)
 				{
-					return bx().m_margins.bottom + bx().m_borders.bottom + bx().m_padding.bottom;
+					return bx().m_margins.bottom + bx().m_borders.bottom + bx().m_padding.bottom - fx().m_sb_h;
 				}
 
 				return bx().m_margins.bottom;
@@ -680,7 +762,17 @@ namespace yurba::html
 				return cb;
 			}
 
-			void parent(const std::shared_ptr<render_item>& par) { m_parent = par; }
+			void parent(const std::shared_ptr<render_item>& par)
+			{
+				m_parent = par;
+				m_parent_raw = par.get();
+			}
+
+			void take_parent_of(const render_item& other)
+			{
+				m_parent = other.m_parent;
+				m_parent_raw = other.m_parent_raw;
+			}
 
 			const std::shared_ptr<element>& src_el() const { return m_element; }
 
@@ -688,6 +780,7 @@ namespace yurba::html
 
 			void add_child(const std::shared_ptr<render_item>& ri)
 			{
+				note_positioned_below();
 				m_children.push_back(ri);
 				ri->parent(shared_from_this());
 			}
@@ -833,11 +926,11 @@ namespace yurba::html
 
 			void note_extent_change()
 			{
-				for(render_item* p = this; p && !p->m_ext_dirty; p = p->m_parent.lock().get())
+				for(render_item* p = this; p && !p->m_ext_dirty; p = p->parent_ptr())
 					p->m_ext_dirty = true;
 
 				const unsigned now = s_place_clock.load(std::memory_order_relaxed);
-				for(render_item* p = this; p && p->m_place_mod != now; p = p->m_parent.lock().get())
+				for(render_item* p = this; p && p->m_place_mod != now; p = p->parent_ptr())
 					p->m_place_mod = now;
 			}
 
@@ -852,7 +945,7 @@ namespace yurba::html
 				m_ink_dirty = true;
 				m_dmg_dirty = true;
 
-				for(auto p = parent(); p && !(p->m_ink_dirty && p->m_dmg_dirty); p = p->parent())
+				for(auto p = parent_ptr(); p && !(p->m_ink_dirty && p->m_dmg_dirty); p = p->parent_ptr())
 				{
 					p->m_ink_dirty = true;
 					p->m_dmg_dirty = true;
@@ -863,15 +956,18 @@ namespace yurba::html
 			{
 				note_extent_change();
 				m_dmg_restyled = true;
-				if(m_dmg_dirty) return;
 
-				m_dmg_dirty = true;
-				for(auto p = parent(); p && !p->m_dmg_dirty; p = p->parent())
-					p->m_dmg_dirty = true;
+				for(render_item* p = this; p && !p->m_dmg_inside; p = p->parent_ptr())
+					p->m_dmg_inside = true;
 			}
 
-			// (ox, oy): the parent's content box. fresh: a new subtree with nothing to compare. Returns the subtree's area.
-			position update_damage(layout_damage& d, pixel_t ox, pixel_t oy, bool in_fixed, bool fresh);
+			bool damage_marked() const { return m_dmg_dirty || m_dmg_inside; }
+
+			// (ox, oy): the parent's content box. fresh: a new subtree with nothing to compare. settled: nothing around the box
+			// was laid out, so it is where it was. Returns the subtree's area.
+			position update_damage(layout_damage& d, pixel_t ox, pixel_t oy, bool in_fixed, bool fresh, bool settled);
+			static bool damage_check_on();
+			void check_damage(layout_damage& d);
 			size_t subtree_paint_signature() const;
 			// visibility: hidden here and in every box under it: nothing of the subtree paints
 			bool subtree_invisible() const;
@@ -880,6 +976,8 @@ namespace yurba::html
 			uint64_t filter_content_version() const;
 			// without children, m_pos coordinates
 			position self_ink_bounds(bool& unbounded);
+			// what the item's text paints when it is in this box: its glyphs, decorations and shadows
+			position text_ink(const position& box) const;
 			void clear_damage_marks();
 
 			// What a box painted at the last damage check, taken from an old box before a rebuild frees it
@@ -956,24 +1054,21 @@ namespace yurba::html
 					bool operator==(const margin_strut& o) const { return pos == o.pos && neg == o.neg; }
 			};
 
-			bool m_clamp_ellipsis = false;
-			bool m_clamp_hidden = false;
-
 			// margins adjoining the top margin edge, known before layout
 			virtual margin_strut top_strut(pixel_t cb_width);
+			// the same after calc_outlines(cb_width)
+			virtual margin_strut adjoined_top(pixel_t cb_width);
 			virtual bool predict_empty(pixel_t cb_width);
-			virtual margin_strut through_strut(pixel_t cb_width);
+			virtual margin_strut through_strut(pixel_t cb_width, bool own_bottom = true);
 			bool margins_adjoin_children(bool top, const containing_block_context* self_size = nullptr) const;
 
-			// per layout pass; without it a deep chain of empty boxes takes quadratic time
-			struct pass_memo
-			{
-					unsigned pass = 0;
-					pixel_t cb_width = 0_px;
-					bool floats_before = false;
-					bool value = false;
-					margin_strut strut;
-			};
+			// For the block flow of the parent. An in-flow child laid out in the plain way keeps its top strut with its
+			// layout; while the child is clean, place_kept puts it in its place instead of render().
+			void keep_flow(const margin_strut& top, pixel_t cb_width, bool floats_before);
+			bool kept_flow(margin_strut& top, pixel_t cb_width, bool floats_before) const;
+			// kids: the containing block of relative offsets. false: render() is needed, nothing changed.
+			bool place_kept(pixel_t x, pixel_t y, const containing_block_context& cb, const containing_block_context& kids,
+			                const formatting_context& fmt_ctx, rendered_width& width);
 
 			rendered_width render(pixel_t x, pixel_t y, const containing_block_context& containing_block_size, formatting_context* fmt_ctx,
 			                      bool second_pass = false);
@@ -1016,6 +1111,21 @@ namespace yurba::html
 			static bool measuring_min_content() { return s_min_content_depth > 0; }
 
 			static thread_local int s_min_content_depth;
+			// inside measure(): the caller reads this box's size and nothing inside it
+			static thread_local bool s_size_only;
+
+			struct size_only_scope
+			{
+					const bool before = s_size_only;
+
+					explicit size_only_scope(bool on) { s_size_only = on; }
+
+					~size_only_scope() { s_size_only = before; }
+
+					size_only_scope(const size_only_scope&) = delete;
+					size_only_scope& operator=(const size_only_scope&) = delete;
+			};
+
 			// set while a box decides on its auto scrollbars in the middle of its layout
 			static thread_local int s_scrollbar_probe_depth;
 			static inline std::atomic<unsigned> s_ext_epoch{1};
@@ -1029,6 +1139,10 @@ namespace yurba::html
 			void add_scrollbar_room();
 			// true if the bars changed and the box was laid out again
 			bool update_auto_scrollbars();
+			void start_scrollbar(const containing_block_context& cb);
+			void finish_scrollbar(const containing_block_context& cb);
+			std::string scrollbar_shape() const;
+			bool as_tall_as_content(const containing_block_context& cb) const;
 			pixel_t calc_auto_margins(pixel_t parent_width); // returns left margin
 
 			virtual std::shared_ptr<render_item> init();
@@ -1054,7 +1168,15 @@ namespace yurba::html
 
 			std::tuple<std::shared_ptr<html::render_item>, std::shared_ptr<html::render_item>, std::shared_ptr<html::render_item>>
 			split_inlines();
-			bool fetch_positioned();
+			// all: also walks the subtrees that had nothing to list the last time
+			bool fetch_positioned(bool all);
+
+			void note_positioned_below()
+			{
+				for(render_item* p = this; p && p->m_none_positioned; p = p->parent_ptr())
+					p->m_none_positioned = false;
+			}
+
 			// the boxes in each list, in any order: YURBA_HTML_EXTENT_CHECK compares kept lists with fetched ones
 			uint64_t positioned_lists_signature() const;
 			// for YURBA_HTML_EXTENT_CHECK: each box's positioned list, and one as "path: [element] ..." text
@@ -1065,21 +1187,22 @@ namespace yurba::html
 			struct abspos;
 			void place_inner_positioned(const std::shared_ptr<render_item>& el, bool placed, bool kept);
 
-			// inline_level: x is the inline start in any direction
-			void defer_static_render(pixel_t x, pixel_t y, const containing_block_context& cb, bool inline_level = false)
+			// x is where the box starts; other_edge: where it ends, between words that run against the block's direction
+			void defer_static_render(pixel_t x, pixel_t y, const containing_block_context& cb, bool other_edge = false)
 			{
 				auto& r = cold().static_pos;
 				r.pending = true;
 				r.x = x;
 				r.y = y;
 				r.cb = cb;
-				r.inline_level = inline_level;
+				r.other_edge = other_edge;
 			}
 
 			void set_static_position(pixel_t x, pixel_t y)
 			{
 				cold().static_pos.x = x;
 				cold().static_pos.y = y;
+				cold().static_pos.other_edge = false;
 			}
 
 			// a table cell's vertical-align moves its content
@@ -1235,6 +1358,8 @@ namespace yurba::html
 			bool is_break() const;
 			bool is_space() const;
 			void get_rendering_boxes(const std::function<void(const position&)>& redraw_box) const;
+			// how far glyphs and text decorations extend past the line box, up or down
+			pixel_t glyph_reach() const;
 
 		public:
 			// The part of box_part that block layout, scrolling and stacking use: an inline box usually has none.
@@ -1255,6 +1380,8 @@ namespace yurba::html
 					bool m_sb_rtl = false;
 					bool m_sb_v_on = false;
 					bool m_sb_h_on = false;
+					bool m_sb_v_used = false;  // the one the box was last given its size with, not one of a measurement
+					bool m_sb_v_guess = false; // m_sb_v_on is a guess from a box like this one
 					bool m_sb_v_auto = false;
 					bool m_sb_h_auto = false;
 					int m_sb_pass = 0;
@@ -1287,9 +1414,6 @@ namespace yurba::html
 					pixel_t m_own_margin_top = 0_px;
 					// set by the parent before layout
 					bool m_floats_before = false;
-					pass_memo m_strut_memo;
-					pass_memo m_empty_memo;
-					pass_memo m_floats_memo;
 
 					std::shared_ptr<multicol_layout> m_multicol;
 					bool m_drawing_column = false;

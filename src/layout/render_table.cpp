@@ -364,6 +364,9 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 		return {0_px, 0_px};
 	}
 
+	// rows are aligned by the baselines inside their cells
+	const size_only_scope whole(false);
+
 	m_grid->refresh_css_widths();
 
 	containing_block_context self_size = calculate_containing_block_context(containing_block_size);

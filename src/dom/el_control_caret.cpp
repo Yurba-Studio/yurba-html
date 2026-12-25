@@ -4,6 +4,7 @@
 #include "document_container.h"
 #include "render_item.h"
 #include "render_inline.h"
+#include "line_box_internal.h"
 #include <algorithm>
 #include <cmath>
 
@@ -11,6 +12,8 @@ namespace yurba::html
 {
 	std::shared_ptr<element> el_control::text_box() const
 	{
+		if(m_text_stale) const_cast<el_control*>(this)->build_stale_text();
+
 		for(const auto& child : m_children)
 		{
 			if(child->tag() == __tag_field_text_) return child;
@@ -187,13 +190,16 @@ namespace yurba::html
 
 		// a line of a multi-line field without text on it: the box is as tall as all the rows
 		pixel_t line_h = box->css().line_height().computed_value;
-		pixel_t font_h = css().get_font_metrics().height;
-		if(line_h <= 0_px) line_h = font_h;
-		if(font_h <= 0_px || font_h > line_h) font_h = line_h;
+		const font_metrics& fm = box->css().get_font_metrics();
+		if(line_h <= 0_px) line_h = fm.height;
 
+		// where the text's box would be
+		pixel_t over;
+		pixel_t under;
+		leading_box(box->css().line_height(), fm, device_pixel_ratio(), over, under);
 		auto empty_line = [&](pixel_t y)
 		{
-			return position(box_pos.x, y + (line_h - font_h) / 2, 1, font_h);
+			return position(box_pos.x, y + over - (fm.height - fm.descent), 1, fm.height);
 		};
 
 		for(size_t i = 0; i < runs.size(); i++)

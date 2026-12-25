@@ -64,7 +64,8 @@ namespace yurba::html
 	{
 			html::encoding encoding;
 			html::confidence confidence;
-			bool xml = false; // served as XHTML
+			bool xml = false;    // served as XHTML
+			bool srcdoc = false; // an <iframe>'s: no quirks mode, with any doctype
 
 			estring(const std::string& str, html::encoding encoding = encoding::null, html::confidence confidence = confidence::certain)
 				: std::string(str), encoding(encoding), confidence(confidence)

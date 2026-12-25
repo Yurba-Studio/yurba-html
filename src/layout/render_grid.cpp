@@ -1,5 +1,6 @@
 #include "html.h"
 #include "grid_internal.h"
+#include "render_inline_context.h"
 #include "html_tag.h"
 #include <algorithm>
 #include <cmath>
@@ -265,7 +266,7 @@ namespace yurba::html
 				if(!inlines.empty())
 				{
 					auto anon_el = std::make_shared<html_tag>(src_el());
-					auto anon_ri = new_render<render_item_block>(anon_el);
+					auto anon_ri = new_render<render_item_inline_context>(anon_el);
 
 					for(const auto& inl : inlines)
 					{
@@ -301,7 +302,7 @@ namespace yurba::html
 				else
 				{
 					auto anon_el = std::make_shared<html_tag>(el->src_el());
-					auto anon_ri = new_render<render_item_block>(anon_el);
+					auto anon_ri = new_render<render_item_inline_context>(anon_el);
 					anon_ri->add_child(el->init());
 					anon_ri->parent(shared_from_this());
 					new_children.push_back(anon_ri->init());
@@ -554,6 +555,7 @@ namespace yurba::html
 		{
 			if(!measurable)
 			{
+				const size_only_scope whole(false);
 				el->render(0_px, 0_px, cb, fmt_ctx);
 				return;
 			}
@@ -594,9 +596,24 @@ namespace yurba::html
 		const auto& ec = el->src_el()->css();
 		it.min_height = it.height;
 
-		if(ec.scrolls_y() && ec.get_min_height().is_predefined() && ec.get_height().is_predefined())
+		const css_length& min_h = ec.get_min_height();
+
+		if(ec.get_height().is_predefined())
 		{
-			it.min_height = static_cast<float>(el->render_offset_height());
+			const float edges = static_cast<float>(el->content_offset_height());
+
+			if(!min_h.is_predefined())
+			{
+				// a set min-height replaces the content-based one: min-height: 0 lets a 0fr row close
+				float set_min = min_h.units() == css_units_percentage ? 0.0f : static_cast<float>(min_h.calc_percent(0_px));
+				if(ec.get_box_sizing() == box_sizing_border_box) set_min -= static_cast<float>(el->box_sizing_height());
+
+				it.min_height = std::min(it.height, edges + std::max(set_min, 0.0f));
+			}
+			else if(ec.scrolls_y())
+			{
+				it.min_height = edges;
+			}
 		}
 	}
 
@@ -725,6 +742,7 @@ namespace yurba::html
 			const auto& rl = row_tracks[it.row.start + it.row.span - 1];
 			float h = std::max(0.0f, rl.pos + rl.base - r0.pos);
 
+			const size_only_scope whole(false);
 			it.el->render(0_px, 0_px,
 			              self_size.new_width_height(it.el->pos().width + it.el->box_sizing_width(),
 			                                         pixel_t(h) - it.el->content_offset_height() + it.el->box_sizing_height(),
@@ -748,7 +766,10 @@ namespace yurba::html
 			if(by_measure)
 				el->measure(0_px, 0_px, cb, fmt_ctx);
 			else
+			{
+				const size_only_scope scope(s_size_only && align != flex_align_items_baseline && !is_subgrid(it));
 				el->render(0_px, 0_px, cb, fmt_ctx);
+			}
 		};
 
 		if(ec.get_height().has_percentage() || ec.get_min_height().has_percentage() || ec.get_max_height().has_percentage())
