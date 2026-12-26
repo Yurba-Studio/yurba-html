@@ -473,7 +473,7 @@ namespace yurba::html
 			int select(const css_selector& selector, bool apply_pseudo = true) override;
 			int select_chain(css_compound_ref selector, bool apply_pseudo = true) override;
 			int select(const css_element_selector& selector, bool apply_pseudo = true) override;
-			int pseudo_element_flags(const css_attribute_selector& attr, const css_element_selector& selector) const;
+			int pseudo_element_flags(const css_attribute_selector& attr) const;
 			int select_pseudoclass(const css_attribute_selector& sel);
 			bool select_sibling_position(const css_attribute_selector& sel, const element::ptr& el_parent);
 			int select_state_pseudoclass(string_id name) const;

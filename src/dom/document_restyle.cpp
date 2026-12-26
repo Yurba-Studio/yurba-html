@@ -175,6 +175,7 @@ namespace yurba::html
 				uint64_t inherited = 0;
 				std::vector<std::tuple<std::string, std::string>> values;
 				std::string rules;
+				bool pseudo = false; // ::before or ::after
 		};
 
 		// an animated element and what is below it show values of the moment
@@ -209,6 +210,9 @@ namespace yurba::html
 				}
 			}
 
+			s.pseudo = is_one_of(el->tag(), __tag_before_, __tag_after_);
+			const bool pseudo = s.pseudo;
+
 			// what is below it is restyled when it is shown
 			const bool hidden = el->css().get_display() == display_none;
 			const std::string path = s.path;
@@ -216,14 +220,25 @@ namespace yurba::html
 			if(hidden) return;
 
 			// their content can be made after the restyle
-			if(is_one_of(el->tag(), __tag_before_, __tag_after_)) return;
+			if(pseudo) return;
 
 			for(const auto& child : el->children())
 				read_styles(child, path, out);
 		}
 
-		void compare_styles(FILE* f, const std::vector<read_style>& now, const std::vector<read_style>& full)
+		void compare_styles(FILE* f, std::vector<read_style> now, std::vector<read_style> full)
 		{
+			// one side can be read before its ::before and ::after are made
+			if(now.size() != full.size())
+			{
+				const auto pseudo = [](const read_style& style)
+				{
+					return style.pseudo;
+				};
+				std::erase_if(now, pseudo);
+				std::erase_if(full, pseudo);
+			}
+
 			if(now.size() != full.size())
 			{
 				fprintf(f, "BAD %zu elements, %zu after a full restyle: %s\n", now.size(), full.size(), full[0].path.c_str());

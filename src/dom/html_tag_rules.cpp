@@ -216,45 +216,50 @@ namespace yurba::html
 			el.add_style(*sel.rule_style());
 	}
 
+	// *::before: alone it makes no box
+	static bool any_element(const css_selector& sel)
+	{
+		return sel.right().m_attrs.size() <= 1 && sel.right().m_tag == star_id;
+	}
+
 	// a rule of ::before, ::after or a part drawn as one; whether it was used
 	bool html_tag::apply_before_after_rule(const css_selector& sel, uint32_t apply)
 	{
 		const auto& content_property = sel.rule_style()->get_property(_content_);
 		bool content_none = content_property.is<std::string>() && content_property.get<std::string>() == "none";
-		bool create = !content_none && (sel.right().m_attrs.size() > 1 || sel.right().m_tag != star_id);
+		const uint32_t which = apply & select_match_with_after ? select_match_with_after : apply & select_match_with_before;
+		if(!which) return false;
 
-		element::ptr el;
-		if(apply & select_match_with_after)
+		const auto find = [&](bool create)
 		{
-			el = get_element_after(*sel.rule_style(), create);
-		}
-		else if(apply & select_match_with_before)
+			const style& rule = *sel.rule_style();
+			return which == select_match_with_after ? get_element_after(rule, create) : get_element_before(rule, create);
+		};
+
+		element::ptr el = find(false);
+		if(!el && !content_none && !any_element(sel))
 		{
-			el = get_element_before(*sel.rule_style(), create);
-		}
-		else
-		{
-			return false;
+			el = find(true);
+
+			// the rules for any element that came first have waited for it
+			const rule_context context = t_rule_context;
+			for(const auto& used : m_used_styles)
+			{
+				const css_selector& waiting = *used.m_selector;
+				if(!el || !used.m_used || !any_element(waiting) || !(select(waiting, false) & which)) continue;
+
+				t_rule_context = context_of_rule(waiting);
+				add_pseudo_rule(*el, waiting);
+			}
+
+			t_rule_context = context;
 		}
 
-		if(el)
-		{
-			if(!content_none)
-			{
-				add_pseudo_rule(*el, sel);
-			}
-			else
-			{
-				el->parent()->removeChild(el);
-			}
-		}
-		else
-		{
-			if(!content_none)
-			{
-				queue_style(sel.rule_style());
-			}
-		}
+		// none: not made yet, or an element that has none (img)
+		if(el && content_none)
+			el->parent()->removeChild(el);
+		else if(el)
+			add_pseudo_rule(*el, sel);
 
 		return true;
 	}
@@ -473,8 +478,8 @@ namespace yurba::html
 	// c.usable stays false where the rules can't be told from the names
 	void html_tag::find_tests(const html::css* const (&sheets)[3], rule_changes& c) const
 	{
-		// an input's or a meter's ::before rules are for its parts, and an image draws no such boxes
-		const bool plain_box = !is_replaced() && !is_one_of(m_tag, _input_, _textarea_, _progress_, _meter_);
+		// an input's or a meter's ::before rules are for its parts
+		const bool plain_box = !is_one_of(m_tag, _input_, _textarea_, _progress_, _meter_);
 
 		for(size_t i = 0; i < c.before.size(); i++)
 		{
@@ -529,15 +534,8 @@ namespace yurba::html
 			list.emplace_back(sel, used);
 			if(!used) return;
 
-			// ::before { content: none } makes no box and gives the element nothing
-			const auto& rule = sel->rule_style();
-			if(pseudo_element_of(*sel) != empty_id)
-			{
-				const auto& content = rule->get_property(_content_);
-				if(content.is<std::string>() && content.get<std::string>() == "none") return;
-			}
-
-			out->sources.emplace_back(rule, context_of_rule(*sel));
+			// a rule of ::before that made no box gives the element nothing
+			if(pseudo_element_of(*sel) == empty_id) out->sources.emplace_back(sel->rule_style(), context_of_rule(*sel));
 		};
 
 		size_t old = 0;

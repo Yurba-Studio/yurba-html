@@ -423,7 +423,7 @@ namespace yurba::html
 	}
 
 	// the select_match_* flags of a matching pseudo-element, -1: no match
-	int html_tag::pseudo_element_flags(const css_attribute_selector& attr, const css_element_selector& selector) const
+	int html_tag::pseudo_element_flags(const css_attribute_selector& attr) const
 	{
 		if(attr.name == __webkit_slider_thumb_ || attr.name == __webkit_slider_runnable_track_)
 		{
@@ -479,23 +479,12 @@ namespace yurba::html
 
 			return attr.name == _after_ ? select_match_with_after : select_match_with_before;
 		}
-		else if(attr.name == _after_)
+		else if(attr.name == _after_ || attr.name == _before_)
 		{
-			if(selector.m_attrs.size() == 1 && selector.m_tag == star_id && m_tag != __tag_after_)
-			{
-				return -1;
-			}
+			// theirs would be the bar and its fill
+			if(m_tag == _progress_ || m_tag == _meter_) return -1;
 
-			return select_match_with_after;
-		}
-		else if(attr.name == _before_)
-		{
-			if(selector.m_attrs.size() == 1 && selector.m_tag == star_id && m_tag != __tag_before_)
-			{
-				return -1;
-			}
-
-			return select_match_with_before;
+			return attr.name == _after_ ? select_match_with_after : select_match_with_before;
 		}
 		else if(attr.name == first_letter_name())
 		{
@@ -562,7 +551,7 @@ namespace yurba::html
 
 			case select_pseudo_element:
 			{
-				const int flags = pseudo_element_flags(attr, selector);
+				const int flags = pseudo_element_flags(attr);
 				if(flags < 0) return select_no_match;
 
 				res |= flags;
