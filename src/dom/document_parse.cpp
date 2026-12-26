@@ -1,3 +1,4 @@
+#include <optional>
 #include <set>
 #include "html.h"
 #include "attr_key.h"
@@ -38,6 +39,7 @@
 #include "stylesheet.h"
 #include "types.h"
 #include "document_internal.h"
+#include "fragment_scan.h"
 
 namespace yurba::html
 {
@@ -102,8 +104,147 @@ namespace yurba::html
 		return h.doc;
 	}
 
+	static elements_list build_fragment(document& doc, const fragment_items& parsed)
+	{
+		static const string_map no_attrs;
+
+		const document::ptr self = doc.shared_from_this();
+		elements_list roots;
+		std::vector<element::ptr> open;
+		// by first_attr: an element written as an earlier one is its copy
+		std::vector<const html_tag*> made(parsed.attrs.size());
+		std::string text;
+
+		auto add = [&](const element::ptr& el)
+		{
+			if(open.empty())
+				roots.push_back(el);
+			else
+				open.back()->appendChild(el);
+		};
+
+		auto make = [&](const fragment_item& item)
+		{
+			if(item.attr_count && made[item.first_attr]) return doc.copy_element(*made[item.first_attr]);
+
+			text = item.text_or_tag;
+			if(!item.attr_count) return doc.create_element(text.c_str(), no_attrs);
+
+			string_map attrs;
+			for(uint32_t i = 0; i < item.attr_count; i++)
+			{
+				const fragment_attr& attr = parsed.attrs[item.first_attr + i];
+				attrs.set(attr.name, attr.value);
+			}
+
+			element::ptr el = doc.create_element(text.c_str(), attrs);
+			made[item.first_attr] = el->as_html_tag();
+			return el;
+		};
+
+		for(const fragment_item& item : parsed.items)
+		{
+			switch(item.kind)
+			{
+			case fragment_item::open:
+				open.push_back(make(item));
+				break;
+
+			case fragment_item::close:
+			{
+				const element::ptr el = std::move(open.back());
+				open.pop_back();
+
+				// in a finalized document it gets them when inserted (add_field_texts)
+				if(el->tag() == _input_ && !doc.is_finalized()) doc.add_field_text(el);
+
+				add(el);
+				break;
+			}
+
+			case fragment_item::text:
+			{
+				text = item.text_or_tag;
+				auto el = make_element<el_text>(text, self);
+				el->use_pieces();
+				add(el);
+				break;
+			}
+
+			case fragment_item::comment:
+			{
+				text = item.text_or_tag;
+				auto el = make_element<el_comment>(self);
+				el->set_data(text.c_str());
+				add(el);
+				break;
+			}
+			}
+		}
+
+		return roots;
+	}
+
+	static bool same_tree(const element& a, const element& b)
+	{
+		if(a.tag() != b.tag() || a.id() != b.id() || a.is_text() != b.is_text() || a.is_comment() != b.is_comment()) return false;
+
+		if(a.is_text() || a.is_comment())
+		{
+			std::string a_text;
+			std::string b_text;
+			a.get_text(a_text);
+			b.get_text(b_text);
+			return a_text == b_text;
+		}
+
+		auto same = [](const element::ptr& x, const element::ptr& y)
+		{
+			return same_tree(*x, *y);
+		};
+
+		const string_map& a_attrs = a.attributes();
+		const string_map& b_attrs = b.attributes();
+		return std::equal(a_attrs.begin(), a_attrs.end(), b_attrs.begin(), b_attrs.end()) &&
+		       std::equal(a.children().begin(), a.children().end(), b.children().begin(), b.children().end(), same);
+	}
+
+	// for YURBA_HTML_FRAGMENT_CHECK; fast: null if the markup is not simple
+	static void check_fragment(const elements_list* fast, const elements_list& full, const char* context, std::string_view html)
+	{
+		static FILE* f = fopen(getenv("YURBA_HTML_FRAGMENT_CHECK"), "a");
+		if(!f) return;
+
+		auto same = [](const element::ptr& x, const element::ptr& y)
+		{
+			return same_tree(*x, *y);
+		};
+
+		const bool equal = fast && std::equal(fast->begin(), fast->end(), full.begin(), full.end(), same);
+		std::string shown(html.substr(0, !fast || equal ? 200 : 4000));
+		std::replace(shown.begin(), shown.end(), '\n', ' ');
+
+		fprintf(f, "%s %s %zu: %s\n", !fast ? "full" : equal ? "fast" : "DIFF", context, html.size(), shown.c_str());
+		fflush(f);
+	}
+
 	elements_list document::parse_html_fragment(const char* context, const char* html, size_t size, int ns)
 	{
+		static const bool check = getenv("YURBA_HTML_FRAGMENT_CHECK") != nullptr;
+		std::optional<elements_list> fast;
+
+		if(!ns || ns == LXB_NS_HTML)
+		{
+			fragment_items parsed;
+			if(scan_fragment(context, {html, size}, parsed))
+			{
+				elements_list elements = build_fragment(*this, parsed);
+				if(!check) return elements;
+
+				fast = std::move(elements);
+			}
+		}
+
 		elements_list elements;
 		lxb_html_document_t* fragment = fragment_document();
 		if(!fragment) return elements;
@@ -127,7 +268,9 @@ namespace yurba::html
 		}
 
 		lxb_html_document_clean(fragment);
-		return elements;
+
+		if(check) check_fragment(fast ? &*fast : nullptr, elements, context, {html, size});
+		return fast ? std::move(*fast) : std::move(elements);
 	}
 
 	encoding adjust_meta_encoding(encoding meta_encoding, encoding current_encoding)
@@ -519,7 +662,20 @@ namespace yurba::html
 		for(lxb_dom_attr_t* attr = lxb_dom_element_first_attribute(lxb_dom_interface_element(node)); attr;
 		    attr = lxb_dom_element_next_attribute(attr))
 		{
-			attrs.emplace(lxb::key_of(attr), lxb::attr_value(attr));
+			size_t name_size = 0;
+			size_t value_size = 0;
+			const lxb_char_t* name = lxb_dom_attr_qualified_name(attr, &name_size);
+			const lxb_char_t* text = lxb_dom_attr_value(attr, &value_size);
+
+			std::string key;
+			std::string_view key_text(reinterpret_cast<const char*>(name), name ? name_size : 0);
+			if(attr->node.ns == LXB_NS_XLINK || attr->node.ns == LXB_NS_XML || attr->node.ns == LXB_NS_XMLNS)
+			{
+				key = lxb::key_of(attr);
+				key_text = key;
+			}
+
+			if(!attrs.contains(key_text)) attrs.set(key_text, {reinterpret_cast<const char*>(text), text ? value_size : 0});
 		}
 
 		auto it = attrs.find("data-cfemail");
@@ -900,6 +1056,27 @@ namespace yurba::html
 				newTag->set_tag_id(tag_id);
 			else
 				newTag->set_tagName(tag_name);
+
+			// these follow each attribute, and set_attr puts names in lower case
+			auto has_capitals = [](const string_map::value_type& attribute)
+			{
+				return std::ranges::any_of(attribute.first, [](char c) { return c >= 'A' && c <= 'Z'; });
+			};
+
+			html_tag* tag = newTag->as_html_tag();
+			const bool follows = tag_id == _textarea_ || tag_id == _select_ || tag_id == _option_;
+			const bool as_they_are = tag && !follows && std::none_of(attributes.begin(), attributes.end(), has_capitals);
+
+			if(as_they_are && !attributes.empty())
+			{
+				tag->m_attrs = attributes;
+				tag->m_inline_changed = attributes.contains("style");
+				tag->read_names();
+
+				// a field's value and state come from all of them together
+				if(tag_id == _input_) tag->copy_attributes(*tag);
+				return newTag;
+			}
 
 			for(const auto& attribute : attributes)
 			{

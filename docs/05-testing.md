@@ -31,6 +31,10 @@ It checks:
   `YURBA_HTML_TEST_STALE_STYLES=1`, which drops one restyle on purpose;
 - `codec_test` and `json_test`.
 
+`YURBA_HTML_FRAGMENT_CHECK=<file>` makes every `innerHTML` go through both parsers, the one for simple markup
+(`fragment_scan.cpp`) and lexbor, and adds a line to the file: `fast` (the trees are the same), `full` (the markup is
+lexbor's) or `DIFF`, then the markup.
+
 After a lexbor update also run the html5lib tree-construction tests (WPT
 [`html/syntax/parsing`](https://github.com/web-platform-tests/wpt/tree/master/html/syntax/parsing)).
 

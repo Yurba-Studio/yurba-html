@@ -69,28 +69,7 @@ namespace yurba::html
 
 	bool el_control::disabled() const
 	{
-		if(get_attr("disabled")) return true;
-
-		// a disabled fieldset disables all but its first legend's controls
-		const element* from = this;
-		for(auto el = parent(); el; from = el.get(), el = el->parent())
-		{
-			if(el->tag() != _fieldset_ || !el->get_attr("disabled")) continue;
-
-			const element* legend = nullptr;
-			for(const auto& child : el->children())
-			{
-				if(child->tag() == _legend_)
-				{
-					legend = child.get();
-					break;
-				}
-			}
-
-			if(from != legend) return true;
-		}
-
-		return false;
+		return control_disabled();
 	}
 
 	bool el_control::read_only() const

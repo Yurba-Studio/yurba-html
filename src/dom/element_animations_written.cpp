@@ -5,6 +5,7 @@
 #include "document.h"
 #include "document_container.h"
 #include "css_parser.h"
+#include "style_same.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -648,6 +649,9 @@ namespace yurba::html
 
 	void element_animations::written_transitions_changed(html_tag* el, const props_map* old, double now)
 	{
+		// the declarations it had: nothing to start, and nothing runs
+		if(m_written_transitions.empty() && old && old == el->m_style.shared_props().get()) return;
+
 		const auto& defs = el->css().get_transitions();
 		auto doc = el->get_document();
 
@@ -686,6 +690,13 @@ namespace yurba::html
 
 			// no transition starts or stops: the texts below are most of the cost
 			if(!def && running == m_written_transitions.end()) continue;
+
+			if(old && running == m_written_transitions.end())
+			{
+				auto o = old->find(name);
+				const property_value* value = o != old->end() ? el->underlying_property(name) : nullptr;
+				if(value && same_declared(o->second, *value)) continue;
+			}
 
 			std::string to = underlying_text(el, name);
 			std::string from;

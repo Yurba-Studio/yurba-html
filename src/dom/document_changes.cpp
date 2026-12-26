@@ -27,6 +27,18 @@ namespace yurba::html
 		if(!m_finalized || !m_root || !parent) return;
 		if(m_counter_text) counters_changed();
 
+		// another <legend> can be the first one now, whose fields stay enabled
+		if(parent->tag() == _fieldset_ && parent->get_attr("disabled"))
+		{
+			for(const auto& child : parent->children())
+			{
+				if(child->tag() != _legend_) continue;
+
+				fields_disabled_changed(*this, child);
+				clear_share_sources();
+			}
+		}
+
 		static const bool off = getenv("YURBA_HTML_NO_STRUCTURE") != nullptr;
 		if(off) return;
 

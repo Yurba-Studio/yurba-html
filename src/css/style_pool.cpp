@@ -6,6 +6,22 @@
 
 namespace yurba::html
 {
+	bool same_declared(const property_value& a, const property_value& b)
+	{
+		if(a.index() != b.index()) return false;
+
+		return std::visit(
+			[&b](const auto& x)
+			{
+				using T = std::decay_t<decltype(x)>;
+				if constexpr(std::is_empty_v<T>)
+					return true;
+				else
+					return style_same(x, std::get<T>(b));
+			},
+			a);
+	}
+
 	namespace
 	{
 		uint64_t mix(uint64_t h, uint64_t v)
@@ -15,20 +31,8 @@ namespace yurba::html
 
 		bool same_value(const property_value& a, const property_value& b)
 		{
-			if(a.index() != b.index() || a.m_important != b.m_important || a.m_has_var != b.m_has_var || a.m_order != b.m_order ||
-			   a.m_cascade != b.m_cascade || a.m_revert != b.m_revert || a.m_context != b.m_context)
-				return false;
-
-			return std::visit(
-				[&b](const auto& x)
-				{
-					using T = std::decay_t<decltype(x)>;
-					if constexpr(std::is_empty_v<T>)
-						return true;
-					else
-						return style_same(x, std::get<T>(b));
-				},
-				a);
+			return a.m_important == b.m_important && a.m_has_var == b.m_has_var && a.m_order == b.m_order && a.m_cascade == b.m_cascade &&
+			       a.m_revert == b.m_revert && a.m_context == b.m_context && same_declared(a, b);
 		}
 
 		bool same_map(const props_map& a, const props_map& b)

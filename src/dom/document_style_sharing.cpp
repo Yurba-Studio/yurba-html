@@ -170,17 +170,30 @@ namespace yurba::html
 			return it->second;
 		}
 
-		void collect_selector_attrs(const css_element_selector& c, std::set<std::string>& out)
+		void collect_selector_attrs(const css_element_selector& c, std::set<std::string>& out, std::set<std::string>& values)
 		{
 			for(const auto& a : c.m_attrs)
 			{
-				if(a.type == select_attr) out.insert(_s(a.name));
+				if(a.type == select_attr)
+				{
+					out.insert(_s(a.name));
+					if(a.matcher != attribute_exists) values.insert(_s(a.name));
+				}
+
 				for(const auto& sub : a.selector_list())
 				{
 					for(css_compound_ref s = sub->chain(); s; s = s.left())
-						collect_selector_attrs(s.right(), out);
+						collect_selector_attrs(s.right(), out, values);
 				}
 			}
+		}
+
+		// two new elements that may be rows of one list
+		bool look_alike(const element::ptr& a, const element::ptr& b)
+		{
+			const html_tag* x = a->as_html_tag();
+			const html_tag* y = b->as_html_tag();
+			return x && y && x->tag() == y->tag() && !b->initialized() && std::ranges::equal(x->classes(), y->classes());
 		}
 	} // namespace
 
@@ -206,6 +219,7 @@ namespace yurba::html
 		{
 			m_selector_attrs.clear();
 			m_selector_attrs.insert("");
+			m_value_attrs.clear();
 			m_positional_selectors.clear();
 			m_edge_compounds.clear();
 			m_context_compounds.clear();
@@ -224,7 +238,7 @@ namespace yurba::html
 				bool positional = false;
 				for(css_compound_ref s = sel->chain(); s; s = s.left())
 				{
-					collect_selector_attrs(s.right(), m_selector_attrs);
+					collect_selector_attrs(s.right(), m_selector_attrs, m_value_attrs);
 					if(!positional &&
 					   ((s.has_left() && (s.combinator() == combinator_adjacent_sibling || s.combinator() == combinator_general_sibling)) ||
 					    compound_maybe_positional(s.right())))
@@ -359,6 +373,12 @@ namespace yurba::html
 		return attr_key::encoded(name) || names.contains(name);
 	}
 
+	// Does nothing but a selector or attr() read the attribute's value? That it is there may matter (:link)
+	static bool only_rules_read(std::string_view name)
+	{
+		return name == "href" || name == "title" || name == "for" || name == "target" || name == "rel";
+	}
+
 	// what the subtree's styles depend on besides the ancestors
 	void document::shape_signature(const element::ptr& el, std::string& out) const
 	{
@@ -413,6 +433,8 @@ namespace yurba::html
 			{
 				continue;
 			}
+
+			if(only_rules_read(name) && !m_value_attrs.contains(name) && !m_content_attrs.contains(_id(name))) continue;
 
 			// only emptiness of a field's value matters (:placeholder-shown)
 			if(name == "value" && (tag->tag() == _input_ || tag->tag() == _textarea_) &&
@@ -829,6 +851,74 @@ namespace yurba::html
 		static const bool check = getenv("YURBA_HTML_RESTYLE_CHECK") != nullptr;
 		if(check && taken && !t_checking_styles) t_restyled.push_back(el);
 		return taken;
+	}
+
+	void document::find_new_rows(const element::ptr& el, std::vector<element::ptr>& rows)
+	{
+		static const bool off = getenv("YURBA_HTML_NO_NEW_ROWS") != nullptr;
+		if(off || is_one_of(el->tag(), _svg_, _input_, _select_, _textarea_, _progress_, _meter_)) return;
+
+		constexpr size_t least = 4;
+		const auto& children = el->children();
+
+		// the second, as the first is often a heading of the others
+		element::ptr model;
+		std::vector<element::ptr> alike;
+		if(children.size() >= least)
+		{
+			size_t seen = 0;
+			for(const auto& child : children)
+			{
+				if(child->as_html_tag() && ++seen == 2)
+				{
+					model = child;
+					break;
+				}
+			}
+
+			// a row of text alone costs no more than taking its styles
+			if(model && std::ranges::none_of(model->children(), [](const element::ptr& c) { return c->as_html_tag() != nullptr; }))
+				model.reset();
+		}
+
+		if(model)
+		{
+			for(const auto& child : children)
+			{
+				if(look_alike(model, child)) alike.push_back(child);
+			}
+		}
+
+		// some of the first ones must be the same
+		auto repeats = [&]()
+		{
+			update_share_cache();
+
+			std::set<std::string> shapes;
+			for(size_t i = 0; i < alike.size() && i < 2 * least; i++)
+			{
+				std::string shape;
+				shape_signature(alike[i], shape);
+				if(!shapes.insert(std::move(shape)).second) return true;
+			}
+
+			return false;
+		};
+
+		bool found = alike.size() >= least && repeats();
+		if(found)
+		{
+			share_context context;
+			collect_share_context(el, context);
+			found = !sibling_sensitive(model, context);
+		}
+
+		if(found) rows.insert(rows.end(), alike.begin(), alike.end());
+
+		for(const auto& child : children)
+		{
+			if(child->as_html_tag() && !(found && look_alike(model, child))) find_new_rows(child, rows);
+		}
 	}
 
 	void document::restyle_new_siblings(const std::vector<element::ptr>& roots)

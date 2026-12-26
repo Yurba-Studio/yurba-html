@@ -171,6 +171,7 @@ namespace yurba::html
 			static void restyle_var_user(const std::shared_ptr<element>& el, const std::set<std::string>& names, var_users* restyled);
 			static bool declarations_use_vars(const html_tag* t, const std::set<std::string>& names);
 			std::set<std::string> m_selector_attrs;
+			std::set<std::string> m_value_attrs; // of them, those with a selector that reads the value
 			size_t m_share_cache_key = 0;
 			size_t m_share_base_key = 0; // removals and UA/user sheets need a full scan
 			void update_share_cache();
@@ -216,6 +217,8 @@ namespace yurba::html
 			void add_share_names(const element* e, std::set<string_id>& names) const;
 			bool sibling_sensitive(const std::shared_ptr<element>& root, const share_context& context);
 			void shape_signature(const std::shared_ptr<element>& el, std::string& out) const;
+			// the topmost rows of the same shape in a new subtree, to be styled after what is around them
+			void find_new_rows(const std::shared_ptr<element>& el, std::vector<std::shared_ptr<element>>& rows);
 			bool share_subtree_styles(const std::shared_ptr<element>& src, const std::shared_ptr<element>& dst);
 
 			html::size m_size;
@@ -1314,6 +1317,7 @@ namespace yurba::html
 				if(!replace && m_registered_properties.contains(name)) return false;
 
 				m_registered_properties[name] = prop;
+				clear_style_cache();
 				if(m_property_record) m_property_record->emplace_back(name, prop);
 
 				return true;
@@ -1589,8 +1593,9 @@ namespace yurba::html
 			std::vector<std::shared_ptr<element>> media_elements();
 			// names: what changed, when that is all; null: every rule is matched again
 			void restyle_invalidated(const std::shared_ptr<element>& el, const invalidation_set& set, const name_changes* names = nullptr);
+			// changed: the element whose names they are
 			void restyle_targets(const std::vector<std::shared_ptr<element>>& targets, const element* stop,
-			                     const name_changes* names = nullptr);
+			                     const name_changes* names = nullptr, const element* changed = nullptr);
 			void restyle_container_rules(const std::shared_ptr<element>& container);
 			// A backdrop filter reads surrounding content, so repainting part of its box must repaint all of it.
 			void note_backdrop(const void* key, const position& box_in_draw_coordinates);
@@ -1631,7 +1636,8 @@ namespace yurba::html
 			// Call after the attribute changed. 0: nothing depends on it, 1: el was restyled, 2: its subtree was.
 			int attribute_changed(const std::shared_ptr<element>& el, const std::string& name, const std::string& old_value,
 			                      const std::string& new_value);
-			void restyle_element(const std::shared_ptr<element>& el, const name_changes* names = nullptr);
+			// own: the names are el's
+			void restyle_element(const std::shared_ptr<element>& el, const name_changes* names = nullptr, bool own = true);
 			// html_tag::changed_rules; null without names
 			std::shared_ptr<const matched_rules> rules_after(html_tag* tag, const name_changes* names);
 			const known_restyle* find_known_restyle(const html_tag* tag, const std::shared_ptr<const matched_rules>& rules) const;

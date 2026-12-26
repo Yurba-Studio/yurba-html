@@ -215,6 +215,9 @@ namespace yurba::html
 			out.push_back(std::move(s));
 			if(hidden) return;
 
+			// their content can be made after the restyle
+			if(is_one_of(el->tag(), __tag_before_, __tag_after_)) return;
+
 			for(const auto& child : el->children())
 				read_styles(child, path, out);
 		}
@@ -373,10 +376,10 @@ namespace yurba::html
 
 	namespace
 	{
-		// the same rules give the same style, unless an attribute the element itself reads changed
-		bool nothing_switched(const matched_rules* rules, const name_changes* names)
+		// the same rules give the same style, unless an attribute the element itself reads changed; own: the names are its own
+		bool nothing_switched(const matched_rules* rules, const name_changes* names, bool own)
 		{
-			return rules && rules->same && std::ranges::all_of(*names, own_name);
+			return rules && rules->same && (!own || std::ranges::all_of(*names, own_name));
 		}
 	} // namespace
 
@@ -439,7 +442,7 @@ namespace yurba::html
 		                            tag->m_style.shared_ua_values(), state, tag->m_layout_sig});
 	}
 
-	void document::restyle_element(const element::ptr& el, const name_changes* names)
+	void document::restyle_element(const element::ptr& el, const name_changes* names, bool own)
 	{
 		restyle_reason_scope reason_scope(this, "restyle_element");
 		if(!m_finalized || !el || !m_root) return;
@@ -454,7 +457,7 @@ namespace yurba::html
 		if(defer_hidden(el)) return;
 
 		const auto rules = rules_after(tag, names);
-		if(nothing_switched(rules.get(), names))
+		if(nothing_switched(rules.get(), names, own))
 		{
 			note_styled("element-same-rules", el, false);
 			targets_restyle::note(el);
@@ -670,6 +673,21 @@ namespace yurba::html
 				find_keyed(child, keys, out);
 			}
 		}
+
+		// el and all below it that a rule can match for an element of the tree scope: those of the tree itself, those in a slot
+		// and the ones named by ::part(). False if there are more than most.
+		bool collect_all(const element::ptr& el, int scope, std::vector<element::ptr>& out, size_t most)
+		{
+			if(!el->as_html_tag()) return true;
+
+			if(el->tree_scope() == scope || el->is_slotted() || el->get_attr("part"))
+			{
+				if(out.size() >= most) return false;
+				out.push_back(el);
+			}
+
+			return std::ranges::all_of(el->children(), [&](const element::ptr& child) { return collect_all(child, scope, out, most); });
+		}
 	} // namespace
 
 	void document::restyle_invalidated(const element::ptr& el, const invalidation_set& set, const name_changes* names)
@@ -740,24 +758,32 @@ namespace yurba::html
 
 			if(targets.size() == 1)
 			{
-				restyle_element(targets[0], names);
+				restyle_element(targets[0], names, targets[0] == el);
 			}
 			else if(!targets.empty())
 			{
-				restyle_targets(targets, el->parent_ptr(), names);
+				restyle_targets(targets, el->parent_ptr(), names, el.get());
 			}
 		}
 
 		if((set.siblings || !set.sibling_keys.empty()) && el->parent())
 		{
 			std::vector<element::ptr> targets;
+			std::vector<element::ptr> all;
 			bool after = false;
 			for(const auto& sibling : el->parent()->children())
 			{
 				if(auto tag = after ? sibling->as_html_tag() : nullptr)
 				{
 					if(set.siblings)
-						restyle(sibling);
+					{
+						// the names tell which of them a rule switched for
+						all.clear();
+						if(names && collect_all(sibling, el->tree_scope(), all, 4096))
+							targets.insert(targets.end(), all.begin(), all.end());
+						else
+							restyle(sibling);
+					}
 					else
 					{
 						if(tag->has_selector_key(set.sibling_keys)) targets.push_back(sibling);
@@ -769,15 +795,16 @@ namespace yurba::html
 			}
 
 			if(targets.size() == 1)
-				restyle_element(targets[0], names);
+				restyle_element(targets[0], names, false);
 			else if(!targets.empty())
-				restyle_targets(targets, el->parent_ptr(), names);
+				restyle_targets(targets, el->parent_ptr(), names, el.get());
 		}
 	}
 
 	// restyles many elements in one pass: each target is re-matched, and each subtree recomputed once (a target
 	// under another one is recomputed with it); stop: where the ancestor search for marked targets ends
-	void document::restyle_targets(const std::vector<element::ptr>& all, const element* stop, const name_changes* names)
+	void document::restyle_targets(const std::vector<element::ptr>& all, const element* stop, const name_changes* names,
+	                               const element* changed)
 	{
 		std::vector<element::ptr> targets;
 		std::unordered_map<const element*, std::shared_ptr<const matched_rules>> known;
@@ -786,7 +813,7 @@ namespace yurba::html
 			if(defer_hidden(t)) continue;
 
 			auto rules = rules_after(t->as_html_tag(), names);
-			if(nothing_switched(rules.get(), names))
+			if(nothing_switched(rules.get(), names, t.get() == changed))
 			{
 				targets_restyle::note(t);
 				continue;
@@ -1118,6 +1145,38 @@ namespace yurba::html
 		       m_master_css.dependency(select_attr, name) > 1;
 	}
 
+	namespace
+	{
+		int disabled_changed(document& doc, const element::ptr& el)
+		{
+			int level = 0;
+			for(string_id cls : {_disabled_, _enabled_, _read_only_, _read_write_})
+				level = std::max(level, doc.pseudo_class_changed(el, cls));
+
+			return level;
+		}
+	} // namespace
+
+	int document_detail::fields_disabled_changed(document& doc, const element::ptr& el)
+	{
+		int level = 0;
+		for(const auto& child : el->children())
+		{
+			if(!child->as_html_tag()) continue;
+
+			// one with the attribute stays disabled
+			if(is_one_of(child->tag(), _input_, _button_, _select_, _textarea_, _option_, _optgroup_, _fieldset_) &&
+			   !child->get_attr("disabled"))
+			{
+				level = std::max({level, disabled_changed(doc, child), doc.validity_changed(child)});
+			}
+
+			level = std::max(level, fields_disabled_changed(doc, child));
+		}
+
+		return level;
+	}
+
 	int document::attribute_changed(const element::ptr& el, const std::string& name, const std::string& old_value,
 	                                const std::string& new_value)
 	{
@@ -1224,6 +1283,12 @@ namespace yurba::html
 				m_layout_dirty = true;
 				level = std::max(level, 2);
 			}
+		}
+
+		if(name == "disabled")
+		{
+			level = std::max(level, disabled_changed(*this, el));
+			if(is_one_of(el->tag(), _fieldset_, _select_, _optgroup_)) level = std::max(level, fields_disabled_changed(*this, el));
 		}
 
 		control_attribute_changed(*this, el, name, level);

@@ -308,10 +308,21 @@ namespace yurba::html
 	{
 		if(get_attr("disabled")) return true;
 
+		// these are disabled with their <select>
+		if(m_tag == _optgroup_ || m_tag == _option_)
+		{
+			for(const element* el = parent_ptr(); el; el = el->parent_ptr())
+			{
+				if(m_tag == _option_ && el->tag() == _optgroup_ && el->get_attr("disabled")) return true;
+				if(el->tag() == _select_) return el->as_html_tag()->control_disabled();
+			}
+
+			return false;
+		}
+
 		const element* from = this;
 		for(auto el = parent(); el; from = el.get(), el = el->parent())
 		{
-			if(m_tag == _option_ && el->tag() == _optgroup_ && el->get_attr("disabled")) return true;
 			if(el->tag() != _fieldset_ || !el->get_attr("disabled")) continue;
 
 			const element* legend = nullptr;

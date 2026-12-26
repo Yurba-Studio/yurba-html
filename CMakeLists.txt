@@ -44,6 +44,7 @@ add_library(yurba-html STATIC
     src/dom/document_restyle.cpp
     src/dom/document_layout.cpp
     src/dom/document_parse.cpp
+    src/dom/fragment_scan.cpp
     src/dom/document_changes.cpp
     src/dom/document_counters.cpp
     src/dom/document_focus.cpp

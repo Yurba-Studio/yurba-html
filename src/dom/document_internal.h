@@ -20,12 +20,17 @@ namespace yurba::html
 
 		inline void mark_initialized(const element::ptr& el)
 		{
+			if(keeps_style(el.get())) return;
+
 			el->set_initialized(true);
 			for(const auto& child : el->children())
 			{
 				mark_initialized(child);
 			}
 		}
+
+		// :disabled and what follows from it changed for the fields in el; gives what document::attribute_changed() does
+		int fields_disabled_changed(document& doc, const element::ptr& el);
 
 		inline void add_field_texts(document* doc, const element::ptr& el)
 		{

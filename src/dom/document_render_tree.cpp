@@ -521,6 +521,15 @@ namespace yurba::html
 			find(el);
 		}
 
+		// Nor are rows of the same shape styled with it, but as rows put into it later are: one, whose styles the others take
+		std::vector<element::ptr> rows;
+		if(fresh && !has_shadow_trees())
+		{
+			find_new_rows(el, rows);
+			for(const auto& row : rows)
+				keep.insert(row.get());
+		}
+
 		struct keep_scope
 		{
 				const std::unordered_set<const element*>* saved = t_keep_styles;
@@ -550,6 +559,8 @@ namespace yurba::html
 
 		for(const auto& k : kept)
 			restyle_element(k);
+
+		if(!rows.empty()) restyle_new_siblings(rows);
 
 		if(fresh)
 			m_layout_dirty = true; // caller updates the render tree with children_changed()

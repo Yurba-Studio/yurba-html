@@ -176,6 +176,15 @@ namespace yurba::html
 
 		auto& cache = doc->style_cache();
 		auto it = cache.find(cache_key);
+
+		// an element that declares inherit has an entry for each parent
+		if(it != cache.end() && parent_by_value && !it->second.by_value && it->second.parent != parent_css)
+		{
+			mix((uint64_t) (uintptr_t) parent_css.get());
+			cache_key = h;
+			it = cache.find(cache_key);
+		}
+
 		if(it == cache.end() && near_ok)
 		{
 			auto nt = cache.find(near_key);

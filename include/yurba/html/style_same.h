@@ -33,6 +33,11 @@
 
 namespace yurba::html
 {
+	struct property_value;
+
+	// the declared values alone, not where they come from
+	bool same_declared(const property_value& a, const property_value& b);
+
 	template<class T>
 	std::enable_if_t<std::is_arithmetic_v<T> || std::is_enum_v<T>, bool> style_same(T a, T b)
 	{

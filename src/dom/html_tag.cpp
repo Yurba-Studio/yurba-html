@@ -292,32 +292,7 @@ namespace yurba::html
 				attr_generations[0].fetch_add(1, std::memory_order_relaxed);
 			}
 
-			if(name == "class")
-			{
-				std::string val = _val;
-				if(get_document()->mode() == quirks_mode)
-				{
-					lcase(val);
-				}
-
-				m_classes.clear();
-				for(size_t at = val.find_first_not_of(whitespace); at != std::string::npos;)
-				{
-					const size_t end = val.find_first_of(whitespace, at);
-					m_classes.push_back(_id(val.substr(at, end - at)));
-					at = end == std::string::npos ? end : val.find_first_not_of(whitespace, end);
-				}
-			}
-			else if(name == "id")
-			{
-				std::string val = _val;
-				if(get_document()->mode() == quirks_mode)
-				{
-					lcase(val);
-				}
-
-				m_id = _id(val);
-			}
+			if(name == "class" || name == "id") read_names();
 		}
 	}
 
@@ -348,9 +323,32 @@ namespace yurba::html
 
 	void html_tag::read_names()
 	{
-		for(const char* name : {"class", "id"})
+		const auto classes = m_attrs.find("class");
+		const auto id = m_attrs.find("id");
+		if(classes == m_attrs.end() && id == m_attrs.end()) return;
+
+		const bool quirks = get_document()->mode() == quirks_mode;
+		std::string text;
+		if(classes != m_attrs.end())
 		{
-			if(const auto it = m_attrs.find(name); it != m_attrs.end()) html_tag::set_attr(name, std::string(it->second).c_str());
+			text = classes->second;
+			if(quirks) lcase(text);
+
+			m_classes.clear();
+			for(size_t at = text.find_first_not_of(whitespace); at != std::string::npos;)
+			{
+				const size_t end = text.find_first_of(whitespace, at);
+				m_classes.push_back(_id(text.substr(at, end - at)));
+				at = end == std::string::npos ? end : text.find_first_not_of(whitespace, end);
+			}
+		}
+
+		if(id != m_attrs.end())
+		{
+			text = id->second;
+			if(quirks) lcase(text);
+
+			m_id = _id(text);
 		}
 	}
 

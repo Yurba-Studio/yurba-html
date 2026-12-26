@@ -423,7 +423,8 @@ namespace yurba::html
 	// a node moved within the same task keeps its sheet
 	void document::check_sheets()
 	{
-		clear_style_cache();
+		// kept from layout to layout while a script runs
+		if(m_check_sheets || m_style_cache.size() > 4096) clear_style_cache();
 		if(!m_check_sheets) return;
 
 		m_check_sheets = false;
