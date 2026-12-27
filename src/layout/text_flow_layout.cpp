@@ -135,8 +135,9 @@ namespace yurba::html
 		if(!too_wide(t.width)) return true;
 		if(newline || piece.word_back != 0) return false;
 
+		const auto& css = flow.texts[t.source].el->css();
 		// glued to all before it, it overflows unless it may break anywhere
-		return flow.texts[t.source].el->css().get_overflow_wrap() == overflow_wrap_normal && last_opportunity(i, i) == text_flow::none;
+		return css.get_overflow_wrap() == overflow_wrap_normal && last_opportunity(i, i) == text_flow::none;
 	}
 
 	// the token the next line starts with when i doesn't fit

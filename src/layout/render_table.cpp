@@ -339,8 +339,6 @@ yurba::html::pixel_t yurba::html::render_item_table::place_top_captions(const co
 	{
 		for(int row = 0; row < m_grid->rows_count(); row++)
 		{
-			m_grid->row(row).el_row->pos().y += top_captions;
-
 			for(int col = 0; col < m_grid->cols_count(); col++)
 			{
 				table_cell* cell = m_grid->cell(col, row);

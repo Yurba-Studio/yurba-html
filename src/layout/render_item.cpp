@@ -135,10 +135,15 @@ yurba::html::rendered_width yurba::html::render_item::render(pixel_t x, pixel_t 
 
 	if(s_size_only) note_moved();
 
+	const pixel_t outline_base =
+		containing_block_size.percent_base >= 0_px ? containing_block_size.percent_base : static_cast<pixel_t>(containing_block_size.width);
+
+	// the constructor had no parent to tell the box from the root, which has no scrollbars of its own
+	if(css().overflow_y() == overflow_auto && cold_or_empty().layout.generation < 0) calc_outlines(outline_base);
+
 	if(fx().m_sb_v_auto && fx().m_sb_pass == 0) start_scrollbar(containing_block_size);
 
-	calc_outlines(containing_block_size.percent_base >= 0_px ? containing_block_size.percent_base
-	                                                         : static_cast<pixel_t>(containing_block_size.width));
+	calc_outlines(outline_base);
 
 	m_pos.clear();
 	m_pos.move_to(x, y);
@@ -668,8 +673,8 @@ bool yurba::html::render_item::same_layout_height(const layout_cache& c, const c
 
 bool yurba::html::render_item::relative_heights_inside()
 {
-	const unsigned pass = src_el()->get_document()->layout_pass();
-	if(m_cold && m_cold->heights_pass == pass) return m_cold->relative_heights;
+	const int generation = src_el()->get_document()->layout_generation();
+	if(m_cold && m_cold->heights_generation == generation) return m_cold->relative_heights;
 
 	// flex: 1 is a basis of 0% too: the content's height in a column of an auto height, nothing in one of a given height
 	const bool column = is_one_of(css().get_display(), display_flex, display_inline_flex) &&
@@ -693,7 +698,7 @@ bool yurba::html::render_item::relative_heights_inside()
 	// a box without layouts of its own keeps no answer
 	if(m_cold)
 	{
-		m_cold->heights_pass = pass;
+		m_cold->heights_generation = generation;
 		m_cold->relative_heights = ret;
 	}
 
@@ -1033,7 +1038,7 @@ yurba::html::pixel_t yurba::html::render_item::left_overflow() const
 	for(const auto& el : m_children)
 	{
 		const auto& c = el->src_el()->css();
-		if(c.get_display() == display_none || c.get_position() == element_position_fixed) continue;
+		if(c.get_display() == display_none || c.get_position() == element_position_fixed || escaped(el.get())) continue;
 
 		min_left = std::min(min_left, el->left() + el->get_margins().left);
 	}

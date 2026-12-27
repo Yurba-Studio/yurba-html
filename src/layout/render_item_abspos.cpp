@@ -857,7 +857,8 @@ namespace yurba::html
 			el->m_pos.y -= off_y;
 			for(auto p = el->parent(); p && p.get() != &owner; p = p->parent())
 			{
-				if(!p->fx().m_scroll_view) continue;
+				// a new box gets its scroll view after this
+				if(!p->fx().m_scroll_view && !is_one_of(p->css().get_overflow(), overflow_scroll, overflow_auto, overflow_hidden)) continue;
 
 				el->m_pos.x += p->get_scroll_left();
 				el->m_pos.y += p->get_scroll_top();

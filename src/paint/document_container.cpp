@@ -113,10 +113,7 @@ void yurba::html::document_container::text_pieces(const std::string& text, const
 			size_t len;
 	};
 
-	std::vector<cp_t> cps;
-	cps.reserve(text.size());
-
-	for(size_t i = 0; i < text.size();)
+	auto decode = [&](size_t i)
 	{
 		unsigned char b = static_cast<unsigned char>(text[i]);
 		size_t len = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
@@ -130,17 +127,11 @@ void yurba::html::document_container::text_pieces(const std::string& text, const
 		for(size_t k = 1; k < len; k++)
 			c = (c << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3F);
 
-		cps.push_back({c, i, len});
-		i += len;
-	}
+		return cp_t{c, i, len};
+	};
 
 	// like split_text, a word ends before and after an ideographic character
 	size_t word = std::string::npos;
-
-	auto end_of = [&](size_t i)
-	{
-		return i < cps.size() ? cps[i].pos : text.size();
-	};
 
 	auto flush = [&](size_t at)
 	{
@@ -148,40 +139,58 @@ void yurba::html::document_container::text_pieces(const std::string& text, const
 		word = std::string::npos;
 	};
 
-	for(size_t i = 0; i < cps.size(); i++)
+	size_t i = 0;
+
+	// a joined emoji continues after the joiner
+	auto skip_joined = [&]
 	{
-		char32_t c = cps[i].c;
-		if(is_space(c))
-		{
-			flush(cps[i].pos);
-			on_piece(cps[i].pos, cps[i].pos + cps[i].len, true);
-		}
-		else if(word != std::string::npos && extends_previous(c))
-		{
-			if(c == 0x200D && i + 1 < cps.size() && cps[i + 1].c > ' ') i++;
-		}
-		else if(is_ideographic(c))
-		{
-			flush(cps[i].pos);
+		if(i >= text.size()) return;
 
-			size_t start = cps[i].pos;
+		const cp_t next = decode(i);
+		if(next.c > ' ') i += next.len;
+	};
 
-			while(i + 1 < cps.size())
+	while(i < text.size())
+	{
+		// characters below U+0800 only make words, a byte at a time
+		const unsigned char b = static_cast<unsigned char>(text[i]);
+		if((b > ' ' && b < 0xC0) || (b >= 0xC2 && b < 0xE0))
+		{
+			if(word == std::string::npos) word = i;
+			i++;
+			continue;
+		}
+
+		const cp_t cp = decode(i);
+		i += cp.len;
+
+		if(is_space(cp.c))
+		{
+			flush(cp.pos);
+			on_piece(cp.pos, i, true);
+		}
+		else if(word != std::string::npos && extends_previous(cp.c))
+		{
+			if(cp.c == 0x200D) skip_joined();
+		}
+		else if(is_ideographic(cp.c))
+		{
+			flush(cp.pos);
+
+			while(i < text.size())
 			{
-				char32_t next = cps[i + 1].c;
-				if(!extends_ideographic(next)) break;
+				const cp_t next = decode(i);
+				if(!extends_ideographic(next.c)) break;
 
-				i++;
-
-				// a joined emoji continues after the joiner
-				if(next == 0x200D && i + 1 < cps.size() && cps[i + 1].c > ' ') i++;
+				i += next.len;
+				if(next.c == 0x200D) skip_joined();
 			}
 
-			on_piece(start, end_of(i + 1), false);
+			on_piece(cp.pos, i, false);
 		}
 		else if(word == std::string::npos)
 		{
-			word = cps[i].pos;
+			word = cp.pos;
 		}
 	}
 

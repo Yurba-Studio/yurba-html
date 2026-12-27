@@ -13,6 +13,24 @@ namespace yurba::html
 				size_t len;
 		};
 
+		template<class F>
+		void each_code_point(const std::string& s, F&& found)
+		{
+			for(size_t i = 0; i < s.size();)
+			{
+				unsigned char b = static_cast<unsigned char>(s[i]);
+				size_t len = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
+				if(i + len > s.size()) len = 1;
+
+				char32_t c = len == 1 ? b : len == 2 ? (b & 0x1F) : len == 3 ? (b & 0x0F) : (b & 0x07);
+				for(size_t k = 1; k < len; k++)
+					c = (c << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+
+				found(code_point{c, i, len});
+				i += len;
+			}
+		}
+
 		std::vector<code_point> decode_utf8(const std::string& s);
 
 		// combining marks and joiners: no break before them

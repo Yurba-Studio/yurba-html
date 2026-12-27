@@ -137,6 +137,7 @@ add_library(yurba-html STATIC
     src/layout/text_flow.cpp
     src/layout/text_flow_layout.cpp
     src/layout/text_check.cpp
+    src/layout/layout_check.cpp
     src/layout/render_item.cpp
     src/layout/render_item_scroll.cpp
     src/layout/render_item_positioned.cpp

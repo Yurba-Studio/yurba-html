@@ -10,6 +10,7 @@
 #include "stylesheet.h"
 #include "types.h"
 #include "document_internal.h"
+#include "layout_check.h"
 #include "painted_renders.h"
 
 namespace yurba::html
@@ -653,6 +654,16 @@ namespace yurba::html
 			m_sb_shown.clear();
 			ret = render_pass(max_width, render_all);
 			m_sb_shown.clear();
+		}
+
+		// a box placed against an anchor depends on the pass before
+		if(rt == render_all && layout_check::on() && m_anchored.empty())
+		{
+			const auto kept = layout_check::take(m_root_render);
+			invalidate_layout();
+			ret = render_pass(max_width, render_all);
+			m_sb_shown.clear();
+			layout_check::compare(kept, layout_check::take(m_root_render));
 		}
 
 		if(anchor)

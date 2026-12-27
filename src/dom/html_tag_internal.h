@@ -9,8 +9,28 @@ namespace yurba::html
 	// the name is a class, an id or the attribute of one: nothing of an element but its rules reads it
 	bool own_name(const std::pair<attr_select_type, string_id>& name);
 
+	// the style compute_styles() makes for the element, before a transition writes to it (document::keep_known_restyle)
+	struct made_style
+	{
+			const html_tag* el = nullptr;
+			std::shared_ptr<css_properties> style;
+	};
+
+	inline thread_local made_style t_made_style;
+
 	namespace html_tag_detail
 	{
+		// what the boxes of a text are made by: which spaces get one (el_text::is_white_space) and where words are cut
+		inline uint32_t text_boxes_key(const css_properties& c)
+		{
+			const white_space ws = c.get_white_space();
+			const bool keeps_spaces = !is_one_of(ws, white_space_normal, white_space_nowrap, white_space_pre_line);
+			const bool wraps = ws != white_space_nowrap && ws != white_space_pre;
+
+			return (keeps_spaces ? 1u : 0u) | (wraps ? 2u : 0u) | static_cast<uint32_t>(c.get_word_break()) << 8 |
+			       static_cast<uint32_t>(c.get_line_break()) << 16 | static_cast<uint32_t>(c.get_hyphens()) << 24;
+		}
+
 		// The scratch heap for an element's cascade (html_tag::add_style). YURBA_HTML_NO_SCRATCH_CASCADE=1 turns it off.
 		struct cascade_scratch
 		{

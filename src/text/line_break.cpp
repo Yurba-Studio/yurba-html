@@ -3,6 +3,7 @@
 #include "line_break_tables.h"
 #include "css_values.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -12,7 +13,7 @@ namespace yurba::html
 {
 	namespace
 	{
-		uint16_t lb_value(char32_t c)
+		uint16_t lb_range_value(char32_t c)
 		{
 			size_t lo = 0;
 			size_t hi = sizeof(lb_ranges) / sizeof(lb_ranges[0]);
@@ -26,6 +27,20 @@ namespace yurba::html
 			}
 
 			return lo < sizeof(lb_ranges) / sizeof(lb_ranges[0]) ? lb_ranges[lo].value : 0;
+		}
+
+		// the alphabets and the punctuation most texts are in
+		uint16_t lb_value(char32_t c)
+		{
+			static const auto common = []
+			{
+				std::array<uint16_t, 0x2100> values{};
+				for(char32_t i = 0; i < values.size(); i++)
+					values[i] = lb_range_value(i);
+				return values;
+			}();
+
+			return c < common.size() ? common[c] : lb_range_value(c);
 		}
 
 		constexpr uint16_t f_east_asian = 0x40;
@@ -62,6 +77,11 @@ namespace yurba::html
 			return c > 0x20 && c < 0x7F;
 		}
 
+		bool ascii_alnum(char32_t c)
+		{
+			return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+		}
+
 		// Chrome does not apply UAX #14 between two visible ASCII characters: it has a table of its own, read off it here
 		// for every pair. "and/or" and "a!b" don't break, "-x" does after its hyphen, "ab-12" does but "-12" doesn't.
 		bool ascii_break(char32_t before, char32_t a, char32_t b)
@@ -70,20 +90,35 @@ namespace yurba::html
 			{
 				return strchr(list, (int) c) != nullptr;
 			};
-			auto alnum = [](char32_t c)
-			{
-				return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-			};
 
 			if(a == '-')
 			{
 				// a minus sign stays with its number
-				if(b >= '0' && b <= '9') return alnum(before);
+				if(b >= '0' && b <= '9') return ascii_alnum(before);
 				return !one_of(b, "!$),./:;?]}");
 			}
 
 			if(a == '?') return !one_of(b, "!\"'),./:;?]}");
-			return one_of(b, "(<[{") && !alnum(a) && !one_of(a, "$'(/<@^_`[{");
+			return one_of(b, "(<[{") && !ascii_alnum(a) && !one_of(a, "$'(/<@^_`[{");
+		}
+
+		// The same for word-break: break-all, read off Chrome too: a letter and a digit break from all but closing punctuation.
+		bool ascii_break_all(char32_t a, char32_t b)
+		{
+			auto one_of = [](char32_t c, const char* list)
+			{
+				return strchr(list, (int) c) != nullptr;
+			};
+
+			if(a == '-') return !one_of(b, "!$),./:;?]}");
+			if(one_of(a, "'([{")) return false;
+			if(a == '$') return b == '%';
+			if(a == '"') return one_of(b, "(<[{");
+			if(a == '\\') return one_of(b, "%(<[{");
+
+			if(one_of(b, "!\"'),./:;?]}")) return false;
+			if(b == '%') return one_of(a, "!%?");
+			return !one_of(a, ",.:;") || !one_of(b, "$\\");
 		}
 
 		// Mn and Mc of class SA, which become CM; the table has no general category, so they go by range
@@ -104,13 +139,15 @@ namespace yurba::html
 		{
 			public:
 				line_breaker(const std::u32string& t, const line_break_options& o)
-					: text(t), opt(o), n(t.size()), cls(n), flags(n), eff(n), base(n), attached(n, false)
+					: text(t), opt(o), n(t.size()), cls(n), flags(n), letter(n), eff(n), base(n), attached(n, false)
 				{
 				}
 
 				void classify();
 				void attach_marks();
 				uint8_t break_before(size_t i) const;
+				// true when no rule but LB7, LB18, LB23, LB25 and LB28 can apply: result has the break before i
+				bool plain_break(size_t i, uint8_t& result) const;
 
 			private:
 				// the characters around a possible break; a and the rest are units: a character with the marks on it
@@ -133,6 +170,8 @@ namespace yurba::html
 				const size_t n;
 				std::vector<uint8_t> cls;
 				std::vector<uint16_t> flags;
+				// letters and digits no tailoring breaks at
+				std::vector<uint8_t> letter;
 
 				// LB9, LB10: base[i] is the unit whose class (eff) and flags count for i
 				std::vector<uint8_t> eff;
@@ -173,6 +212,7 @@ namespace yurba::html
 		void line_breaker::classify()
 		{
 			const bool strict = opt.css && opt.line_break == line_break_strict;
+			const bool plain = opt.css && opt.line_break != line_break_anywhere;
 
 			for(size_t i = 0; i < n; i++)
 			{
@@ -210,6 +250,7 @@ namespace yurba::html
 				}
 
 				cls[i] = (uint8_t) c;
+				letter[i] = plain && (c == lb_AL || c == lb_HL || c == lb_NU) && (text[i] >= 0x80 || ascii_alnum(text[i]));
 			}
 		}
 
@@ -230,6 +271,22 @@ namespace yurba::html
 					eff[i] = (uint8_t) ((c == lb_CM || c == lb_ZWJ) ? lb_AL : c);
 				}
 			}
+		}
+
+		bool line_breaker::plain_break(size_t i, uint8_t& result) const
+		{
+			if(letter[i - 1])
+			{
+				if(!letter[i] && cls[i] != lb_SP) return false;
+
+				result = lb_no_break;
+				return true;
+			}
+
+			if(cls[i - 1] != lb_SP || !letter[i] || i < 2 || !letter[i - 2]) return false;
+
+			result = lb_allowed;
+			return true;
 		}
 
 		uint8_t line_breaker::break_before(size_t i) const
@@ -285,12 +342,22 @@ namespace yurba::html
 
 			if(opt.css && ascii_visible(text[i - 1]) && ascii_visible(cb))
 			{
-				if(ascii_break(i > 1 ? text[i - 2] : 0, text[i - 1], cb))
-				{
-					return lb_allowed;
-				}
+				const bool breaks = opt.word_break == word_break_break_all ? ascii_break_all(text[i - 1], cb)
+				                                                           : ascii_break(i > 1 ? text[i - 2] : 0, text[i - 1], cb);
+				return breaks ? lb_allowed : lb_no_break;
+			}
 
-				if(opt.word_break != word_break_break_all) return lb_no_break;
+			if(opt.css && opt.word_break == word_break_break_all)
+			{
+				// class ID by now, but they break at a few signs as letters, not as ideographs
+				auto letter = [&](long j)
+				{
+					return any_of(flags[j] & 0x3F, {lb_AL, lb_AI, lb_HL, lb_NU, lb_SA});
+				};
+
+				if(letter(a) && (cb == '-' || cb == '|')) return lb_allowed;
+				if(letter((long) i) && ca == '+') return lb_allowed;
+				if(letter((long) i) && ca == '-') return lb_no_break;
 			}
 
 			if(int r = tailored(p); r != undecided) return (uint8_t) r;
@@ -557,7 +624,9 @@ namespace yurba::html
 		breaker.attach_marks();
 
 		for(size_t i = 1; i < n; i++)
-			out[i] = breaker.break_before(i);
+		{
+			if(!breaker.plain_break(i, out[i])) out[i] = breaker.break_before(i);
+		}
 	}
 
 	int line_break_test(const char* path)

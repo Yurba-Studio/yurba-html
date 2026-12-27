@@ -64,6 +64,22 @@ namespace yurba::html
 		m_source_version++;
 	}
 
+	static bool holds_html(const element& from)
+	{
+		static const string_id names[] = {_id("foreignobject"), _id("foreignObject")};
+		return std::ranges::any_of(from.children(),
+		                           [](const element::ptr& child)
+		                           {
+									   if(child->is_text() || child->is_comment()) return false;
+									   return child->tag() == names[0] || child->tag() == names[1] || holds_html(*child);
+								   });
+	}
+
+	bool el_svg::has_html() const
+	{
+		return !m_foreign.empty() || holds_html(*this);
+	}
+
 	bool el_svg::is_replaced() const
 	{
 		return true;
@@ -72,7 +88,7 @@ namespace yurba::html
 	void el_svg::compute_styles(bool recursive)
 	{
 		html_tag::compute_styles(recursive);
-		if(recursive) refresh_source();
+		if(recursive && !m_waiting) refresh_source();
 	}
 
 	bool el_svg::refresh_source()
@@ -105,6 +121,7 @@ namespace yurba::html
 	void el_svg::descendant_styles_changed(const std::function<void(const position&)>& redraw_box)
 	{
 		m_restyled = false;
+		if(m_waiting) return;
 
 		// the HTML of a foreignObject is drawn with the SVG, not as boxes of the page
 		if(!refresh_source() && m_foreign.empty()) return;
@@ -118,6 +135,7 @@ namespace yurba::html
 	void el_svg::update_source()
 	{
 		m_source_dirty = false;
+		m_waiting = false;
 
 		std::string root_attrs;
 		std::string content;

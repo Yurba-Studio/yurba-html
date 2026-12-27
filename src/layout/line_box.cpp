@@ -379,10 +379,9 @@ bool yurba::html::line_box::can_hold(const std::unique_ptr<line_box_item>& item,
 				return false;
 
 			// a word glued to all before it overflows, unless overflow-wrap may break it anywhere; so does the first
-			// part of a word with breaks inside ("/b-" after "a"), but not one that only word-break splits up
+			// part of a word with breaks inside ("/b-" after "a")
 			auto* frag = item->get_el()->text_fragment();
-			const bool first = !frag || (frag->m_frag_begin == (frag->has_piece() ? frag->m_piece_begin : 0) &&
-			                             item->get_el()->css().get_word_break() != word_break_break_all);
+			const bool first = !frag || frag->m_frag_begin == (frag->has_piece() ? frag->m_piece_begin : 0);
 			auto* text = is_word(item) && first ? dynamic_cast<el_text*>(item->get_el()->src_el().get()) : nullptr;
 
 			return text && !text->wraps_anywhere(item->get_el().get()) && !has_break_before(item->get_el());

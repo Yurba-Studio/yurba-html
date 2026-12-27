@@ -3,9 +3,6 @@
 #include "render_item.h"
 #include <algorithm>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <mutex>
 #include <optional>
 
@@ -114,6 +111,8 @@ namespace yurba::html
 			bool borrowed = false;         // building definitions of another SVG
 			std::vector<std::string> refs; // href="#id" and url(#id) of what was built
 			std::vector<std::pair<size_t, yurba::svg::Element>> built;
+			bool transform_box = false; // something built has a transform that depends on its own box
+			bool markers = false;       // or markers
 
 			void skip(const element::ptr& el) { number_svg(el, next, nullptr, nullptr); }
 
@@ -140,11 +139,15 @@ namespace yurba::html
 			void set_attributes(const element::ptr& el, yurba::svg::Element& made)
 			{
 				const std::string css = svg_css_declarations(el);
+				transform_box |= css.contains("-yurba-transform-box");
+				markers |= css.contains("marker");
+
 				std::string name_buf;
 				for(const auto& attr : el->attributes())
 				{
 					const std::string& name = svg_attribute_name(attr.first, name_buf);
 					if(name.empty() || name == "style") continue;
+					markers |= name.starts_with("marker");
 
 					std::string resolved;
 					const std::string* value = &attr.second;
@@ -270,24 +273,61 @@ namespace yurba::html
 			{
 			}
 
-			void write(float paint_box[4], float fill_box[4], float to[6]) const
+			explicit shape_values(const yurba::svg::Matrix& to_root) : matrix(to_root) {}
+
+			void write(float to[14]) const
 			{
 				const float all[] = {paint.x, paint.y,  paint.w,  paint.h,  fill.x,   fill.y,   fill.w,
 				                     fill.h,  matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f};
-				std::copy_n(all, 4, paint_box);
-				std::copy_n(all + 4, 4, fill_box);
-				std::copy_n(all + 8, 6, to);
+				std::copy_n(all, 14, to);
 			}
 	};
 
-	// The shape in a document with nothing but it and the groups around it: what else is in the SVG has no part in where
-	// it is. Nothing if something has, a style sheet or an element it refers to, or if it is most of the SVG.
-	static std::optional<shape_values> shape_alone(el_svg& svg, const element::ptr& el, size_t most, pixel_t width, pixel_t height)
+	// The sheet's rules match a shape with only the groups around it as they do in the whole SVG
+	static bool sheet_fits_alone(std::string_view text)
 	{
-		size_t count = 0;
-		number_svg(el, count, nullptr, nullptr);
-		if(count > most) return std::nullopt;
+		int depth = 0;
+		for(const char c : text)
+		{
+			if(c == '@') return false;
+			if(c == '{') depth++;
+			if(c == '}') depth--;
+			if(depth == 0 && (c == '+' || c == '~' || c == ':')) return false;
+		}
+		return true;
+	}
 
+	static bool add_sheets(const element& from, yurba::svg::Element& root)
+	{
+		for(const auto& child : from.children())
+		{
+			if(child->is_text() || child->is_comment()) continue;
+
+			if(child->tag() != _style_)
+			{
+				if(!add_sheets(*child, root)) return false;
+				continue;
+			}
+
+			std::string text;
+			child->get_text(text);
+			if(!sheet_fits_alone(text)) return false;
+
+			root.appendChild("style").appendText(text);
+		}
+		return true;
+	}
+
+	static bool has_markers(const el_svg& svg)
+	{
+		return svg.css().get_svg_paint().contains("marker") ||
+		       std::ranges::any_of(svg.attributes(), [](const auto& attr) { return std::string_view(attr.first).starts_with("marker"); });
+	}
+
+	// The shape in a document with nothing but it and the groups around it: what else is in the SVG has no part in where
+	// it is. Nothing if something has: an element it refers to, a group's own box, a rule that looks at its siblings.
+	static std::optional<shape_values> shape_alone(el_svg& svg, const element::ptr& el, bool matrix_only, pixel_t width, pixel_t height)
+	{
 		std::vector<element::ptr> groups;
 		for(element::ptr e = el->parent(); e.get() != &svg; e = e->parent())
 		{
@@ -301,19 +341,34 @@ namespace yurba::html
 		auto doc = yurba::svg::Document::create();
 		yurba::svg::Element at = doc->documentElement();
 		set_root_attributes(svg, at, width, height, svg.css().get_color(), svg.css().get_svg_paint());
+		if(!add_sheets(svg, at)) return std::nullopt;
 
 		svg_builder b;
 		b.hi = SIZE_MAX;
+		b.markers = has_markers(svg);
 		for(auto e = groups.rbegin(); e != groups.rend(); ++e)
 		{
 			at = at.appendChild(el_svg::svg_name((*e)->get_tagName()));
 			if(at.isNull()) return std::nullopt;
 			b.set_attributes(*e, at);
 		}
+		if(b.transform_box) return std::nullopt;
+
+		if(matrix_only)
+		{
+			at = at.appendChild(el_svg::svg_name(el->get_tagName()));
+			if(at.isNull() || lowcase(el->get_tagName()) == "use") return std::nullopt;
+
+			b.set_attributes(el, at);
+			if(b.transform_box) return std::nullopt;
+
+			doc->finishBuild();
+			return shape_values(at.getGlobalMatrix());
+		}
 
 		b.refs.clear();
 		b.add(el, at, false);
-		if(b.built.empty() || !b.refs.empty()) return std::nullopt;
+		if(b.built.empty() || !b.refs.empty() || b.markers) return std::nullopt;
 
 		doc->finishBuild();
 		return shape_values(b.built.front().second);
@@ -381,6 +436,8 @@ namespace yurba::html
 		made->color = color;
 		made->paint = paint;
 		made->definitions = definitions;
+		made->root = m_root_attrs;
+		const bool same_root = m_pictures && m_pictures->root == m_root_attrs; // its viewBox is in every slice
 
 		size_t next = 0;
 		for(const auto& child : m_children)
@@ -416,7 +473,7 @@ namespace yurba::html
 
 		for(auto& s : made->slices)
 		{
-			if(same_frame)
+			if(same_frame && same_root)
 			{
 				auto kept = std::find_if(m_pictures->slices.begin(), m_pictures->slices.end(),
 				                         [&](const slice& o) { return o.picture && o.lo == s.lo && o.hi == s.hi && o.key == s.key; });
@@ -554,26 +611,38 @@ namespace yurba::html
 		return self;
 	}
 
-	bool el_svg::shape_geometry(const element::ptr& el, float paint_box[4], float fill_box[4], float matrix[6])
+	bool el_svg::quick_geometry(const element::ptr& el, bool matrix_only, float values[14])
+	{
+		auto ri = get_render_item();
+		if(!ri || !el || (!m_pictures_stale && !m_waiting)) return false;
+
+		const pixel_t width = image_side(ri->pos().width);
+		const pixel_t height = image_side(ri->pos().height);
+		if(width <= 0_px || height <= 0_px) return false;
+
+		if(!matrix_only)
+		{
+			// most of the SVG, or many of its shapes: its pictures cost no more
+			size_t count = 0;
+			number_svg(el, count, nullptr, nullptr);
+			if(count > m_element_count / 4 || m_shapes_alone >= 4) return false;
+		}
+
+		const auto alone = shape_alone(*this, el, matrix_only, width, height);
+		if(!alone) return false;
+
+		if(!matrix_only) m_shapes_alone++;
+		alone->write(values);
+		return true;
+	}
+
+	bool el_svg::shape_geometry(const element::ptr& el, float values[14])
 	{
 		auto ri = get_render_item();
 		if(!ri || !el) return false;
 
-		static const bool check = std::getenv("YURBA_HTML_SVG_CHECK") != nullptr;
 		const pixel_t width = image_side(ri->pos().width);
 		const pixel_t height = image_side(ri->pos().height);
-
-		std::optional<shape_values> alone;
-		if(m_pictures_stale && m_shapes_alone < 4 && width > 0_px && height > 0_px && !m_content.contains("<style"))
-		{
-			alone = shape_alone(*this, el, m_element_count / 4, width, height);
-			if(alone) m_shapes_alone++;
-			if(alone && !check)
-			{
-				alone->write(paint_box, fill_box, matrix);
-				return true;
-			}
-		}
 
 		pictures* pics = get_pictures(width, height);
 		if(!pics) return false;
@@ -604,27 +673,7 @@ namespace yurba::html
 		if(!found) return false;
 
 		std::lock_guard<std::mutex> guard(*found->picture->lock);
-		shape_values(shape).write(paint_box, fill_box, matrix);
-
-		if(alone)
-		{
-			float p[4];
-			float f[4];
-			float m[6];
-			alone->write(p, f, m);
-			const bool same =
-				!std::memcmp(p, paint_box, sizeof(p)) && !std::memcmp(f, fill_box, sizeof(f)) && !std::memcmp(m, matrix, sizeof(m));
-			std::fprintf(stderr, "svg check: %s %s\n", el->get_tagName(), same ? "same" : "DIFFERENT");
-			if(!same)
-			{
-				std::fprintf(stderr, "  alone %g %g %g %g, %g %g %g %g, %g %g %g %g %g %g\n", p[0], p[1], p[2], p[3], f[0], f[1], f[2],
-				             f[3], m[0], m[1], m[2], m[3], m[4], m[5]);
-				std::fprintf(stderr, "  whole %g %g %g %g, %g %g %g %g, %g %g %g %g %g %g\n", paint_box[0], paint_box[1], paint_box[2],
-				             paint_box[3], fill_box[0], fill_box[1], fill_box[2], fill_box[3], matrix[0], matrix[1], matrix[2], matrix[3],
-				             matrix[4], matrix[5]);
-			}
-		}
-
+		shape_values(shape).write(values);
 		return true;
 	}
 } // namespace yurba::html

@@ -1640,6 +1640,9 @@ namespace yurba::html
 			void restyle_element(const std::shared_ptr<element>& el, const name_changes* names = nullptr, bool own = true);
 			// html_tag::changed_rules; null without names
 			std::shared_ptr<const matched_rules> rules_after(html_tag* tag, const name_changes* names);
+			void restyle_by_rules(const std::shared_ptr<element>& el, const std::shared_ptr<const matched_rules>& rules);
+			// false if elements below it have to be looked at too
+			bool restyle_as_known(const std::shared_ptr<element>& el, const known_restyle& known);
 			const known_restyle* find_known_restyle(const html_tag* tag, const std::shared_ptr<const matched_rules>& rules) const;
 			// before: the style the element had, which was plain (html_tag::style_is_plain)
 			void keep_known_restyle(html_tag* tag, const std::shared_ptr<const matched_rules>& rules,

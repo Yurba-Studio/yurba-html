@@ -293,8 +293,8 @@ namespace yurba::html
 					layout_cache layout;
 					std::vector<layout_cache> measure;
 					std::vector<intrinsic_cache> intrinsic;
-					// relative_heights_inside(), for this layout pass
-					unsigned heights_pass = 0;
+					// relative_heights_inside() of this layout generation, until something inside changes
+					int heights_generation = -1;
 					bool relative_heights = false;
 			};
 
@@ -493,6 +493,7 @@ namespace yurba::html
 					{
 						ri->m_cold->measure.clear();
 						ri->m_cold->intrinsic.clear();
+						ri->m_cold->heights_generation = -1;
 					}
 				}
 			}

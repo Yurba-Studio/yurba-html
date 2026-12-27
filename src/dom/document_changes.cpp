@@ -734,20 +734,20 @@ namespace yurba::html
 
 		// the topmost display: none ancestor; none inside an <svg> (its picture is built from its elements' styles)
 		html_tag* top = nullptr;
-		element::ptr last = el;
+		const element* last = el.get();
 
 		// the tag first: a cast is tens of ns, and this runs for each element restyled and all above it
-		auto is_svg = [](element* e)
+		auto is_svg = [](const element* e)
 		{
-			return e->tag() == _svg_ && dynamic_cast<el_svg*>(e);
+			return e->tag() == _svg_ && dynamic_cast<const el_svg*>(e);
 		};
 
 		if(is_svg(el.get())) return false;
 
-		for(auto p = el->parent(); p; p = p->parent())
+		for(element* p = el->parent_ptr(); p; p = p->parent_ptr())
 		{
 			last = p;
-			if(is_svg(p.get())) return false;
+			if(is_svg(p)) return false;
 
 			auto t = p->as_html_tag();
 			if(t && t->m_styles_computed && p->css().get_display() == display_none && p->tag() != _option_ && p->tag() != _optgroup_ &&
@@ -757,7 +757,7 @@ namespace yurba::html
 			}
 		}
 
-		if(!top || last != m_root) return false;
+		if(!top || last != m_root.get()) return false;
 
 		if(!el->initialized())
 		{
@@ -1049,13 +1049,11 @@ namespace yurba::html
 			element::ptr el = p.el.lock();
 			if(!el) continue;
 
-			bool in_doc = false;
-			for(auto e = el; e; e = e->parent())
-			{
-				if(e == m_root) in_doc = true;
-			}
+			const element* top = el.get();
+			while(top->parent_ptr())
+				top = top->parent_ptr();
 
-			if(!in_doc) continue;
+			if(top != m_root.get()) continue;
 
 			auto t0 = render_item::layout_log_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 			const uint64_t computed_before = stats() ? stats()->computes : 0;

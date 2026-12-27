@@ -413,8 +413,41 @@ namespace yurba::html
 		constexpr uint32_t pseudo_element_match =
 			select_match_with_before | select_match_with_after | select_match_first_letter | select_match_first_line;
 
-		// can a change of the names switch the selector; states: they hold an attribute, and any pseudo-class may read it
-		bool selector_names(const css_selector& sel, const name_changes& names, bool states)
+		// the pseudo-classes a change of the names can switch
+		enum state_names
+		{
+			no_states,
+			checked_states, // those that may read "checked"
+			all_states
+		};
+
+		state_names states_of(const name_changes& names)
+		{
+			static const string_id checked_attr = _id("checked");
+			state_names states = no_states;
+			for(const auto& name : names)
+			{
+				if(own_name(name)) continue;
+				if(name.second != checked_attr) return all_states;
+
+				states = checked_states;
+			}
+
+			return states;
+		}
+
+		bool reads_state(string_id cls, state_names states)
+		{
+			if(states != checked_states) return states == all_states;
+
+			// the selectors inside :is() and the like are looked at themselves
+			return !is_one_of(cls, _hover_, _active_, _focus_, _focus_within_, _focus_visible_, _disabled_, _enabled_, _root_, _any_link_,
+			                  _first_child_, _last_child_, _only_child_, _first_of_type_, _last_of_type_, _only_of_type_, _is_, _where_,
+			                  _not_);
+		}
+
+		// can a change of the names switch the selector
+		bool selector_names(const css_selector& sel, const name_changes& names, state_names states)
 		{
 			for(css_compound_ref ref = sel.chain(); ref; ref = ref.left())
 			{
@@ -422,7 +455,7 @@ namespace yurba::html
 				{
 					if(attr.type == select_pseudo_class)
 					{
-						if(states) return true;
+						if(reads_state(attr.name, states)) return true;
 					}
 					else if(std::ranges::contains(names, std::pair<attr_select_type, string_id>(attr.type, attr.name)))
 					{
@@ -448,6 +481,24 @@ namespace yurba::html
 			}
 
 			return empty_id;
+		}
+
+		// whether the rules of the outcome make no box of their own and are all for the element itself
+		bool rules_tell_all(const rule_changes& c, const rule_changes::outcome& now)
+		{
+			for(size_t i = 0; i < c.tests.size(); i++)
+			{
+				if(now[i] != 0 && pseudo_element_of(*c.tests[i].sel) != empty_id) return false;
+			}
+
+			// an input's or a meter's ::before rules are for its parts
+			const bool plain_box = !is_one_of(c.tag, _input_, _textarea_, _progress_, _meter_);
+			return std::ranges::all_of(c.before,
+			                           [&](const used_selector& used)
+			                           {
+										   const string_id pseudo = pseudo_element_of(*used.m_selector);
+										   return pseudo == empty_id || (plain_box && (pseudo == _before_ || pseudo == _after_));
+									   });
 		}
 
 		bool holds(const css& sheet, const css_selector& sel)
@@ -478,15 +529,9 @@ namespace yurba::html
 	// c.usable stays false where the rules can't be told from the names
 	void html_tag::find_tests(const html::css* const (&sheets)[3], rule_changes& c) const
 	{
-		// an input's or a meter's ::before rules are for its parts
-		const bool plain_box = !is_one_of(m_tag, _input_, _textarea_, _progress_, _meter_);
-
 		for(size_t i = 0; i < c.before.size(); i++)
 		{
 			const css_selector& sel = *c.before[i].m_selector;
-			const string_id pseudo = pseudo_element_of(sel);
-			if(pseudo != empty_id && (!plain_box || (pseudo != _before_ && pseudo != _after_))) return;
-
 			const int sheet = i < m_master_styles ? 0 : holds(*sheets[1], sel) ? 1 : 2;
 			if(!holds(*sheets[sheet], sel)) return; // its sheet was changed since
 			if(!c.before_sheets.empty() && sheet < c.before_sheets.back()) return;
@@ -494,7 +539,9 @@ namespace yurba::html
 			c.before_sheets.push_back(static_cast<int8_t>(sheet));
 		}
 
-		const bool states = !std::ranges::all_of(c.names, own_name);
+		// ::placeholder and the like match by what is in the field, which no name tells
+		const bool field = is_one_of(m_tag, _input_, _textarea_, _progress_, _meter_);
+		const state_names states = states_of(c.names);
 		std::vector<int> found;
 
 		for(int s = 0; s < 3; s++)
@@ -513,7 +560,8 @@ namespace yurba::html
 			for(int pos : found)
 			{
 				const auto& sel = sheets[s]->selectors()[static_cast<size_t>(pos)];
-				if(!sel->m_cross_scope && !selector_names(*sel, c.names, states)) continue;
+				const bool part = field && pseudo_element_of(*sel) != empty_id;
+				if(!part && !sel->m_cross_scope && !selector_names(*sel, c.names, states)) continue;
 				if(sel->containers() || c.tests.size() == rule_changes::max_tests) return;
 
 				c.tests.push_back({s, sel});
@@ -579,8 +627,10 @@ namespace yurba::html
 	std::shared_ptr<const matched_rules> html_tag::changed_rules(const html::css* const (&sheets)[3], std::vector<rule_changes>& kept,
 	                                                             style_pool& pool, const name_changes& names)
 	{
-		if(!m_styles_computed || !only_plain_rules()) return nullptr;
+		if(!m_styles_computed || is_one_of(m_tag, __tag_before_, __tag_after_, __tag_backdrop_)) return nullptr;
 
+		// with boxes made from rules only the answer that nothing switched is good
+		const bool plain = only_plain_rules();
 		shadow_doc_guard shadow_doc(this);
 
 		const std::array<size_t, 3> versions = {sheets[0]->version(), sheets[1]->version(), sheets[2]->version()};
@@ -630,19 +680,20 @@ namespace yurba::html
 			const css_selector& sel = *it->tests[i].sel;
 			const uint32_t apply = select(sel, false);
 			if(apply == select_no_match) continue;
-			if((apply & pseudo_element_match) || pseudo_element_of(sel) != empty_id) return nullptr;
 
 			now[i] = sel.is_media_valid() && (!(apply & select_match_pseudo_class) || select(sel, true) != select_no_match) ? 2 : 1;
 		}
 
 		for(const auto& [outcome, rules] : it->results)
 		{
-			if(outcome == now) return rules;
+			if(outcome == now) return plain || (rules && rules->same) ? rules : nullptr;
 		}
 
-		auto rules = make_rules(*it, now, pool);
+		std::shared_ptr<const matched_rules> rules = make_rules(*it, now, pool);
+		if(!rules->same && !rules_tell_all(*it, now)) rules.reset();
+
 		it->results.emplace_back(now, rules);
-		return rules;
+		return plain || (rules && rules->same) ? rules : nullptr;
 	}
 
 	void html_tag::take_rules(const matched_rules& rules)

@@ -164,6 +164,13 @@ namespace yurba::html
 	// before, the same parent's style and the same new rules. Only of a change that needs no more than a repaint or a layout.
 	struct known_restyle
 	{
+			// what it asks of the boxes; a change of display, white space or positioning is never kept here
+			enum change_kind : uint8_t
+			{
+				change_paint,
+				change_layout
+			};
+
 			std::shared_ptr<const matched_rules> rules;
 			std::shared_ptr<css_properties> parent;
 			std::shared_ptr<css_properties> before;
@@ -174,6 +181,10 @@ namespace yurba::html
 			std::shared_ptr<props_map> ua_values;
 			style::build_state state;
 			uint64_t layout_sig = 0;
+
+			change_kind change = change_layout;
+			bool same_inherited = false;    // the values children get without asking for them
+			bool same_for_children = false; // and all others they can read
 	};
 
 	struct style_cache_entry

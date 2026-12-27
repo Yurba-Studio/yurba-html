@@ -91,6 +91,7 @@ namespace yurba::html
 			bool m_url_stale = true;
 			bool m_attributes_changed = false;
 			bool m_source_dirty = false;
+			bool m_waiting = false; // see wait_for_update()
 			bool m_restyled = false;
 
 			const std::vector<std::string>& get_urls(pixel_t width, pixel_t height);
@@ -116,7 +117,22 @@ namespace yurba::html
 			bool refresh_source();
 
 			// a script changed the elements: the next style refresh of the SVG serializes them
-			void mark_source_dirty() { m_source_dirty = true; }
+			void mark_source_dirty()
+			{
+				m_source_dirty = true;
+				m_waiting = false;
+			}
+
+			// a script changed the elements, and mark_source_dirty() with a style refresh comes later: until then only
+			// quick_geometry() knows about the change
+			void wait_for_update()
+			{
+				m_waiting = true;
+				m_shapes_alone = 0;
+			}
+
+			// has a foreignObject, whose HTML is laid out with the page
+			bool has_html() const;
 
 			bool source_dirty() const { return m_source_dirty; }
 
@@ -157,11 +173,15 @@ namespace yurba::html
 			// the shape under the point, or the SVG itself
 			element::ptr content_at(pixel_t x, pixel_t y, pixel_t width, pixel_t height) override;
 
-			// Where a descendant is drawn. paint_box is the box of what it draws and fill_box the same without the
-			// stroke and the markers, both x, y, width, height in the element's own coordinates; matrix (a b c d e f)
-			// takes those coordinates to CSS pixels from the corner of this SVG's content box. False if the SVG has no
-			// box or the renderer does not know the element (it is in a foreignObject, or the markup is being changed).
-			bool shape_geometry(const element::ptr& el, float paint_box[4], float fill_box[4], float matrix[6]);
+			// Where a descendant is drawn: the box of what it draws, the same without the stroke and the markers, both
+			// x, y, width, height in the element's own coordinates, and the matrix (a b c d e f) from those coordinates to
+			// CSS pixels from the corner of this SVG's content box. False if the SVG has no box or the renderer does not
+			// know the element (it is in a foreignObject, or the markup is being changed).
+			bool shape_geometry(const element::ptr& el, float values[14]);
+
+			// The same for an SVG that changed since its pictures were made, without making them. matrix_only: the boxes
+			// are left 0. False if it takes the pictures, or if they are up to date.
+			bool quick_geometry(const element::ptr& el, bool matrix_only, float values[14]);
 
 			// What an element has for a painting property (fill, stroke, stop-color...), as the picture is drawn with:
 			// a declaration of a style rule or of its style attribute, else its presentation attribute, else what

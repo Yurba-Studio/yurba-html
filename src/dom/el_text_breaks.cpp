@@ -19,20 +19,7 @@ namespace yurba::html
 		std::vector<code_point> decode_utf8(const std::string& s)
 		{
 			std::vector<code_point> out;
-			for(size_t i = 0; i < s.size();)
-			{
-				unsigned char b = static_cast<unsigned char>(s[i]);
-				size_t len = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
-				if(i + len > s.size()) len = 1;
-
-				char32_t c = len == 1 ? b : len == 2 ? (b & 0x1F) : len == 3 ? (b & 0x0F) : (b & 0x07);
-				for(size_t k = 1; k < len; k++)
-					c = (c << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
-
-				out.push_back({c, i, len});
-				i += len;
-			}
-
+			each_code_point(s, [&](const code_point& cp) { out.push_back(cp); });
 			return out;
 		}
 	} // namespace el_text_detail
@@ -215,11 +202,12 @@ namespace yurba::html
 		std::vector<size_t> offsets;
 		cps.reserve(text.size());
 		offsets.reserve(text.size());
-		for(const auto& cp : decode_utf8(text))
-		{
-			cps.push_back(cp.c);
-			offsets.push_back(cp.pos);
-		}
+		each_code_point(text,
+		                [&](const code_point& cp)
+		                {
+							cps.push_back(cp.c);
+							offsets.push_back(cp.pos);
+						});
 
 		std::vector<uint8_t> out;
 		yurba::html::line_breaks(cps, out, opt);
@@ -463,26 +451,15 @@ namespace yurba::html
 			}
 		}
 
-		// overflow-wrap only splits a word that doesn't fit on a line
-		if(pcss.get_word_break() == word_break_break_all)
-		{
-			for(size_t i = 1; i < cps.size(); i++)
-			{
-				if(extends(cps[i].c) || cps[i - 1].c == 0x200D) continue;
-
-				add(cps[i].pos, k_break);
-			}
-		}
-
 		// a soft hyphen that ends the text shows its hyphen when it ends the block's last line, as in Chrome
 		return hyphens != hyphens_none && !cps.empty() && cps.back().c == 0xAD;
 	}
 
-	// no hyphenation, no breaks between any two characters: line_breaks() has every opportunity inside the words
+	// no hyphenation: line_breaks() has every opportunity inside the words
 	bool el_text::breaks_only_by_table() const
 	{
 		const auto par = parent();
-		if(!par || par->css().get_word_break() == word_break_break_all) return false;
+		if(!par) return false;
 
 		return !m_has_shy && (par->css().get_hyphens() != hyphens_auto || !hyphenation_language(element_lang(par)));
 	}

@@ -458,6 +458,7 @@ void yurba::html::render_item::drop_layout_caches()
 		m_cold->layout.generation = -1;
 		m_cold->measure.clear();
 		m_cold->intrinsic.clear();
+		m_cold->heights_generation = -1;
 	}
 }
 

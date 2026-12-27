@@ -61,7 +61,7 @@ namespace yurba::html
 			css_transform old_transform;
 			bool check_transform = false;
 			int old_display = -1;
-			bool old_keeps_spaces = false;
+			uint32_t old_text_boxes = 0;
 			uint64_t old_positioned = ~0ull;
 
 			style_pass(html_tag& el, const document::ptr& d, const char* text, std::shared_ptr<const inline_style_entry> entry)
@@ -73,12 +73,6 @@ namespace yurba::html
 			{
 				static const std::shared_ptr<css_properties> no_parent;
 				return el ? el->css_shared() : no_parent;
-			}
-
-			// as in el_text::is_white_space
-			static bool keeps_spaces(const html_tag& el)
-			{
-				return !is_one_of(el.css().get_white_space(), white_space_normal, white_space_nowrap, white_space_pre_line);
 			}
 
 			bool same_parent(const style_cache_entry& e) const
@@ -273,7 +267,7 @@ namespace yurba::html
 		check_transform = self.m_styles_computed && !self.m_animations && !self.m_renders.empty();
 		if(check_transform) old_transform = self.css().get_transform();
 		old_display = self.m_styles_computed ? (int) self.css().get_display() : -1;
-		old_keeps_spaces = keeps_spaces(self);
+		old_text_boxes = text_boxes_key(self.css());
 		old_positioned = self.m_styles_computed ? self.css().positioned_key() : ~0ull;
 	}
 
@@ -576,6 +570,17 @@ namespace yurba::html
 
 	void html_tag::take_known(const known_restyle& known)
 	{
+		const document::ptr doc = get_document();
+
+		// the style is the same for all, the transitions are the element's own
+		std::optional<style_pass> transitions;
+		if(!known.after->get_transitions().empty())
+		{
+			transitions.emplace(*this, doc, nullptr, nullptr);
+			transitions->had_style = (doc->drawn() || m_style_read) && !doc->quiet_restyle();
+			if(transitions->had_style) transitions->old_css = m_css.shared();
+		}
+
 		m_text_css.reset();
 		m_css.share(known.after);
 		m_used_styles = known.used;
@@ -583,7 +588,7 @@ namespace yurba::html
 		m_style.share_props(known.props, known.ua_values, known.state);
 
 		m_style_epoch++;
-		get_document()->note_style_change();
+		doc->note_style_change();
 
 		for_painted_renders(this,
 		                    [](const std::shared_ptr<render_item>& ri)
@@ -594,6 +599,11 @@ namespace yurba::html
 
 		if(known.layout_sig != m_layout_sig) m_layout_style_changed = true;
 		m_layout_sig = known.layout_sig;
+
+		if(transitions)
+			transitions->run_animations();
+		else if(m_rare_part)
+			m_rare_part->m_written_props.reset();
 	}
 
 	void html::html_tag::compute_styles(bool recursive)
@@ -656,7 +666,7 @@ namespace yurba::html
 		if(is_root()) doc->clear_style_cache();
 		if(pass.old_display != -1 && pass.old_display != (int) css().get_display()) m_display_changed = true;
 
-		if(pass.old_display != -1 && pass.old_keeps_spaces != style_pass::keeps_spaces(*this))
+		if(pass.old_display != -1 && pass.old_text_boxes != text_boxes_key(css()))
 			m_spaces_changed = std::any_of(m_children.begin(), m_children.end(), [](const element::ptr& c) { return c->is_text(); });
 
 		if(doc->has_counter_text())
@@ -689,6 +699,7 @@ namespace yurba::html
 			m_layout_sig_valid = true;
 		}
 
+		if(t_made_style.el == this) t_made_style.style = m_css.shared();
 		pass.run_animations();
 
 		if(m_hidden_stale && css().get_display() != display_none) doc->note_unhidden(shared_from_this());

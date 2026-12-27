@@ -87,6 +87,7 @@ namespace yurba::html
 			web_color color;
 			std::string paint;
 			uint64_t definitions = 0;
+			std::string root;                          // the root's attributes in the markup
 			std::vector<slice> slices;                 // bottom first
 			std::vector<std::weak_ptr<element>> order; // the elements by preorder index
 	};

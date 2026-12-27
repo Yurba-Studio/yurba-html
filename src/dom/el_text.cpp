@@ -777,8 +777,7 @@ const std::vector<yurba::html::text_piece>* yurba::html::el_text::flow_pieces()
 
 	if(own.get_white_space() != white_space_nowrap && own.get_white_space() != white_space_pre)
 	{
-		if(is_one_of(own.get_word_break(), word_break_break_all, word_break_break_word) ||
-		   own.get_overflow_wrap() == overflow_wrap_anywhere || !breaks_only_by_table())
+		if(own.get_word_break() == word_break_break_word || own.get_overflow_wrap() == overflow_wrap_anywhere || !breaks_only_by_table())
 		{
 			return nullptr;
 		}
@@ -790,9 +789,23 @@ const std::vector<yurba::html::text_piece>* yurba::html::el_text::flow_pieces()
 	auto& table = pieces_for(font);
 	if(table.too_long) return nullptr;
 
+	// every space of one kind is as wide
+	const text_piece* space = nullptr;
 	for(auto& p : table.pieces)
 	{
-		if(p.width < 0) measure_piece(p, table);
+		if(p.width >= 0) continue;
+
+		const bool single = p.kind == render_text::piece_space && p.end - p.begin == 1;
+		if(single && space && text[space->begin] == text[p.begin])
+		{
+			p.width = space->width;
+			p.above = space->above;
+			p.below = space->below;
+			continue;
+		}
+
+		measure_piece(p, table);
+		if(single) space = &p;
 	}
 
 	return &table.pieces;

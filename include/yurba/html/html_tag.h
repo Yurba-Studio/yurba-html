@@ -167,7 +167,7 @@ namespace yurba::html
 			bool m_layout_style_changed = false;
 			// since document::layout_changed last ran, for changes deeper than restyles compare
 			bool m_display_changed = false;
-			// white-space began or stopped preserving spaces: the text's boxes are built with or without them
+			// text_boxes_key is another: the boxes of the texts in it have to be made anew
 			bool m_spaces_changed = false;
 			// display: none, with restyles of the elements inside put off until it is shown (document::defer_hidden)
 			bool m_hidden_stale = false;

@@ -620,6 +620,17 @@ namespace
 	thread_local int extent_visits = 0;
 	thread_local int extent_check_off = 0;
 
+	bool holds_positioned(const render_item& box)
+	{
+		for(const auto& child : box.children())
+		{
+			const auto position = child->css().get_position();
+			if(is_one_of(position, element_position_absolute, element_position_fixed) || holds_positioned(*child)) return true;
+		}
+
+		return false;
+	}
+
 	// YURBA_HTML_EXTENT_CHECK=file: walks each kept subtree anyway and logs where the kept extent differs
 	FILE* extent_check_log()
 	{
@@ -779,8 +790,15 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& result,
 		y -= at.y;
 	}
 
+	bool not_counted = to_viewport;
+	if(css().get_position() == element_position_absolute)
+	{
+		for(auto p = parent(); !not_counted && p && !p->contains_absolute(); p = p->parent())
+			not_counted = p->escaped(this);
+	}
+
 	size outside;
-	size& sz = to_viewport ? outside : result;
+	size& sz = not_counted ? outside : result;
 
 	auto inline_processed = for_inline_boxes(
 		[&sz, &x, &y](const position& box, bool, bool)
@@ -816,12 +834,21 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& result,
 				size child_size = scrollable_content_size();
 				pixel_t min_left = left_overflow();
 
-				// positioned content is placed after the layout has decided on the scrollbars
-				if(fx().m_sb_v_auto && !fx().m_sb_v_on && !fx().m_sb_v_used && !s_scrollbar_probe_depth &&
-				   child_size.height > m_pos.height + 0.5_px)
+				// Positioned content is placed after the layout has decided on the scrollbars, by where that content was
+				// before. Another layout knows its new place.
+				if((fx().m_sb_v_auto || fx().m_sb_h_auto) && !s_scrollbar_probe_depth && !extent_check_off)
 				{
-					fxw().m_sb_v_used = true;
-					src_el()->get_document()->scrollbar_shown(shared_from_this());
+					const bool v = child_size.height > m_pos.height + 0.5_px;
+					const bool h = child_size.width > m_pos.width + 0.5_px || min_left < -0.5_px;
+					const bool new_v = fx().m_sb_v_auto && v && !fx().m_sb_v_on && !fx().m_sb_v_used;
+					const bool wrong = new_v || (fx().m_sb_v_auto && !v && fx().m_sb_v_on) || (fx().m_sb_h_auto && h != fx().m_sb_h_on);
+
+					if(wrong && (new_v || holds_positioned(*this)))
+					{
+						if(new_v) fxw().m_sb_v_used = true;
+						m_layout_dirty = true;
+						src_el()->get_document()->scrollbar_shown(shared_from_this());
+					}
 				}
 
 				if(!fx().m_scroll_view)
