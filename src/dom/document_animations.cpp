@@ -81,14 +81,14 @@ namespace yurba::html
 		double now = animation_time();
 		bool layers_changed = false;
 
-		// update_animations() can't add elements, so iterating is safe
+		// a frame can restyle, which starts transitions and adds their elements at the end
 		bool active = false;
-		for(auto it = m_animated.begin(); it != m_animated.end();)
+		for(size_t i = 0; i < m_animated.size();)
 		{
-			auto el = it->lock();
+			auto el = m_animated[i].lock();
 			if(el && m_root_render && !el->get_render_item())
 			{
-				++it;
+				i++;
 				continue;
 			}
 
@@ -105,13 +105,13 @@ namespace yurba::html
 			if(el && el->update_animations(now, redraw, layers_changed))
 			{
 				active = true;
-				++it;
+				i++;
 				continue;
 			}
 
 			if(el && el->m_animations) el->m_animations->m_registered = false;
 			if(el && el->rare().m_still_animated) el->rare_w().m_still_animated = false;
-			it = m_animated.erase(it);
+			m_animated.erase(m_animated.begin() + i);
 		}
 
 		if(layers_changed)
@@ -127,9 +127,9 @@ namespace yurba::html
 	{
 		const double now = animation_time();
 		bool layers = false;
-		for(const auto& weak : m_animated)
+		for(size_t i = 0; i < m_animated.size(); i++)
 		{
-			auto el = weak.lock();
+			auto el = m_animated[i].lock();
 			if(!el || !el->m_animations || !el->m_animations->script_dirty()) continue;
 
 			// the boxes it repaints, as a CSS animation's frame does; Google's AI mode animates while its answer
