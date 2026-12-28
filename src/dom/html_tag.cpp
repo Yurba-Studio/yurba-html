@@ -546,7 +546,7 @@ namespace yurba::html
 			return true;
 		}
 
-		return false;
+		return doc && doc->titlebar_area(name, result);
 	}
 
 	void html_tag::custom_property_names(std::vector<string_id>& out) const

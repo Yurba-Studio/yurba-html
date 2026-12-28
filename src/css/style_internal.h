@@ -29,6 +29,9 @@ namespace yurba::html
 	extern std::map<string_id, std::vector<string_id>> shorthands;
 
 	bool has_var(const css_token_vector& tokens);
+	bool has_env(const css_token_vector& tokens);
+	// false: a name without a value or a fallback
+	bool substitute_env(const css_token_vector& tokens, css_token_vector& out);
 	bool parse_bg_image(const css_token& token, image& bg_image, document_container* container);
 	bool parse_bg_position_size(const css_token_vector& tokens, int& index, css_length& x, css_length& y, css_size& size);
 	bool parse_bg_size(const css_token_vector& tokens, int& index, css_size& size);

@@ -1559,6 +1559,12 @@ namespace yurba::html
 			void refresh_restyled_svgs(const std::function<void(const position&)>& redraw_box);
 
 		public:
+			// The part of a page's title bar the window's buttons leave free, for env(titlebar-area-*); null: none, and env()
+			// takes its fallback. media_changed() then restyles the page if it reads the area.
+			void set_titlebar_area(const position* area);
+			// for var() of the names substitute_env() makes
+			bool titlebar_area(string_id name, css_token_vector& value) const;
+
 			bool media_changed();
 			bool lang_changed();
 			bool match_lang(const std::string& lang);
@@ -2042,6 +2048,10 @@ namespace yurba::html
 			std::shared_ptr<element> focus_target(const std::shared_ptr<element>& el) const;
 			void fix_table_children(const std::shared_ptr<render_item>& el_ptr, style_display disp, const char* disp_str);
 			void fix_table_parent(const std::shared_ptr<render_item>& el_ptr, style_display disp, const char* disp_str);
+
+			std::optional<position> m_titlebar_area;
+			bool m_titlebar_area_changed = false;
+			mutable std::atomic<bool> m_titlebar_area_read{false}; // a style has read it
 	};
 
 	inline std::shared_ptr<element> document::root()

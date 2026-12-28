@@ -778,6 +778,9 @@ namespace yurba::html
 				if(s_var_reads) s_var_reads->push_back(name);
 				if(el->get_custom_property(name, value))
 				{
+					// a custom property keeps its env()
+					if(css_token_vector known; has_env(value) && substitute_env(value, known)) value = std::move(known);
+
 					size_t n = token_count(value);
 					if(n > ctx.budget)
 					{

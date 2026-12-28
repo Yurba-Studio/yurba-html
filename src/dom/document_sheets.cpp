@@ -891,6 +891,34 @@ namespace yurba::html
 		doc.m_shared_sheets.emplace(text_hash, std::move(entry));
 	}
 
+	void document::set_titlebar_area(const position* area)
+	{
+		m_titlebar_area_changed = true;
+
+		if(area)
+			m_titlebar_area = *area;
+		else
+			m_titlebar_area.reset();
+	}
+
+	bool document::titlebar_area(string_id name, css_token_vector& value) const
+	{
+		static const string_id names[] = {_id("--env titlebar-area-x"), _id("--env titlebar-area-y"), _id("--env titlebar-area-width"),
+		                                  _id("--env titlebar-area-height")};
+
+		const auto it = std::ranges::find(names, name);
+		if(it == std::end(names)) return false;
+
+		m_titlebar_area_read = true;
+		if(!m_titlebar_area) return false;
+
+		const position& area = *m_titlebar_area;
+		const pixel_t sides[] = {area.x, area.y, area.width, area.height};
+		value.assign(1, css_token(DIMENSION, (float) sides[it - std::begin(names)], css_number_number, "px"));
+
+		return true;
+	}
+
 	bool document::media_changed()
 	{
 		clear_anonymous_styles();
@@ -910,7 +938,11 @@ namespace yurba::html
 
 		// color-scheme: light dark, for light-dark(), system colors and the browser's own controls
 		bool scheme = m_scheme_styles && m_media.dark_color_scheme != old_dark;
-		if(update_media_lists(m_media) || viewport || device_scale || scheme)
+
+		const bool titlebar = std::exchange(m_titlebar_area_changed, false) && m_titlebar_area_read;
+		if(titlebar) clear_style_cache();
+
+		if(update_media_lists(m_media) || viewport || device_scale || scheme || titlebar)
 		{
 			// restyle_new_siblings' kept styles belong to the old media.
 			clear_share_sources();

@@ -359,10 +359,13 @@ namespace yurba::html
 
 	static bool is_env_function(const css_token& tok)
 	{
-		return tok.type == CV_FUNCTION && lowcase(tok.name()) == "env";
+		if(tok.type != CV_FUNCTION) return false;
+
+		const std::string& n = tok.name();
+		return n.size() == 3 && (n[0] | 0x20) == 'e' && (n[1] | 0x20) == 'n' && (n[2] | 0x20) == 'v';
 	}
 
-	static bool has_env(const css_token_vector& tokens)
+	bool has_env(const css_token_vector& tokens)
 	{
 		for(auto& tok : tokens)
 		{
@@ -372,8 +375,9 @@ namespace yurba::html
 		return false;
 	}
 
-	// safe areas and the keyboard are 0px; other names need the fallback
-	static bool substitute_env(const css_token_vector& tokens, css_token_vector& out)
+	// safe areas and the keyboard are 0px, other names need the fallback. The title bar's area changes with the window: it
+	// becomes a var() of a name no page can write, which the document answers (document::titlebar_area).
+	bool substitute_env(const css_token_vector& tokens, css_token_vector& out)
 	{
 		for(const auto& tok : tokens)
 		{
@@ -401,6 +405,20 @@ namespace yurba::html
 					static const css_token_vector zero_px = normalize("0px", f_componentize | f_remove_whitespace);
 
 					out.insert(out.end(), zero_px.begin(), zero_px.end());
+				}
+				else if(is_one_of(var, "titlebar-area-x", "titlebar-area-y", "titlebar-area-width", "titlebar-area-height"))
+				{
+					css_token live(CV_FUNCTION, std::string("var"));
+					live.value.push_back(css_token(IDENT, "--env " + var));
+
+					if(comma < args.size())
+					{
+						css_token_vector fallback(args.begin() + static_cast<std::ptrdiff_t>(comma) + 1, args.end());
+						live.value.push_back(args[comma]);
+						if(!substitute_env(fallback, live.value.vec())) return false;
+					}
+
+					out.push_back(std::move(live));
 				}
 				else if(comma < args.size())
 				{
