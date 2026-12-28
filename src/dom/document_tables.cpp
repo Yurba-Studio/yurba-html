@@ -116,6 +116,12 @@ namespace yurba::html
 
 						tmp.push_back((*cur_iter));
 					}
+					else if(!tmp.empty())
+					{
+						// rows before and after a head or a caption are not one group
+						flush_elements();
+						continue;
+					}
 				}
 
 				cur_iter++;
@@ -141,7 +147,14 @@ namespace yurba::html
 		auto parent = el_ptr->parent();
 		if(!parent) return;
 
-		if(parent->src_el()->css().get_display() != disp)
+		// row groups of every kind hold rows and go into one table
+		auto is_group = [](style_display d)
+		{
+			return is_one_of(d, display_table_row_group, display_table_header_group, display_table_footer_group);
+		};
+
+		const style_display parent_disp = parent->src_el()->css().get_display();
+		if(parent_disp != disp && !(is_group(disp) && is_group(parent_disp)))
 		{
 			auto this_element = std::find_if(parent->children().begin(), parent->children().end(),
 			                                 [&](const std::shared_ptr<render_item>& el) { return el == el_ptr; });
@@ -153,6 +166,12 @@ namespace yurba::html
 				auto last = this_element;
 				auto cur = this_element;
 
+				auto goes_along = [&](const std::shared_ptr<render_item>& el)
+				{
+					const style_display d = el->src_el()->css().get_display();
+					return el->src_el()->is_table_skip() || d == el_disp || (is_group(d) && is_group(el_disp));
+				};
+
 				while(true)
 				{
 					if(cur == parent->children().begin())
@@ -161,7 +180,7 @@ namespace yurba::html
 					}
 
 					cur--;
-					if((*cur)->src_el()->is_table_skip() || (*cur)->src_el()->css().get_display() == el_disp)
+					if(goes_along(*cur))
 					{
 						first = cur;
 					}
@@ -180,7 +199,7 @@ namespace yurba::html
 						break;
 					}
 
-					if((*cur)->src_el()->is_table_skip() || (*cur)->src_el()->css().get_display() == el_disp)
+					if(goes_along(*cur))
 					{
 						last = cur;
 					}

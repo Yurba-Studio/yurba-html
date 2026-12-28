@@ -30,7 +30,7 @@ namespace yurba::html
 		__tag_after_,
 		__tag_placeholder_,  // <input>/<textarea> text: the value or the placeholder
 		__tag_field_text_,   // <textarea> content box
-		__tag_select_arrow_, // <select> arrow
+		__tag_file_button_,  // <input type=file>: ::file-selector-button
 		__tag_slider_track_, // <input type=range>: the track, with the thumb between two gaps
 		__tag_slider_gap_, __tag_slider_thumb_,
 		__tag_meter_inner_,      // <progress>/<meter>: holds the bar (::-webkit-progress-inner-element)
@@ -46,6 +46,7 @@ namespace yurba::html
 		__webkit_scrollbar_track_piece_, __webkit_scrollbar_corner_, __webkit_scrollbar_button_, __webkit_resizer_, __webkit_slider_thumb_,
 		__webkit_slider_runnable_track_, __webkit_progress_bar_, __webkit_progress_value_, __moz_progress_bar_, __webkit_meter_bar_,
 		__webkit_meter_optimum_value_, __webkit_meter_suboptimum_value_, __webkit_meter_even_less_good_value_, __moz_meter_bar_,
+		_file_selector_button_,
 
 		// CSS pseudo-classes
 		_root_, _only_child_, _only_of_type_, _first_child_, _first_of_type_, _last_child_, _last_of_type_, _nth_child_, _nth_of_type_,

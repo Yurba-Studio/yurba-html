@@ -7,10 +7,12 @@
 #include "el_control.h"
 #include "render_block_context.h"
 #include "render_inline_context.h"
+#include "render_fieldset.h"
 #include "types.h"
 #include <algorithm>
 #include <climits>
 #include <cstring>
+#include <optional>
 #include <typeinfo>
 #include <vector>
 
@@ -414,6 +416,7 @@ static bool is_button_like(const std::shared_ptr<yurba::html::element>& el)
 
 	if(auto ctl = dynamic_cast<const yurba::html::el_control*>(el.get()))
 	{
+		if(ctl->is_list_box()) return false;
 		if(ctl->is_select() || (ctl->is_text_field() && !ctl->multi_line())) return true;
 	}
 
@@ -749,8 +752,22 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
                                                                     const containing_block_context& containing_block_size,
                                                                     formatting_context* fmt_ctx, bool second_pass)
 {
-	containing_block_context self_size = calculate_containing_block_context(containing_block_size);
-	self_size.size_mode |= containing_block_size.size_mode & containing_block_context::size_mode_content;
+	auto own_size = [&]
+	{
+		containing_block_context size = calculate_containing_block_context(containing_block_size);
+		size.size_mode |= containing_block_size.size_mode & containing_block_context::size_mode_content;
+		return size;
+	};
+
+	containing_block_context self_size = own_size();
+
+	// the heights are without the legend's room, so they follow it
+	std::optional<legend_scope> legend;
+	if(src_el()->tag() == _fieldset_)
+	{
+		legend.emplace(*this);
+		if(legend->place(self_size, self_size.render_width, fmt_ctx)) self_size = own_size();
+	}
 
 	// children that aren't re-rendered would keep the last layout's shift
 	if(m_content_shift != 0_px)
@@ -765,6 +782,8 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 	const size_only_scope scope(s_size_only && css().get_line_clamp() <= 0);
 
 	auto [ret_width, ret_min_width] = _render_content(x, y, second_pass, self_size, fmt_ctx);
+
+	if(legend) legend->widen(ret_width, ret_min_width);
 
 	if(css().get_line_clamp() > 0 || !m_clamp_marked.empty()) apply_line_clamp(self_size);
 
@@ -802,7 +821,12 @@ yurba::html::rendered_width yurba::html::render_item_block::_render(pixel_t x, p
 
 	const pixel_t content_width = ret_width;
 
-	if(set_width(containing_block_size, self_size, ret_width) && !second_pass && !is_root())
+	const bool other_width = set_width(containing_block_size, self_size, ret_width);
+
+	// shrunk to fit or clamped: the legend stands in this width
+	if(legend && legend->place(self_size, m_pos.width, fmt_ctx)) self_size = own_size();
+
+	if(other_width && !second_pass && !is_root())
 	{
 		if(src_el()->is_block_formatting_context())
 		{

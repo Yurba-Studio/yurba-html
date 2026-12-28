@@ -357,6 +357,12 @@ namespace yurba::html
 		size_t shown = 0;
 		size_t shown_end = 0;
 
+		size_t same = i;
+		while(same < end && at(same).is_text() && at(same).source == source && at(same).type != text_flow::line_break)
+			same++;
+
+		b.pieces.reserve(b.pieces.size() + (same - i));
+
 		for(; i < end; i++)
 		{
 			const auto& t = at(i);
@@ -677,7 +683,7 @@ namespace yurba::html
 				box.set_line_pieces(std::move(b.pieces));
 			}
 
-			if(!same_shown(b.was_shown, box.shown_pieces()))
+			if(b.was_shown.empty() ? box.shows_pieces() : !same_shown(b.was_shown, box.shown_pieces()))
 			{
 				box.note_restyled();
 				box.invalidate_ink();

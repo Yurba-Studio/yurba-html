@@ -101,11 +101,23 @@ bool yurba::html::render_item::fetch_positioned(bool all)
 
 		if(!all && el->m_none_positioned) continue;
 
+		// nothing inside it changed, and its boxes are in its own lists
+		if(!all && !el->m_lists_mod && el->contains_absolute())
+		{
+			ret = ret || el->m_out_of_flow_below;
+			none = false;
+			continue;
+		}
+
 		if(el->fetch_positioned(all)) ret = true;
 		if(!el->m_none_positioned) none = false;
 	}
 
 	m_none_positioned = none;
+	m_out_of_flow_below = ret;
+	m_lists_mod = 0;
+	if(!parent_ptr()) s_lists_clock++;
+
 	return ret;
 }
 

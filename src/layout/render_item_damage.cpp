@@ -6,6 +6,7 @@
 #include "document.h"
 #include "types.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 #include "render_item_util.h"
@@ -245,6 +246,7 @@ struct yurba::html::render_item::damage_step
 
 		position run();
 		void check_styles();
+		void check_parts();
 		void keep_children();
 		void start_kids();
 		void note_child(const render_item& child, const position& area);
@@ -271,7 +273,7 @@ yurba::html::position yurba::html::render_item::update_damage(layout_damage& d, 
 	const bool brief = settled && !d.whole;
 
 	// a damage unit's descendants paint outside their boxes, so it's repainted whole
-	bool unit = !css().get_transform().empty() || !css().get_filter().empty() || fx().m_vertical != 0 ||
+	bool unit = !css().get_transform().empty() || !css().get_filter().empty() || fx().m_vertical != 0 || fx().m_multicol ||
 	            (src_el()->css().get_display() == display_inline && pos_type != element_position_static);
 
 	// a new list of children comes with a mark of the layout
@@ -392,6 +394,11 @@ yurba::html::position yurba::html::render_item::damage_step::run()
 	if(restyle_tree) d.add(ri.dmg_tree(), ri.m_dmg_in_fixed);
 	if(restyle_tree && is_one_of(ri.src_el()->tag(), _html_, _body_)) d.set_full("root restyled", &ri);
 
+	// fixed and sticky boxes in it aren't in its tree's area
+	if(restyle_tree && !overlay && ri.m_dmg_overlay && !quiet) d.set_full("restyled with layer boxes", &ri);
+
+	check_parts();
+
 	overlay_tree = overlay;
 
 	if(unit)
@@ -446,8 +453,65 @@ void yurba::html::render_item::damage_step::check_styles()
 	// Opacity: 0, or visibility: hidden with nothing visible under it, before and now paints nothing, so changes
 	// inside aren't damage. YouTube fills its closed side drawer (a fixed box) while the page scrolls, and each change
 	// repainted the whole view.
-	hidden = ri.css().get_opacity() <= 0 || (ri.css().get_visibility() != visibility_visible && ri.subtree_invisible());
+	// A table paints the cells of a row whatever its opacity.
+	const bool in_table = is_one_of(ri.src_el()->css().get_display(), display_table_row, display_table_row_group,
+	                                display_table_header_group, display_table_footer_group);
+	hidden = (ri.css().get_opacity() <= 0 && !in_table) || (ri.css().get_visibility() != visibility_visible && ri.subtree_invisible());
 	quiet = hidden && valid && ri.m_dmg_hidden && !restyle_tree;
+}
+
+// The content of a box can change its scroll bars while the box stays as it was
+void yurba::html::render_item::damage_step::check_parts()
+{
+	uint32_t now = 0;
+	const auto add = [&](const position& part, pixel_t x, pixel_t y)
+	{
+		for(const pixel_t v : {part.x - x, part.y - y, part.width, part.height})
+			now = now * 1000003u ^ std::bit_cast<uint32_t>(static_cast<float>(v));
+	};
+
+	// one line of an inline box can change within the bounds of them all
+	const bool is_inline = ri.src_el()->css().get_display() == display_inline && !ri.m_text_leaf;
+	if(is_inline && self.width > 0_px)
+	{
+		int lines = 0;
+		ri.for_inline_boxes(
+			[&](const position& line, bool, bool)
+			{
+				add(line, self.x - ox, self.y - oy);
+				lines++;
+				return true;
+			});
+		if(lines < 2) now = 0;
+	}
+
+	scrollbar_parts bars;
+	if(!is_inline && ri.get_scrollbar_parts(bars, ox, oy))
+	{
+		for(const position* part : {&bars.vbar, &bars.hbar, &bars.vthumb, &bars.hthumb})
+			add(*part, self.x, self.y);
+	}
+
+	// the lowest bits: which bars there are
+	const uint32_t shown = (bars.vbar.width > 0_px ? 1 : 0) | (bars.hbar.width > 0_px ? 2 : 0);
+	if(!is_inline) now = now << 2 | shown;
+
+	const uint32_t before = ri.fx().m_dmg_parts;
+	if(now == before) return;
+
+	ri.fx_set(&flow_part::m_dmg_parts, now);
+	if(!valid || moved || scrolled) return;
+
+	if(is_inline || shown != (before & 3))
+	{
+		d.add(self, in_fixed);
+		return;
+	}
+
+	for(const position* bar : {&bars.vbar, &bars.hbar, &bars.corner})
+	{
+		if(bar->width > 0_px && bar->height > 0_px) d.add(*bar, in_fixed);
+	}
 }
 
 void yurba::html::render_item::damage_step::keep_children()
@@ -722,6 +786,7 @@ yurba::html::render_item::damage_state yurba::html::render_item::damage_snapshot
 	s.kids = bx().m_dmg_kids;
 	s.scroll_x = fx().m_dmg_scroll_x;
 	s.scroll_y = fx().m_dmg_scroll_y;
+	s.parts = fx().m_dmg_parts;
 	return s;
 }
 
@@ -765,6 +830,7 @@ void yurba::html::render_item::adopt_damage(const damage_state& old)
 	if(!old.kids.empty() || !bx().m_dmg_kids.empty()) bxw().m_dmg_kids = old.kids;
 	fx_set(&flow_part::m_dmg_scroll_x, old.scroll_x);
 	fx_set(&flow_part::m_dmg_scroll_y, old.scroll_y);
+	fx_set(&flow_part::m_dmg_parts, old.parts);
 }
 
 void yurba::html::render_item::dmg_children_replaced(const std::unordered_map<const render_item*, uint32_t>& was)

@@ -205,6 +205,8 @@ namespace yurba::html
 
 	int html::html_tag::select(const css_selector& selector, bool apply_pseudo)
 	{
+		if(is_field_part(m_tag)) return select_no_match;
+
 		// the ::backdrop box matches through its dialog, nothing else does
 		if(m_tag == __tag_backdrop_)
 		{
@@ -430,6 +432,10 @@ namespace yurba::html
 			if(!is_range_input()) return -1;
 
 			return attr.name == __webkit_slider_thumb_ ? select_match_with_before : select_match_with_after;
+		}
+		else if(attr.name == _file_selector_button_)
+		{
+			return is_file_input() ? select_match_with_before : -1;
 		}
 		else if(attr.name >= __webkit_progress_bar_ && attr.name <= __moz_meter_bar_)
 		{

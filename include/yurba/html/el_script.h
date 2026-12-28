@@ -19,7 +19,6 @@ namespace yurba::html
 			void parse_attributes() override;
 			bool appendChild(const element::ptr& el) override;
 			bool insertBefore(const element::ptr& el, const element::ptr& before) override;
-			string_id tag() const override;
 			const char* get_tagName() const override;
 
 			// the child text content: what runs

@@ -5,6 +5,7 @@
 
 yurba::html::el_style::el_style(const std::shared_ptr<document>& doc) : html_tag(doc)
 {
+	m_tag = _style_;
 }
 
 void yurba::html::el_style::parse_attributes()
@@ -77,11 +78,6 @@ bool yurba::html::el_style::appendChild(const element::ptr& el)
 void yurba::html::el_style::compute_styles(bool /* recursive */)
 {
 	css_w().set_display(display_none);
-}
-
-yurba::html::string_id yurba::html::el_style::tag() const
-{
-	return _style_;
 }
 
 const char* yurba::html::el_style::get_tagName() const

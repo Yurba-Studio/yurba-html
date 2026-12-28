@@ -25,6 +25,8 @@ namespace yurba::html
 
 	// out[i]: the break before text[i]; text.size() + 1 entries
 	void line_breaks(const std::u32string& text, std::vector<uint8_t>& out, const line_break_options& opt);
+	// the same for UTF-8, per byte; lb_no_break inside a character
+	void line_breaks(const std::string& text, std::vector<uint8_t>& out, const line_break_options& opt);
 
 	// runs LineBreakTest.txt; returns the failed lines, -1 if the file can't be read
 	int line_break_test(const char* path);

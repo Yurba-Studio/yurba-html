@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <climits>
 #include "html.h"
 #include "document.h"
@@ -420,6 +421,41 @@ namespace yurba::html
 		return ret;
 	}
 
+	void document::nodes_removed(const element* child)
+	{
+		if(m_check_sheets || m_sheet_owners.empty() || child->is_text()) return;
+
+		auto left = [this](const auto& owner)
+		{
+			const auto el = owner.second.lock();
+			const element* top = el.get();
+			while(top && top->parent_ptr())
+				top = top->parent_ptr();
+
+			return !top || top != m_root.get();
+		};
+
+		if(m_sheet_owners.size() <= 64)
+		{
+			m_check_sheets = std::ranges::any_of(m_sheet_owners, left);
+			return;
+		}
+
+		// with many owners what was removed is the smaller part
+		std::vector<const element*> open{child};
+		while(!open.empty() && !m_check_sheets)
+		{
+			const element* el = open.back();
+			open.pop_back();
+
+			m_check_sheets = el->owns_sheet();
+			for(const auto& inner : el->children())
+			{
+				if(!inner->is_text()) open.push_back(inner.get());
+			}
+		}
+	}
+
 	// a node moved within the same task keeps its sheet
 	void document::check_sheets()
 	{
@@ -433,11 +469,11 @@ namespace yurba::html
 		for(auto it = m_sheet_owners.begin(); it != m_sheet_owners.end(); ++it)
 		{
 			auto el = it->second.lock();
-			element::ptr top = el;
-			while(top && top->parent())
-				top = top->parent();
+			const element* top = el.get();
+			while(top && top->parent_ptr())
+				top = top->parent_ptr();
 
-			if(!el || top != m_root) gone.emplace_back(it->first, el);
+			if(!el || top != m_root.get()) gone.emplace_back(it->first, el);
 		}
 
 		for(const auto& [sheet, el] : gone)

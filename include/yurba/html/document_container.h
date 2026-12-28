@@ -179,6 +179,21 @@ namespace yurba::html
 
 			virtual pixel_t text_width(const char* text, html::uint_ptr hFont) = 0;
 
+			// bytes [begin, end) of a text
+			struct text_word
+			{
+					uint32_t begin = 0;
+					uint32_t end = 0;
+					float width = 0; // the answer
+			};
+
+			// text_width of each word
+			virtual void text_widths(const std::string& text, std::vector<text_word>& words, html::uint_ptr hFont)
+			{
+				for(auto& w : words)
+					w.width = static_cast<float>(text_width(text.substr(w.begin, w.end - w.begin).c_str(), hFont));
+			}
+
 			// With line-height: normal a line makes room for every font the text uses (Blink): the largest ascent and
 			// descent, each with its half of the font's line gap, over the fonts drawing the text, the primary one
 			// included. False when that is the primary font's own (or the container can't tell).
@@ -429,6 +444,9 @@ namespace yurba::html
 			virtual void canvas_destroy(uint_ptr /*canvas*/) {}
 
 			virtual void canvas_op(uint_ptr /*canvas*/, const canvas_call& /*call*/) {}
+
+			// Between on and off come only canvas_op calls: the container may keep them until off.
+			virtual void canvas_batch(bool /*on*/) {}
 
 			virtual bool canvas_read(uint_ptr /*canvas*/, int /*x*/, int /*y*/, int /*width*/, int /*height*/,
 			                         std::vector<unsigned char>& /*pixels*/)

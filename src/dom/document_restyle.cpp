@@ -188,7 +188,7 @@ namespace yurba::html
 
 			s.layout = el->css().layout_signature();
 			s.inherited = el->css().inherit_signature();
-			s.values = const_cast<css_properties&>(el->css()).dump_get_attrs();
+			s.values = el->css().dump_get_attrs();
 
 			// what the last layout wrote into them: render_item_image::_render, render_item_svg::layout_foreign
 			if(el->is_replaced()) std::erase_if(s.values, [](const auto& value) { return std::get<0>(value) == "line_height"; });
@@ -581,6 +581,10 @@ namespace yurba::html
 
 		bool computed_subtree = true;
 
+		// matched again it gave its parts new rules
+		const bool parts_changed =
+			!rules && !known && std::ranges::any_of(el->children(), [](const element::ptr& child) { return is_field_part(child->tag()); });
+
 		const std::shared_ptr<css_properties> plain_before = rules && !known && tag->style_is_plain() ? tag->css_shared() : nullptr;
 
 		if(known)
@@ -594,11 +598,7 @@ namespace yurba::html
 		else
 		{
 			rematch_scope scope;
-			tag->reset_styles_self();
-			tag->apply_stylesheet_self(m_master_css);
-			tag->apply_presentational_hints_self();
-			tag->apply_stylesheet_self(m_styles);
-			tag->apply_stylesheet_self(m_user_css);
+			tag->match_rules(m_master_css, m_styles, m_user_css);
 		}
 
 		const bool custom_changed = tag->m_style.custom_properties_text() != custom_before;
@@ -653,7 +653,8 @@ namespace yurba::html
 					for(const auto& child : children)
 					{
 						auto ct = child->as_html_tag();
-						const bool pseudo = child->tag() == __tag_before_ || child->tag() == __tag_after_;
+						const bool pseudo =
+							is_one_of(child->tag(), __tag_before_, __tag_after_) || (parts_changed && is_field_part(child->tag()));
 						if(!pseudo && (!ct || (!ct->reads_parent_box() && child->tag() != _body_))) continue;
 
 						if(!pseudo && ct->initialized() && child->parent() == el)
@@ -662,7 +663,7 @@ namespace yurba::html
 							child->compute_styles();
 					}
 
-					computed_subtree = false; // the children restyled report their own changes
+					computed_subtree = parts_changed; // the children restyled report their own changes
 				}
 				else
 				{
@@ -685,10 +686,11 @@ namespace yurba::html
 
 				for(const auto& child : el->children())
 				{
-					if(child->tag() == __tag_before_ || child->tag() == __tag_after_) child->compute_styles();
+					if(is_one_of(child->tag(), __tag_before_, __tag_after_) || (parts_changed && is_field_part(child->tag())))
+						child->compute_styles();
 				}
 
-				computed_subtree = vars_changed;
+				computed_subtree = vars_changed || parts_changed;
 			}
 		}
 		else
@@ -789,10 +791,11 @@ namespace yurba::html
 			return std::ranges::all_of(el->children(), [&](const element::ptr& child) { return collect_all(child, scope, out, most); });
 		}
 
-		// no selector matches ::before and ::after: they get their rules with their element
+		// no selector matches ::before, ::after and the parts of fields: they get their rules with their element
 		void drop_pseudo(std::vector<element::ptr>& targets)
 		{
-			std::erase_if(targets, [](const element::ptr& t) { return is_one_of(t->tag(), __tag_before_, __tag_after_); });
+			std::erase_if(targets, [](const element::ptr& t)
+			              { return is_one_of(t->tag(), __tag_before_, __tag_after_) || is_field_part(t->tag()); });
 		}
 	} // namespace
 
@@ -1028,11 +1031,7 @@ namespace yurba::html
 			}
 			else
 			{
-				tag->reset_styles_self();
-				tag->apply_stylesheet_self(doc.m_master_css);
-				tag->apply_presentational_hints_self();
-				tag->apply_stylesheet_self(doc.m_styles);
-				tag->apply_stylesheet_self(doc.m_user_css);
+				tag->match_rules(doc.m_master_css, doc.m_styles, doc.m_user_css);
 			}
 
 			if(tag->m_style.custom_properties_text() != custom_before)
@@ -1102,11 +1101,12 @@ namespace yurba::html
 			if(!vars.empty()) restyle_var_users(el, vars);
 		}
 
+		const bool matched = !rules.contains(el.get()); // and so gave its parts new rules
 		static const std::unordered_set<const element*> none;
 		std::optional<std::unordered_set<const element*>> computed;
 		for(const auto& child : el->children())
 		{
-			const bool pseudo = child->tag() == __tag_before_ || child->tag() == __tag_after_;
+			const bool pseudo = is_one_of(child->tag(), __tag_before_, __tag_after_) || (matched && is_field_part(child->tag()));
 			auto ct = box_only && !pseudo ? child->as_html_tag() : nullptr;
 
 			// <body> takes the viewport's overflow from the root's

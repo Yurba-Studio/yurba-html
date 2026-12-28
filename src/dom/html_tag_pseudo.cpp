@@ -241,6 +241,49 @@ namespace yurba::html
 		return type && t_strcasecmp(type, "range") == 0;
 	}
 
+	bool html::html_tag::is_file_input() const
+	{
+		const char* type = m_tag == _input_ ? get_attr("type") : nullptr;
+		return type && t_strcasecmp(type, "file") == 0;
+	}
+
+	bool html::html_tag::is_push_button() const
+	{
+		if(m_tag == _button_ || m_tag == __tag_file_button_) return true;
+
+		const char* type = m_tag == _input_ ? get_attr("type") : nullptr;
+		return type && (t_strcasecmp(type, "submit") == 0 || t_strcasecmp(type, "button") == 0 || t_strcasecmp(type, "reset") == 0);
+	}
+
+	bool html::html_tag::has_native_look() const
+	{
+		if(is_one_of(m_tag, _button_, _textarea_, _select_, __tag_file_button_)) return true;
+		if(m_tag != _input_) return false;
+
+		const char* type = get_attr("type", "");
+		for(const char* other : {"checkbox", "radio", "range", "hidden", "file", "image", "color"})
+		{
+			if(t_strcasecmp(type, other) == 0) return false;
+		}
+
+		return true;
+	}
+
+	html::element::ptr html::html_tag::find_file_button() const
+	{
+		for(const auto& box : m_children)
+		{
+			if(box->tag() != __tag_field_text_) continue;
+
+			for(const auto& part : box->children())
+			{
+				if(part->tag() == __tag_file_button_) return part;
+			}
+		}
+
+		return nullptr;
+	}
+
 	html::element::ptr html::html_tag::find_slider_part(string_id tag) const
 	{
 		for(const auto& box : m_children)

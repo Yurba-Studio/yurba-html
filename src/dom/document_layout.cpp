@@ -135,9 +135,13 @@ namespace yurba::html
 
 			// everything is repainted. A new render tree at the same width is walked only to record the boxes, so
 			// the next layout compares against them instead of finding every box new and repainting everything
-			// again; during a resize every layout has a new width
+			// again. During a resize every layout has a new width, so the walk waits for the next one, which repaints
+			// everything too: only then are the places known that boxes leave
 			const bool same_width = width == m_dmg_width;
-			m_dmg_root = m_root_render;
+			if(same_width)
+				m_dmg_root = m_root_render;
+			else
+				m_dmg_root.reset();
 			m_dmg_width = width;
 			m_dmg_epoch++;
 			m_layout_damage.clear();
@@ -263,6 +267,7 @@ namespace yurba::html
 			m_has_positioned = m_root_render->fetch_positioned(m_positioned_all);
 			m_positioned_all = false;
 			m_positioned_token = token;
+			m_positioned_seen = m_positioned_changes;
 		}
 
 		check_positioned_lists();
@@ -665,6 +670,8 @@ namespace yurba::html
 			m_sb_shown.clear();
 			layout_check::compare(kept, layout_check::take(m_root_render));
 		}
+
+		if(rt == render_all && !m_list_scrolls.empty()) scroll_lists();
 
 		if(anchor)
 		{

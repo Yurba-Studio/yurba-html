@@ -52,7 +52,6 @@ namespace yurba::html
 			// than the rest of its restyle.
 			std::shared_ptr<pseudo_carry> carried;
 			bool had_style = false;
-			const anim_value* old_values = nullptr;
 			std::shared_ptr<css_properties> old_css;
 			// the style before, whose transform near entries take over when it is the same
 			std::shared_ptr<css_properties> prev_css;
@@ -103,8 +102,9 @@ namespace yurba::html
 		// skipped wherever the style depends on more than that
 		rules = self.pseudo_rules();
 		if(doc->style_cache_on() && par && !self.is_root() && !self.m_anonymous && self.m_tag != empty_id && self.m_tag != _body_ &&
-		   self.animated_vars().empty() && self.animated_props().empty() && par->css().get_display() != display_contents &&
-		   (rules || _s(self.m_tag)[0] != '-') && !self.get_attr("lang") && !self.get_attr("xml:lang"))
+		   self.m_tag != _legend_ && self.animated_vars().empty() && self.animated_props().empty() &&
+		   par->css().get_display() != display_contents && (rules || _s(self.m_tag)[0] != '-') && !self.get_attr("lang") &&
+		   !self.get_attr("xml:lang"))
 		{
 			static const bool off = getenv("YURBA_HTML_NO_STYLE_CACHE") != nullptr;
 			cacheable = !off && !t_checking_styles;
@@ -252,12 +252,15 @@ namespace yurba::html
 			}
 		}
 
-		had_style = (self.m_styles_computed || carried) && (doc->drawn() || self.m_style_read) && !doc->quiet_restyle();
+		const bool read = self.m_style_read || (carried && carried->style_read);
+		had_style = (self.m_styles_computed || carried) && (doc->drawn() || read) && !doc->quiet_restyle();
 
 		if(carried)
 		{
-			old_values = carried->values;
+			if(had_style) old_css = carried->css;
 			if(!self.m_animations) self.m_animations = std::move(carried->animations);
+			if(carried->written) self.rare_w().m_written_props = std::move(carried->written);
+			self.m_style_read = read;
 		}
 		else if(had_style)
 		{
@@ -509,17 +512,30 @@ namespace yurba::html
 		}
 
 		const bool has_transitions = !self.css().get_transitions().empty();
-		if(self.m_animations || !self.css().get_animations().empty() || (had_style && has_transitions) || custom_transitions)
+		const bool only_transitions = !self.m_animations && self.css().get_animations().empty() && !custom_transitions;
+		if(only_transitions && has_transitions && old_css && self.animated_props().empty() &&
+		   element_animations::starts_nothing(&self, *old_css, self.rare().m_written_props.get()))
 		{
+			if(self.m_rare_part) self.m_rare_part->m_animated_vars.clear();
+		}
+		else if(!only_transitions || (had_style && has_transitions))
+		{
+			// not displayed before: nothing to start a transition from
+			if(had_style && (old_css->get_display() == display_none || doc->in_undisplayed(&self))) had_style = false;
+
+			// content: none makes it display: none only after this
+			if(const auto* pseudo = had_style ? pseudo_element(&self) : nullptr; pseudo && !pseudo->has_content()) had_style = false;
+
 			double now = doc->animation_time();
 			if(!self.m_animations) self.m_animations.reset(new element_animations());
 
-			self.m_animations->style_changed(&self, had_style ? old_values : nullptr, now, had_style ? old_css.get() : nullptr);
+			self.m_animations->style_changed(&self, now, had_style ? old_css.get() : nullptr);
 			if(had_style && self.css().get_display() != display_none && (has_transitions || self.rare().m_written_props))
 				self.m_animations->written_transitions_changed(&self, self.rare().m_written_props.get(), now);
 
 			if(self.m_animations->empty() && self.animated_props().empty())
 			{
+				if(self.m_animations->m_registered) self.rare_w().m_still_animated = true;
 				self.m_animations.reset();
 				if(self.m_rare_part) self.m_rare_part->m_animated_vars.clear();
 			}
@@ -555,6 +571,8 @@ namespace yurba::html
 			}
 		}
 
+		if(has_transitions && is_one_of(self.m_tag, __tag_before_, __tag_after_)) doc->note_pseudo_transitions();
+
 		if(has_transitions)
 			self.rare_w().m_written_props = self.m_style.shared_props();
 		else if(self.m_rare_part)
@@ -572,6 +590,8 @@ namespace yurba::html
 	{
 		const document::ptr doc = get_document();
 
+		const int old_display = m_styles_computed ? (int) css().get_display() : -1;
+
 		// the style is the same for all, the transitions are the element's own
 		std::optional<style_pass> transitions;
 		if(!known.after->get_transitions().empty())
@@ -583,6 +603,7 @@ namespace yurba::html
 
 		m_text_css.reset();
 		m_css.share(known.after);
+		if(old_display == display_none && css().get_display() != display_none) doc->note_shown(this);
 		m_used_styles = known.used;
 		m_master_styles = known.rules->master;
 		m_style.share_props(known.props, known.ua_values, known.state);
@@ -665,6 +686,7 @@ namespace yurba::html
 
 		if(is_root()) doc->clear_style_cache();
 		if(pass.old_display != -1 && pass.old_display != (int) css().get_display()) m_display_changed = true;
+		if(pass.old_display == display_none && css().get_display() != display_none) doc->note_shown(this);
 
 		if(pass.old_display != -1 && pass.old_text_boxes != text_boxes_key(css()))
 			m_spaces_changed = std::any_of(m_children.begin(), m_children.end(), [](const element::ptr& c) { return c->is_text(); });
@@ -727,7 +749,7 @@ namespace yurba::html
 		if(!m_animations)
 		{
 			m_animations.reset(new element_animations());
-			m_animations->style_changed(this, nullptr, get_document()->animation_time());
+			m_animations->style_changed(this, get_document()->animation_time());
 		}
 
 		return m_animations.get();

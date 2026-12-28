@@ -4,8 +4,10 @@
 #include "html_tag.h"
 #include "edit_history.h"
 #include "el_option.h"
+#include <chrono>
 #include <climits>
 #include <memory>
+#include <vector>
 
 namespace yurba::html
 {
@@ -37,12 +39,28 @@ namespace yurba::html
 			// the selected option of a <select> that takes one
 			std::weak_ptr<el_option> m_chosen;
 
+			// what the user does in a list box; the numbers are those of the options
+			struct list_state
+			{
+					int anchor = -1; // a range starts here
+					int active = -1; // the keys move from here
+					bool pressing = false;
+					bool selects = true;      // the press selects; one with Ctrl can take back
+					std::vector<bool> before; // what was selected at the press
+					std::vector<bool> kept;   // what stays outside the range while the pointer moves
+					std::string typed;
+					std::chrono::steady_clock::time_point typed_at;
+			};
+
+			std::unique_ptr<list_state> m_list; // made at the first press or key
+
 		public:
 			explicit el_control(const std::shared_ptr<document>& doc);
 
 			std::string type() const;
 			bool is_text_field() const;
 			bool is_checkable() const;
+			static bool is_date_type(const std::string& type);
 			// a checkbox whose script set indeterminate
 			bool is_mixed() const;
 			bool is_select() const;
@@ -55,6 +73,9 @@ namespace yurba::html
 			bool read_only() const;
 
 			bool multi_line() const { return m_tag == _textarea_; }
+
+			// a <select> that shows its options as rows, with none selected at first
+			bool is_list_box() const;
 
 			bool focusable() const;
 
@@ -186,6 +207,18 @@ namespace yurba::html
 
 			void range_end();
 
+			// A press on a list box, the pointer moved with the button down (true if that changed the selection), the release.
+			// over: the element under the pointer; false if it is in no option that can be selected
+			bool list_press(const element* over, bool ctrl, bool shift);
+			bool list_drag(pixel_t y);
+			void list_release();
+			// above or below the list's rows
+			bool beside_list(pixel_t y);
+			// to its first selected option, or to this one without any; false if it is in view
+			bool scroll_to_selected(const std::shared_ptr<element>& option);
+			// a script or the markup chose the option (document::scroll_list_later)
+			void scroll_later(el_option* option);
+
 			elements_list options() const;
 			// the first selected option, -1 without one
 			int selected_index() const;
@@ -226,13 +259,14 @@ namespace yurba::html
 
 			void parse_attributes() override;
 
-			bool width_is_intrinsic() const override { return from_presentational_hint(_width_); }
+			bool width_is_intrinsic() const override { return css().fitted_width() || from_presentational_hint(_width_); }
 
 			bool height_is_intrinsic() const override { return from_presentational_hint(_height_); }
 
 			void set_attr(const char* name, const char* val) override;
 			void remove_attr(const char* name) override;
 			void copy_attributes(const html_tag& from) override;
+			void attributes_taken() override;
 			void on_click() override;
 			void compute_styles(bool recursive = true) override;
 			void fit_rows_height();
@@ -240,6 +274,8 @@ namespace yurba::html
 
 		private:
 			std::shared_ptr<element> text_box() const;
+			// the box itself stands on the line's baseline, not its margin
+			void stand_on_baseline();
 			// input_type: the InputEvent.inputType of the edit (insertText, deleteContentBackward, insertFromPaste...)
 			// before: the selection the user saw, when on_key widened it to the character a Backspace takes
 			void replace_selection(const std::string& text, const char* input_type = "insertText",
@@ -258,8 +294,23 @@ namespace yurba::html
 
 			bool takes_many() const { return m_tag == _select_ && get_attr("multiple"); }
 
-			// shows its options as a list, with none selected at first
-			bool is_list_box() const;
+			using option_rows = std::vector<std::shared_ptr<el_option>>;
+			option_rows rows() const;
+			// how many of them a list box shows
+			int shown_rows() const;
+			void fit_list_height();
+			static std::vector<bool> selected_rows(const option_rows& all);
+			// the options from a to b in either order, without the disabled ones
+			static void mark_rows(const option_rows& all, std::vector<bool>& states, int a, int b, bool on);
+			void select_rows(const option_rows& all, const std::vector<bool>& states);
+			void list_changed(const std::vector<bool>& before);
+			// the ring around it is drawn if a key moved there without selecting
+			void move_active(const option_rows& all, int index, bool ring);
+			bool scroll_to_row(const el_option& option);
+			bool on_list_key(control_key key, bool ctrl, bool shift);
+			bool on_list_char(char32_t ch);
+			void draw_color(uint_ptr hdc, position box) const;
+
 			el_option* chosen() const;
 			// a drop-down without a selected option gets the first one that is not disabled
 			void choose_default();
@@ -274,6 +325,12 @@ namespace yurba::html
 			void value_changed(bool user);
 			// field-sizing: content
 			void fit_field_width();
+			// the characters of size or cols
+			int columns() const;
+			void fit_columns_width();
+			void fit_select_width();
+			void fit_select_text();
+			void draw_select_arrow(uint_ptr hdc, position box, const std::shared_ptr<render_item>& ri) const;
 	};
 } // namespace yurba::html
 

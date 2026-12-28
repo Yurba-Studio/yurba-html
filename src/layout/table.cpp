@@ -38,11 +38,11 @@ void yurba::html::table_grid::add_cell(const std::shared_ptr<render_item>& el)
 	cell.el = el;
 	cell.colspan = parse_span(el->src_el()->get_attr("colspan", "1"), 1, 1, 1000);
 
-	// rowspan=0 acts as 1: row groups aren't tracked
+	// 0: to the end of the row group
 	cell.rowspan = parse_span(el->src_el()->get_attr("rowspan", "1"), 1, 0, 65534);
 	if(cell.rowspan == 0)
 	{
-		cell.rowspan = 1;
+		cell.rowspan = 65534;
 	}
 
 	cell.borders = el->get_borders();
@@ -63,12 +63,25 @@ void yurba::html::table_grid::add_cell(const std::shared_ptr<render_item>& el)
 	}
 }
 
-void yurba::html::table_grid::begin_row(const std::shared_ptr<render_item>& row)
+void yurba::html::table_grid::begin_group()
+{
+	const int end = static_cast<int>(m_cells.size());
+	for(int row = m_group_start; row < end; row++)
+	{
+		for(auto& c : m_cells[row])
+			c.rowspan = std::min(c.rowspan, end - row);
+	}
+
+	m_group_start = end;
+}
+
+void yurba::html::table_grid::begin_row(const std::shared_ptr<render_item>& row, bool in_body)
 {
 	std::vector<table_cell> r;
 	m_cells.push_back(r);
 
 	m_rows.emplace_back(0, row);
+	m_rows.back().in_body = in_body;
 }
 
 bool yurba::html::table_grid::is_rowspanned(int r, int c)
@@ -92,6 +105,7 @@ bool yurba::html::table_grid::is_rowspanned(int r, int c)
 
 void yurba::html::table_grid::finish()
 {
+	begin_group();
 	m_rows_count = static_cast<int>(m_cells.size());
 	m_cols_count = 0;
 
@@ -837,6 +851,15 @@ void yurba::html::table_grid::calc_rows_height(pixel_t blockHeight, pixel_t /*bo
 	{
 		pixel_t extra_height = blockHeight - min_table_height;
 		int auto_count = 0;
+		int body_count = 0;
+		for(auto& row : m_rows)
+			body_count += row.in_body;
+
+		// a head and a foot grow only in a table without other rows
+		auto grows = [&](const table_row& row)
+		{
+			return row.in_body || !body_count;
+		};
 
 		for(auto& row : m_rows)
 		{
@@ -855,7 +878,7 @@ void yurba::html::table_grid::calc_rows_height(pixel_t blockHeight, pixel_t /*bo
 					break;
 				}
 			}
-			else if(row.css_height.is_predefined())
+			else if(row.css_height.is_predefined() && grows(row))
 			{
 				auto_count++;
 			}
@@ -868,7 +891,7 @@ void yurba::html::table_grid::calc_rows_height(pixel_t blockHeight, pixel_t /*bo
 				pixel_t extra_row_height = extra_height / pixel_t(auto_count);
 				for(auto& row : m_rows)
 				{
-					if(row.css_height.is_predefined())
+					if(row.css_height.is_predefined() && grows(row))
 					{
 						row.height += extra_row_height;
 					}
@@ -878,10 +901,10 @@ void yurba::html::table_grid::calc_rows_height(pixel_t blockHeight, pixel_t /*bo
 			{
 				if(!m_rows.empty())
 				{
-					pixel_t extra_row_height = extra_height / pixel_t(static_cast<int>(m_rows.size()));
+					pixel_t extra_row_height = extra_height / pixel_t(body_count ? body_count : static_cast<int>(m_rows.size()));
 					for(auto& row : m_rows)
 					{
-						row.height += extra_row_height;
+						if(grows(row)) row.height += extra_row_height;
 					}
 				}
 			}

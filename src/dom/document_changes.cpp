@@ -653,6 +653,29 @@ namespace yurba::html
 		if(is_in_tree(option.get(), m_root.get())) m_changed_options.push_back(option);
 	}
 
+	void document::scroll_list_later(const element::ptr& list, const element::ptr& option)
+	{
+		for(auto& one : m_list_scrolls)
+		{
+			if(one.list.lock() != list) continue;
+
+			one.option = option;
+			return;
+		}
+
+		m_list_scrolls.push_back({list, option});
+	}
+
+	void document::scroll_lists()
+	{
+		for(const auto& one : std::exchange(m_list_scrolls, {}))
+		{
+			const element::ptr list = one.list.lock();
+			auto ctl = as_control(list);
+			if(ctl && is_in_tree(list.get(), m_root.get()) && ctl->scroll_to_selected(one.option.lock())) repaint_element(list);
+		}
+	}
+
 	elements_list document::take_changed_options()
 	{
 		elements_list ret;
@@ -692,6 +715,17 @@ namespace yurba::html
 		apply_structure_restyles(nullptr);
 		apply_pending_restyles(nullptr);
 		flush_unhidden();
+		m_just_shown.clear();
+	}
+
+	bool document::in_undisplayed(const element* el) const
+	{
+		for(const element* p = el->parent_ptr(); p; p = p->parent_ptr())
+		{
+			if(p->css().get_display() == display_none || m_just_shown.contains(p)) return true;
+		}
+
+		return false;
 	}
 
 	namespace
@@ -759,19 +793,25 @@ namespace yurba::html
 
 		if(!top || last != m_root.get()) return false;
 
-		if(!el->initialized())
-		{
-			if(has_svg_definitions(el, false)) return false;
+		if(!el->initialized() && has_svg_definitions(el, false)) return false;
 
-			el->parse_attributes();
-			if(auto tag = dynamic_cast<html_tag*>(el.get())) tag->save_presentational_hints();
-			add_field_texts(this, el);
-			mark_initialized(el);
+		if(el->initialized() && dynamic_cast<el_image*>(el.get()))
+		{
 			start_hidden_loads(el);
 		}
-		else if(dynamic_cast<el_image*>(el.get()))
+		else
 		{
-			start_hidden_loads(el);
+			std::vector<element::ptr> found;
+			prepare_new(el, &found);
+
+			// a new definition is used outside: styled now, as in a new element
+			for(const auto& e : found)
+			{
+				if(has_svg_definitions(e, false)) return false;
+			}
+
+			for(const auto& e : found)
+				start_hidden_loads(e);
 		}
 
 		top->m_hidden_stale = true;
@@ -847,7 +887,7 @@ namespace yurba::html
 
 				const bool quiet = m_quiet_restyle;
 				m_quiet_restyle = true;
-				restyle(el);
+				restyle(el, true);
 				m_quiet_restyle = quiet;
 			}
 		}
@@ -889,11 +929,7 @@ namespace yurba::html
 			below_changed = true;
 
 			std::string custom_before = tag->m_style.custom_properties_text();
-			tag->reset_styles_self();
-			tag->apply_stylesheet_self(m_master_css);
-			tag->apply_presentational_hints_self();
-			tag->apply_stylesheet_self(m_styles);
-			tag->apply_stylesheet_self(m_user_css);
+			tag->match_rules(m_master_css, m_styles, m_user_css);
 			if(tag->m_style.custom_properties_text() != custom_before) tag->restore_vars();
 
 			(*it)->compute_styles(false);
@@ -974,6 +1010,7 @@ namespace yurba::html
 		collect_structure_changes();
 		apply_structure_restyles(&chain);
 		apply_pending_restyles(&chain);
+		m_just_shown.clear();
 		return !in_container();
 	}
 

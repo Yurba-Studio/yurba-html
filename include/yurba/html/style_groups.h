@@ -170,12 +170,12 @@ namespace yurba::html
 	inline bool style_same(const css_box_shadow& a, const css_box_shadow& b)
 	{
 		return style_same(a.x, b.x) && style_same(a.y, b.y) && style_same(a.blur, b.blur) && style_same(a.spread, b.spread) &&
-		       a.color == b.color && a.inset == b.inset;
+		       style_same(a.color, b.color) && a.inset == b.inset;
 	}
 
 	inline bool style_same(const css_text_shadow& a, const css_text_shadow& b)
 	{
-		return style_same(a.x, b.x) && style_same(a.y, b.y) && style_same(a.blur, b.blur) && a.color == b.color;
+		return style_same(a.x, b.x) && style_same(a.y, b.y) && style_same(a.blur, b.blur) && style_same(a.color, b.color);
 	}
 
 	template<class A, class B>
@@ -407,6 +407,10 @@ namespace yurba::html
 	}
 
 	// inherited text, font and color properties, plus a few non-inherited text ones
+	// style_text::m_font_size_kind when it is not a keyword (font_size_medium and so on)
+	inline constexpr int font_size_kind_relative = -1; // to a keyword: em, %, smaller, larger
+	inline constexpr int font_size_kind_absolute = -2; // a length: the same in every family
+
 	struct style_text
 	{
 			text_align m_text_align = text_align_start;
@@ -422,6 +426,8 @@ namespace yurba::html
 			std::string m_list_style_image_baseurl;
 			uint_ptr m_font = 0;
 			css_length m_font_size = 0;
+			// where the size comes from: keywords are smaller in font-family: monospace, 13px and not 16px
+			int m_font_size_kind = font_size_medium;
 			std::string m_font_family;
 			css_length m_font_weight;
 			font_style m_font_style;
@@ -483,9 +489,9 @@ namespace yurba::html
 		       style_same(a.m_line_height, b.m_line_height) && style_same(a.m_list_style_type, b.m_list_style_type) &&
 		       style_same(a.m_list_style_position, b.m_list_style_position) && style_same(a.m_list_style_image, b.m_list_style_image) &&
 		       style_same(a.m_list_style_image_baseurl, b.m_list_style_image_baseurl) && style_same(a.m_font, b.m_font) &&
-		       style_same(a.m_font_size, b.m_font_size) && style_same(a.m_font_family, b.m_font_family) &&
-		       style_same(a.m_font_weight, b.m_font_weight) && style_same(a.m_font_style, b.m_font_style) &&
-		       style_same(a.m_text_emphasis_style, b.m_text_emphasis_style) &&
+		       style_same(a.m_font_size, b.m_font_size) && a.m_font_size_kind == b.m_font_size_kind &&
+		       style_same(a.m_font_family, b.m_font_family) && style_same(a.m_font_weight, b.m_font_weight) &&
+		       style_same(a.m_font_style, b.m_font_style) && style_same(a.m_text_emphasis_style, b.m_text_emphasis_style) &&
 		       style_same(a.m_font_variation_settings, b.m_font_variation_settings) &&
 		       style_same(a.m_text_emphasis_color, b.m_text_emphasis_color) &&
 		       style_same(a.m_text_emphasis_position, b.m_text_emphasis_position) && style_same(a.m_font_metrics, b.m_font_metrics) &&

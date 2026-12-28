@@ -351,7 +351,7 @@ namespace yurba::html
 	void html::html_tag::apply_stylesheet_self(const html::css& stylesheet)
 	{
 		// their rules come through their parent: a universal selector does not match them
-		if(m_tag == __tag_before_ || m_tag == __tag_after_) return;
+		if(m_tag == __tag_before_ || m_tag == __tag_after_ || is_field_part(m_tag)) return;
 
 		const html_tag* origin = this;
 		if(m_tag == __tag_backdrop_)
@@ -713,6 +713,7 @@ namespace yurba::html
 	html::element::ptr html::html_tag::get_element_before(const style& style, bool create)
 	{
 		if(is_range_input()) return find_slider_part(__tag_slider_thumb_);
+		if(is_file_input()) return find_file_button();
 
 		if(m_tag == _progress_ || m_tag == _meter_)
 		{
@@ -821,8 +822,9 @@ namespace yurba::html
 	{
 		for(auto& el : m_children)
 		{
-			if(el->css().get_display() != display_inline_text && (recursive || el->tag() == __tag_before_ || el->tag() == __tag_after_ ||
-			                                                      (el->tag() == __tag_field_text_ && is_range_input())))
+			if(el->css().get_display() != display_inline_text &&
+			   (recursive || el->tag() == __tag_before_ || el->tag() == __tag_after_ ||
+			    (el->tag() == __tag_field_text_ && (is_range_input() || is_file_input()))))
 			{
 				el->refresh_styles();
 			}
@@ -955,6 +957,35 @@ namespace yurba::html
 		{
 			m_style.queue(m_hints, context_own);
 		}
+	}
+
+	void html_tag::match_rules(const html::css& master, const html::css& page, const html::css& user)
+	{
+		reset_styles_self();
+
+		html_tag* parts[2] = {};
+		if(is_one_of(m_tag, _input_, _textarea_, _progress_, _meter_))
+		{
+			const element::ptr found[2] = {get_element_before(style(), false), get_element_after(style(), false)};
+			for(size_t i = 0; i < 2; i++)
+			{
+				if(!found[i] || !is_field_part(found[i]->tag())) continue;
+
+				parts[i] = found[i]->as_html_tag();
+				parts[i]->m_style.clear();
+				parts[i]->m_var_decls.clear();
+			}
+		}
+
+		apply_stylesheet_self(master);
+		apply_presentational_hints_self();
+		for(html_tag* part : parts)
+		{
+			if(part) part->apply_presentational_hints_self();
+		}
+
+		apply_stylesheet_self(page);
+		apply_stylesheet_self(user);
 	}
 
 	void html_tag::apply_presentational_hints()

@@ -157,13 +157,19 @@ namespace yurba::html
 			return true;
 		}
 
+		// currentcolor equals only currentcolor, whatever the element's color was and is
+		bool colors_equal(const web_color& a, const web_color& b)
+		{
+			return a.follows_color == b.follows_color && (a.follows_color || a == b);
+		}
+
 		bool shadows_equal(const std::vector<css_box_shadow>& a, const std::vector<css_box_shadow>& b)
 		{
 			if(a.size() != b.size()) return false;
 
 			for(size_t i = 0; i < a.size(); i++)
 			{
-				if(a[i].inset != b[i].inset || a[i].color != b[i].color || !lengths_equal(a[i].x, b[i].x) ||
+				if(a[i].inset != b[i].inset || !colors_equal(a[i].color, b[i].color) || !lengths_equal(a[i].x, b[i].x) ||
 				   !lengths_equal(a[i].y, b[i].y) || !lengths_equal(a[i].blur, b[i].blur) || !lengths_equal(a[i].spread, b[i].spread))
 					return false;
 			}
@@ -423,8 +429,32 @@ namespace yurba::html
 			case ap_box_shadow:
 				return shadows_equal(a.shadows, b.shadows);
 			default:
-				return a.color == b.color;
+				return colors_equal(a.color, b.color);
 			}
+		}
+
+		bool follows_color(int prop, const anim_value& value)
+		{
+			if(prop == ap_box_shadow) return std::ranges::any_of(value.shadows, [](const auto& sh) { return sh.color.follows_color; });
+			return prop >= ap_background_color && prop <= ap_border_left_color && value.color.follows_color;
+		}
+
+		anim_value with_color(anim_value value, const web_color& current)
+		{
+			if(value.color.follows_color) value.color = current;
+
+			for(auto& sh : value.shadows)
+			{
+				if(sh.color.follows_color) sh.color = current;
+			}
+
+			return value;
+		}
+
+		anim_value interpolate(int prop, const anim_value& a, const anim_value& b, double t, size box, const web_color& current)
+		{
+			if(!follows_color(prop, a) && !follows_color(prop, b)) return interpolate(prop, a, b, t, box);
+			return interpolate(prop, with_color(a, current), with_color(b, current), t, box);
 		}
 
 		anim_value interpolate(int prop, const anim_value& a, const anim_value& b, double t, size box)
@@ -601,6 +631,18 @@ namespace yurba::html
 		get_value(css, prop, current);
 		if(values_equal(prop, current, value)) return false;
 
+		// ap_color comes first, so the color is the one shown now
+		if(follows_color(prop, value))
+		{
+			const anim_value shown = with_color(value, css.get_color().followed());
+			return set_known_value(css, prop, shown);
+		}
+
+		return set_known_value(css, prop, value);
+	}
+
+	bool element_animations::set_known_value(css_properties& css, int prop, const anim_value& value)
+	{
 		if(ap_is_length(prop))
 		{
 			if(prop <= ap_max_height)
@@ -629,7 +671,7 @@ namespace yurba::html
 			break;
 
 		case ap_color:
-			css.g_text().m_color = value.color;
+			css.set_color(value.color);
 			break;
 
 		case ap_background_color:
@@ -867,7 +909,7 @@ namespace yurba::html
 			doc.cvt_units(sh.y, text.m_font_metrics, 0_px);
 			doc.cvt_units(sh.blur, text.m_font_metrics, 0_px);
 			doc.cvt_units(sh.spread, text.m_font_metrics, 0_px);
-			if(sh.color.is_current_color) sh.color = text.m_color;
+			if(sh.color.is_current_color) sh.color = text.m_color.followed();
 		}
 
 		return true;
@@ -885,7 +927,7 @@ namespace yurba::html
 			if(!v.is<web_color>()) return false;
 
 			out.color = v.get<web_color>();
-			if(out.color.is_current_color) out.color = current;
+			if(out.color.is_current_color) out.color = prop == ap_color ? current : current.followed();
 			return true;
 		};
 

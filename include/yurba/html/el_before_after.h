@@ -25,6 +25,8 @@ namespace yurba::html
 			void refresh_styles(bool recursive = true) override;
 			void forget_rules();
 			void take_rules(const el_before_after_base& src);
+			// false: content is none, there is no such pseudo-element
+			bool has_content() const;
 
 			// the text of open-quote and close-quote; the style has to be known
 			void fill_quotes();

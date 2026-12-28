@@ -22,6 +22,7 @@ namespace yurba::html
 			pixel_t bottom;
 			css_length css_height;
 			pixel_t min_height;
+			bool in_body = true; // not of a head or a foot
 
 			table_row()
 			{
@@ -36,30 +37,6 @@ namespace yurba::html
 			}
 
 			table_row(pixel_t h, const std::shared_ptr<render_item>& row);
-
-			table_row(const table_row& val)
-			{
-				min_height = val.min_height;
-				top = val.top;
-				bottom = val.bottom;
-				border_bottom = val.border_bottom;
-				border_top = val.border_top;
-				height = val.height;
-				css_height = val.css_height;
-				el_row = val.el_row;
-			}
-
-			table_row(table_row&& val) noexcept
-			{
-				min_height = val.min_height;
-				top = val.top;
-				bottom = val.bottom;
-				border_bottom = val.border_bottom;
-				border_top = val.border_top;
-				height = val.height;
-				css_height = val.css_height;
-				el_row = std::move(val.el_row);
-			}
 	};
 
 	struct table_column
@@ -140,6 +117,7 @@ namespace yurba::html
 		private:
 			int m_rows_count = 0;
 			int m_cols_count = 0;
+			int m_group_start = 0;
 			rows m_cells;
 			table_column::vector m_columns;
 			table_row::vector m_rows;
@@ -150,7 +128,9 @@ namespace yurba::html
 
 		public:
 			void clear();
-			void begin_row(const std::shared_ptr<render_item>& row);
+			// spans end with their row group
+			void begin_group();
+			void begin_row(const std::shared_ptr<render_item>& row, bool in_body);
 			void add_cell(const std::shared_ptr<render_item>& el);
 			bool is_rowspanned(int r, int c);
 			void finish();

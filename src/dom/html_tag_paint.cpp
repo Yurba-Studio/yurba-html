@@ -4,6 +4,7 @@
 
 #include "document.h"
 #include "document_container.h"
+#include "el_control.h"
 #include "element_animations.h"
 #include "html_tag.h"
 #include "iterators.h"
@@ -65,7 +66,49 @@ namespace yurba::html
 			position outer_bounds(const position& border_box) const;
 			void draw_shadows(const position& border_box, const border_radiuses& outer_radius, bool inset);
 			void draw_layers(const background* bg, const position& pos);
+			template<class F>
+			void around_legend(const position& border_box, const position& legend, const F& draw_border);
 			void draw_box();
+	};
+
+	// The border and the background of a fieldset begin at the middle of its legend, not above it: while this lives, the
+	// outlines of the box are of what is painted.
+	struct fieldset_paint
+	{
+			render_item& ri;
+			const std::shared_ptr<render_item> legend;
+			margins padding;
+			margins borders;
+			position legend_border_box; // from the content box
+
+			explicit fieldset_paint(render_item& box) : ri(box), legend(box.legend_box())
+			{
+				if(!legend) return;
+
+				padding = ri.get_paddings();
+				borders = ri.get_borders();
+
+				legend_border_box = legend->pos();
+				legend_border_box += legend->get_paddings();
+				legend_border_box += legend->get_borders();
+
+				const pixel_t room = ri.legend_room();
+				const pixel_t border = borders.top - room;
+				const pixel_t down = std::max(0_px, (legend_border_box.height - border) / 2_px);
+				ri.bxw().m_borders.top = border;
+				ri.bxw().m_padding.top = padding.top + room - down;
+			}
+
+			~fieldset_paint()
+			{
+				if(!legend) return;
+
+				ri.bxw().m_borders = borders;
+				ri.bxw().m_padding = padding;
+			}
+
+			fieldset_paint(const fieldset_paint&) = delete;
+			fieldset_paint& operator=(const fieldset_paint&) = delete;
 	};
 
 	void html_tag::background_painter::draw_inline_box(const position& box_, bool first, bool last)
@@ -268,8 +311,33 @@ namespace yurba::html
 		}
 	}
 
+	// the top border has a gap where the legend is
+	template<class F>
+	void html_tag::background_painter::around_legend(const position& border_box, const position& legend, const F& draw_border)
+	{
+		const pixel_t inner_top = border_box.top() + ri->border_top();
+		const position parts[] = {
+			position(border_box.left(), border_box.top(), legend.left() - border_box.left(), border_box.height),
+			position(legend.right(), border_box.top(), border_box.right() - legend.right(), border_box.height),
+			position(legend.left(), inner_top, legend.width, border_box.bottom() - inner_top),
+		};
+
+		document_container* container = self.get_document()->container();
+		for(position part : parts)
+		{
+			if(part.width <= 0_px || part.height <= 0_px) continue;
+
+			part.round(dpr);
+			container->set_clip(part, border_radiuses());
+			draw_border();
+			container->del_clip();
+		}
+	}
+
 	void html_tag::background_painter::draw_box()
 	{
+		const fieldset_paint fieldset(*ri);
+
 		position pos = ri->pos();
 		pos.x += x;
 		pos.y += y;
@@ -292,28 +360,131 @@ namespace yurba::html
 				draw_shadows(border_box, outer_radius, false);
 			}
 
-			const background* bg = economy ? nullptr : self.get_background();
+			const bool native = self.css().native_look();
+			const background* bg = economy || native ? nullptr : self.get_background();
 			if(bg) draw_layers(bg, pos);
+			if(native) self.draw_native_look(hdc, border_box, !economy);
 
 			if(!shadows.empty() && !economy)
 			{
 				draw_shadows(border_box, outer_radius, true);
 			}
 
-			borders bdr = self.css().get_borders();
-
-			// border styles are drawn until the border-image loads
-			bool image_drawn = self.css().get_border_image().is_set() &&
-			                   draw_border_image(hdc, self.css().get_border_image(), border_box, ri->get_borders(),
-			                                     self.css().get_image_rendering(), self.get_document()->container());
-
-			if(!image_drawn && bdr.is_visible())
+			auto draw_border = [&]
 			{
-				border_box.round(dpr);
-				bdr.radius = self.css().get_borders().radius.calc_percents(border_box.width, border_box.height);
-				self.get_document()->container()->draw_borders(hdc, bdr, border_box, self.is_root());
+				borders bdr = self.css().get_borders();
+
+				// border styles are drawn until the border-image loads
+				bool image_drawn = self.css().get_border_image().is_set() &&
+				                   draw_border_image(hdc, self.css().get_border_image(), border_box, ri->get_borders(),
+				                                     self.css().get_image_rendering(), self.get_document()->container());
+
+				if(!image_drawn && !native && bdr.is_visible())
+				{
+					border_box.round(dpr);
+					bdr.radius = self.css().get_borders().radius.calc_percents(border_box.width, border_box.height);
+					self.get_document()->container()->draw_borders(hdc, bdr, border_box, self.is_root());
+				}
+			};
+
+			if(!fieldset.legend)
+			{
+				draw_border();
+				return;
 			}
+
+			position legend = fieldset.legend_border_box;
+			legend.x += ri->pos().x + x;
+			legend.y += ri->pos().y + y;
+			around_legend(border_box, legend, draw_border);
 		}
+	}
+
+	// the colors are those of Chrome on Windows
+	void html_tag::draw_native_look(uint_ptr hdc, position box, bool fill) const
+	{
+		struct look
+		{
+				web_color fill;
+				web_color line;
+		};
+
+		// a button, a dark button, a field and a dark field: at rest, under the pointer, pressed and disabled
+		static const look looks[4][4] = {
+			{
+				{web_color(0xef, 0xef, 0xef), web_color(0x76, 0x76, 0x76)},
+				{web_color(0xe5, 0xe5, 0xe5), web_color(0x4f, 0x4f, 0x4f)},
+				{web_color(0xf5, 0xf5, 0xf5), web_color(0x8d, 0x8d, 0x8d)},
+				{web_color(217, 217, 217, 113), web_color(153, 153, 153, 118)},
+			},
+			{
+				{web_color(0x6b, 0x6b, 0x6b), web_color(0x6b, 0x6b, 0x6b)},
+				{web_color(0x7b, 0x7b, 0x7b), web_color(0x7b, 0x7b, 0x7b)},
+				{web_color(0x61, 0x61, 0x61), web_color(0x61, 0x61, 0x61)},
+				{web_color(0x36, 0x36, 0x36), web_color(0x36, 0x36, 0x36)},
+			},
+			{
+				{web_color(0xff, 0xff, 0xff), web_color(0x76, 0x76, 0x76)},
+				{web_color(0xff, 0xff, 0xff), web_color(0x4f, 0x4f, 0x4f)},
+				{web_color(0xff, 0xff, 0xff), web_color(0x8d, 0x8d, 0x8d)},
+				{web_color(245, 245, 245, 174), web_color(129, 129, 129, 95)},
+			},
+			{
+				{web_color(0x3b, 0x3b, 0x3b), web_color(0x85, 0x85, 0x85)},
+				{web_color(0x3b, 0x3b, 0x3b), web_color(0xac, 0xac, 0xac)},
+				{web_color(0x3b, 0x3b, 0x3b), web_color(0x6e, 0x6e, 0x6e)},
+				{web_color(0x3b, 0x3b, 0x3b), web_color(0x62, 0x62, 0x62)},
+			},
+		};
+
+		const html_tag* control = this;
+		if(m_tag == __tag_file_button_)
+		{
+			const element* field = parent_ptr() ? parent_ptr()->parent_ptr() : nullptr;
+			if(field && field->as_html_tag()) control = field->as_html_tag();
+		}
+
+		int state = 0;
+		if(control->control_disabled())
+			state = 3;
+		else if(has_pseudo_class(_active_))
+			state = 2;
+		else if(has_pseudo_class(_hover_))
+			state = 1;
+
+		const look& use = looks[(is_push_button() ? 0 : 2) + (css().is_dark_scheme() ? 1 : 0)][state];
+		const document::ptr doc = get_document();
+		const double dpr = device_pixel_ratio();
+		box.round(dpr);
+
+		// whole device pixels, as a border
+		borders line;
+		line.left.width = static_cast<float>(std::max(1.0, std::floor(dpr)) / dpr);
+		line.left.style = border_style_solid;
+		line.left.color = use.line;
+		line.top = line.right = line.bottom = line.left;
+
+		border_radiuses& r = line.radius;
+		r.top_left_x = r.top_left_y = r.top_right_x = r.top_right_y = 2_px;
+		r.bottom_right_x = r.bottom_right_y = r.bottom_left_x = r.bottom_left_y = 2_px;
+		r.fix_values(box.width, box.height);
+
+		if(fill)
+		{
+			// up to the middle of an opaque line, so that nothing shows between the two
+			const pixel_t inset = use.line.alpha == 255 ? line.left.width / 2_px : line.left.width;
+			const margins inside = {inset, inset, inset, inset};
+
+			background_layer layer;
+			layer.border_box = box;
+			layer.border_box -= inside;
+			layer.clip_box = layer.origin_box = layer.border_box;
+			layer.border_radius = line.radius;
+			layer.border_radius -= inside;
+			doc->container()->draw_solid_fill(hdc, layer, use.fill);
+		}
+
+		doc->container()->draw_borders(hdc, line, box, false);
 	}
 
 	void html::html_tag::draw_background(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const std::shared_ptr<render_item>& ri)
@@ -403,7 +574,7 @@ namespace yurba::html
 			}
 		}
 
-		if(css().get_outline_style() != border_style_none && css().get_outline_width().val() > 0)
+		if(css().has_outline())
 		{
 			position border_box = pos;
 			border_box += ri->get_paddings();
@@ -414,33 +585,24 @@ namespace yurba::html
 
 			const pixel_t offset = static_cast<pixel_t>(css().get_outline_offset().val());
 
-			// a ring of the given width whose outer edge is grow outside the border box
-			auto ring = [&](pixel_t grow, pixel_t width, border_style style, web_color c)
+			// a ring of the given width whose outer edge is grow outside the border box; corner makes its radii
+			auto ring = [&](pixel_t grow, pixel_t width, border_style style, web_color c, const auto& corner)
 			{
 				position box = border_box;
 
-				// rounded corners grow by the offset and width; square ones stay square
 				border_radiuses radius = css().get_borders().radius.calc_percents(box.width, box.height);
-
-				auto grow_corner = [grow](pixel_t& r)
+				for(pixel_t* r : {&radius.top_left_x, &radius.top_left_y, &radius.top_right_x, &radius.top_right_y, &radius.bottom_right_x,
+				                  &radius.bottom_right_y, &radius.bottom_left_x, &radius.bottom_left_y})
 				{
-					if(r > 0_px) r = std::max(0_px, r + grow);
-				};
-
-				grow_corner(radius.top_left_x);
-				grow_corner(radius.top_left_y);
-				grow_corner(radius.top_right_x);
-				grow_corner(radius.top_right_y);
-				grow_corner(radius.bottom_right_x);
-				grow_corner(radius.bottom_right_y);
-				grow_corner(radius.bottom_left_x);
-				grow_corner(radius.bottom_left_y);
+					*r = corner(*r);
+				}
 
 				box.x -= grow;
 				box.y -= grow;
 				box.width += grow * 2;
 				box.height += grow * 2;
 				box.round(device_pixel_ratio());
+				radius.fix_values(box.width, box.height);
 
 				border side;
 				side.width = width;
@@ -456,14 +618,36 @@ namespace yurba::html
 
 			if(css().get_outline_style() == outline_style_auto)
 			{
-				// Chrome's focus ring: 2px of the colour outside 1px of white, whatever the width
-				ring(offset + 1_px, 1_px, border_style_solid, web_color(255, 255, 255));
-				ring(offset + 3_px, 2_px, border_style_solid, color);
+				// Chrome's focus ring: 2px of the color and 1px of white around it, whatever the width. The color is on the
+				// inner side of the edge of a box with borders and on the middle of the edge of another.
+				const margins& bdr = ri->get_borders();
+				const auto* control = dynamic_cast<const el_control*>(this);
+				const bool drawn_check = control && control->is_checkable() && css().get_appearance() != appearance_none;
+				const bool bordered = bdr.left >= 1_px && bdr.top >= 1_px && bdr.right >= 1_px && bdr.bottom >= 1_px && !drawn_check;
+				const pixel_t edge = offset + (bordered ? 0_px : 1_px);
+
+				// of the middle line
+				const pixel_t least = css().native_look() || drawn_check ? 2_px : 3_px;
+				const auto corner_out = [&](pixel_t out)
+				{
+					return [least, offset, out](pixel_t r)
+					{
+						return std::max(least, r > 0_px ? r + offset : 0_px) + out;
+					};
+				};
+
+				const web_color around = css().is_dark_scheme() ? web_color(16, 16, 16) : web_color(255, 255, 255);
+				ring(edge + 1_px, 1_px, border_style_solid, around, corner_out(2_px));
+				ring(edge, 2_px, border_style_solid, color, corner_out(1_px));
 			}
 			else
 			{
 				const pixel_t width = static_cast<pixel_t>(css().get_outline_width().val());
-				ring(offset + width, width, static_cast<border_style>(css().get_outline_style()), color);
+				const pixel_t grow = offset + width;
+
+				// rounded corners grow by the offset and width; square ones stay square
+				ring(grow, width, static_cast<border_style>(css().get_outline_style()), color,
+				     [grow](pixel_t r) { return r > 0_px ? std::max(0_px, r + grow) : r; });
 			}
 		}
 	}

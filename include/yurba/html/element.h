@@ -115,6 +115,8 @@ namespace yurba::html
 			void push_front(const value_type& el) { insert(begin(), el); }
 
 			const_iterator insert(const_iterator pos, const value_type& el);
+			// at the end; el was in no list yet
+			void append_new(value_type el);
 			const_iterator erase(const_iterator pos);
 			void remove(const value_type& el);
 			// a long list goes one child at a time, not down the chain of owners
@@ -366,6 +368,20 @@ namespace yurba::html
 		return t_keep_styles && t_keep_styles->contains(e);
 	}
 
+	// the inner boxes of form fields: no selector matches them, their rules (::placeholder) come through the field
+	inline bool is_field_part(string_id tag)
+	{
+		return tag >= __tag_placeholder_ && tag <= __tag_meter_native_value_;
+	}
+
+	enum class node_kind : uint8_t
+	{
+		other,
+		text,
+		comment,
+		tag, // html_tag
+	};
+
 	class element : public std::enable_shared_from_this<element>
 	{
 			friend class line_box;
@@ -381,6 +397,20 @@ namespace yurba::html
 			using weak_ptr = std::weak_ptr<element>;
 
 		private:
+			friend class child_list;
+			// Walks over the tree read these of every node: together, they take one line of the processor's cache.
+			// this element's place in its parent's child_list
+			std::shared_ptr<element> m_next_sibling;
+
+		protected:
+			string_id m_tag = empty_id;
+			node_kind m_kind = node_kind::other;
+			bool m_anonymous = false;
+			child_list m_children;
+
+		private:
+			void* m_script_data = nullptr;
+
 			// What few elements have (list items, contain-intrinsic-size: auto, container queries, a kept scroll),
 			// allocated at the first write; a read of a missing part sees the defaults. Every element was 64 bytes bigger
 			// with these and the flags below spread between wider fields.
@@ -453,9 +483,6 @@ namespace yurba::html
 			void set_kept_bar_pass(unsigned pass) { erare_w().kept_bar_pass = pass; }
 
 		private:
-			friend class child_list;
-			// this element's place in its parent's child_list
-			std::shared_ptr<element> m_next_sibling;
 			element* m_prev_sibling = nullptr;
 			child_list* m_in_list = nullptr;
 
@@ -463,7 +490,6 @@ namespace yurba::html
 			std::weak_ptr<element> m_parent;
 			element* m_parent_raw = nullptr; // m_parent's object, while it lives
 			std::weak_ptr<document> m_doc;
-			child_list m_children;
 			css_ptr m_css;
 			std::vector<std::weak_ptr<render_item>> m_renders;
 			used_list m_used_styles;
@@ -485,7 +511,6 @@ namespace yurba::html
 			unsigned m_paint_version = 0;
 			unsigned m_content_version = 0;
 			uint64_t m_counter_sig = 0;
-			void* m_script_data = nullptr;
 
 		public:
 			std::shared_ptr<css_properties> m_text_css;
@@ -547,6 +572,10 @@ namespace yurba::html
 			bool is_table_skip() const;
 
 			std::shared_ptr<document> get_document() const;
+
+			// get_document() == doc, without a reference
+			bool in_document(const std::shared_ptr<document>& doc) const { return !m_doc.owner_before(doc) && !doc.owner_before(m_doc); }
+
 			// device px per CSS px where the document is shown (1 without a container)
 			double device_pixel_ratio() const;
 			const child_list& children() const;
@@ -604,6 +633,8 @@ namespace yurba::html
 			virtual element::ptr select_one(const css_selector& selector);
 
 			virtual bool appendChild(const ptr& el);
+			// for a parser: el is new, and nothing has to know that this element got a child
+			void append_new(ptr el);
 			// before = nullptr appends
 			virtual bool insertBefore(const ptr& el, const ptr& before);
 			virtual bool removeChild(const ptr& el);
@@ -632,7 +663,9 @@ namespace yurba::html
 			virtual void reset_styles();
 
 			virtual string_id id() const;
-			virtual string_id tag() const;
+
+			string_id tag() const { return m_tag; }
+
 			virtual const char* get_tagName() const;
 			virtual void set_tagName(const char* tag);
 
@@ -655,13 +688,21 @@ namespace yurba::html
 			virtual void refresh_styles(bool recursive = true);
 			virtual bool is_white_space() const;
 
-			virtual bool is_anonymous() const { return false; }
+			bool is_anonymous() const { return m_anonymous; }
 
 			virtual bool is_space() const;
-			virtual bool is_comment() const;
+
+			bool is_comment() const { return m_kind == node_kind::comment; }
+
 			virtual bool is_body() const;
+
+			// a <style> or <link> whose rules the document has
+			virtual bool owns_sheet() const { return false; }
+
 			virtual bool is_break() const;
-			virtual bool is_text() const;
+
+			bool is_text() const { return m_kind == node_kind::text; }
+
 			struct child_boxes;
 			// Whether a child is a block in the flow, from the styles alone: what kind of box to make for the element.
 			// The boxes may turn out otherwise (render_item_block::init).
@@ -672,9 +713,9 @@ namespace yurba::html
 			// items: the element is a flex or grid container
 			bool block_level_children(bool items, std::vector<std::shared_ptr<element>>& out) const;
 
-			virtual html_tag* as_html_tag() { return nullptr; }
-
-			virtual const html_tag* as_html_tag() const { return nullptr; }
+			// in html_tag.h
+			html_tag* as_html_tag();
+			const html_tag* as_html_tag() const;
 
 			virtual bool on_mouse_over();
 			virtual bool on_mouse_leave();
@@ -930,6 +971,34 @@ namespace yurba::html
 
 		m_size++;
 		return {this, raw};
+	}
+
+	inline void child_list::append_new(value_type el)
+	{
+		element* raw = el.get();
+		raw->m_in_list = this;
+
+		if(!m_first)
+		{
+			raw->m_prev_sibling = raw;
+			m_first = std::move(el);
+		}
+		else
+		{
+			element* l = last();
+			raw->m_prev_sibling = l;
+			m_first->m_prev_sibling = raw;
+			l->m_next_sibling = std::move(el);
+		}
+
+		m_size++;
+	}
+
+	inline void element::append_new(ptr el)
+	{
+		el->m_parent = weak_from_this();
+		el->m_parent_raw = this;
+		m_children.append_new(std::move(el));
 	}
 
 	inline child_list::const_iterator child_list::erase(const_iterator pos)

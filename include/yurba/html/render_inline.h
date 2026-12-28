@@ -236,6 +236,7 @@ namespace yurba::html
 
 			// the pieces it shows, x from its left edge
 			std::vector<text_line_piece> shown_pieces() const;
+			bool shows_pieces() const;
 
 			// set on the one box a rebuild made for a text, until its layout
 			const text_boxes_before* before() const { return m_extra ? m_extra->before.get() : nullptr; }

@@ -194,6 +194,7 @@ namespace yurba::html
 			{
 				property_value value = *ua;
 				value.m_important = propval.m_important;
+				value.m_revert = true;
 				prop->second = std::move(value);
 				prop->second.m_cascade = cascade;
 				prop->second.m_order = ++m_order_counter;

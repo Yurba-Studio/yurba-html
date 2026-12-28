@@ -25,6 +25,8 @@ namespace yurba::html
 			bool disabled() const;
 			// the <select> it is in, or nullptr
 			el_control* select() const;
+			// in a list box its label attribute, if it has one, stands for its text (as ::before, see master_css.h)
+			bool shows_label() const;
 			// a script's option.selected
 			void change_selected(bool on);
 
@@ -33,6 +35,7 @@ namespace yurba::html
 			void copy_attributes(const html_tag& from) override;
 
 		private:
+			void label_changed(const char* name);
 			// the state alone; the document learns of it (document::take_changed_options)
 			void set_state(bool on);
 			// with what it does to the others of the <select>

@@ -84,6 +84,17 @@ namespace yurba::html
 				m->size++;
 			}
 
+			// for so many more
+			void reserve(size_t more) { own(static_cast<uint32_t>(more)); }
+
+			// a key that is not there yet
+			void append(std::string_view key, std::string_view value)
+			{
+				own(1);
+				std::construct_at(m->items() + m->size, key, value);
+				m->size++;
+			}
+
 			// false if there is one already
 			bool emplace(const std::string& key, const std::string& value)
 			{
@@ -500,6 +511,9 @@ namespace yurba::html
 			pixel_t underline_thickness{};
 			// the em box's bottom, below the baseline
 			pixel_t em_descent{};
+			// the advance of x and the width of the box around all glyphs, for the size of text fields; 0: not known
+			pixel_t x_advance{};
+			pixel_t widest{};
 
 			pixel_t base_line() const { return descent; }
 	};

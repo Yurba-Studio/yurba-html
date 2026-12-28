@@ -3,6 +3,7 @@
 
 yurba::html::el_script::el_script(const std::shared_ptr<document>& doc) : html_tag(doc)
 {
+	m_tag = _script_;
 }
 
 void yurba::html::el_script::parse_attributes()
@@ -31,11 +32,6 @@ std::string yurba::html::el_script::text() const
 	}
 
 	return out;
-}
-
-yurba::html::string_id yurba::html::el_script::tag() const
-{
-	return _script_;
 }
 
 const char* yurba::html::el_script::get_tagName() const

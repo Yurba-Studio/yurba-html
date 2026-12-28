@@ -100,6 +100,19 @@ namespace yurba::html
 		}
 	}
 
+	// Chrome has a default size of 13px for font-family: monospace, and that name alone
+	static bool is_monospace(const std::string& family)
+	{
+		return family == "monospace";
+	}
+
+	static pixel_t monospace_keyword_size(int keyword, pixel_t doc_font_size)
+	{
+		static constexpr float sizes[] = {9, 10, 12, 13, 16, 20, 26};
+		return pixel_t(sizes[keyword - font_size_xx_small]) * doc_font_size / 16_px;
+	}
+
+	// the family is computed already
 	pixel_t css_properties::compute_font_size(const html_tag* el, const document::ptr& doc)
 	{
 		css_length sz =
@@ -155,6 +168,45 @@ namespace yurba::html
 				font_size = font_size * pixel_t(m_zoom_own);
 			}
 		}
+
+		const bool mono = is_monospace(g_text().m_font_family);
+		const bool parent_mono = el_parent && is_monospace(el_parent->css().g_text().m_font_family);
+		const int parent_kind = el_parent ? el_parent->css().g_text().m_font_size_kind : (int) font_size_medium;
+		const pixel_t family_change = mono == parent_mono ? 1_px : mono ? 13_px / 16_px : 16_px / 13_px;
+
+		auto keyword_size = [&](int keyword)
+		{
+			const pixel_t size = mono ? monospace_keyword_size(keyword, doc_font_size)
+			                          : keyword_font_size(css_length::predef_value(keyword), doc_font_size, parent_sz);
+			return size * pixel_t(m_zoom);
+		};
+
+		int kind = font_size_kind_absolute;
+		if(el_parent && !el->cascaded_property(_font_size_).is<css_length>())
+		{
+			kind = parent_kind;
+			if(mono != parent_mono)
+			{
+				if(kind >= 0)
+					font_size = keyword_size(kind);
+				else if(kind == font_size_kind_relative)
+					font_size = font_size * family_change;
+			}
+		}
+		else if(sz.is_predefined() && sz.predef() >= font_size_xx_small && sz.predef() <= font_size_xx_large)
+		{
+			kind = sz.predef();
+			if(mono) font_size = keyword_size(kind);
+		}
+		else if(!sz.calc() && (sz.is_predefined() || is_one_of(sz.units(), css_units_percentage, css_units_em, css_units_ex, css_units_ch)))
+		{
+			if(parent_kind != font_size_kind_absolute)
+			{
+				kind = font_size_kind_relative;
+				font_size = font_size * family_change;
+			}
+		}
+		g_text().m_font_size_kind = kind;
 
 		// Chrome's largest font
 		font_size = std::min(font_size.value(), 10000.0f);
@@ -389,10 +441,10 @@ namespace yurba::html
 
 	void css_properties::compute_font(const html_tag* el, const document::ptr& doc)
 	{
-		const pixel_t font_size = compute_font_size(el, doc);
-
 		g_text().m_font_family =
 			el->get_property<std::string>(_font_family_, true, doc->container()->get_default_font_name(), goffset(text, m_font_family));
+		const pixel_t font_size = compute_font_size(el, doc);
+
 		g_text().m_font_weight =
 			el->get_property<css_length>(_font_weight_, true, css_length::predef_value(font_weight_normal), goffset(text, m_font_weight));
 		g_text().m_font_style =

@@ -217,7 +217,13 @@ namespace yurba::html
 			std::string m_scope_limit;
 			std::string scoped_selectors(const css_token_vector& prelude) const;
 
+			// a ::before or ::after rule with a transition was added
+			bool m_pseudo_transitions = false;
+			void note_pseudo_transition(const css_selector& selector);
+
 		public:
+			bool has_pseudo_transitions() const { return m_pseudo_transitions; }
+
 			size_t version() const { return m_version; }
 
 			// selectors the index should hold and does not (none, unless something went wrong); reindex() makes the
@@ -338,6 +344,7 @@ namespace yurba::html
 		selector->m_pos = static_cast<int>(m_selectors.size());
 		selector->m_indexed = false;
 		m_selectors.push_back(selector);
+		if(!m_pseudo_transitions) note_pseudo_transition(*selector);
 
 		// a full build indexes everything anyway
 		if(m_index.valid) m_unindexed.push_back(selector);

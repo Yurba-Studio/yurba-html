@@ -34,6 +34,14 @@ template {
 	display: none
 }
 
+area, base, basefont, datalist, noembed, noframes, param {
+	display: none
+}
+
+frame, frameset {
+	display: block
+}
+
 /* until-found is hidden too: there is no find-in-page reveal */
 [inert] {
 	pointer-events: none !important
@@ -41,6 +49,11 @@ template {
 
 [hidden] {
 	display: none
+}
+embed[hidden] {
+	display: inline;
+	width: 0;
+	height: 0;
 }
 
 [popover]:not(svg) {
@@ -180,13 +193,42 @@ p {
 }
 
 b, strong {
-	display:inline;
-	font-weight:bold;
+	font-weight: bolder;
 }
 
-i, em, cite {
-	display:inline;
-	font-style:italic;
+i, em, cite, dfn, var {
+	font-style: italic;
+}
+
+mark {
+	background-color: yellow;
+	color: black;
+}
+
+nobr {
+	white-space: nowrap;
+}
+
+marquee {
+	display: inline-block;
+	width: -webkit-fill-available;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: initial;
+}
+marquee[direction="up"], marquee[direction="down"] {
+	white-space: normal;
+}
+
+[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"] {
+	overflow-wrap: break-word;
+}
+[contenteditable="plaintext-only"] {
+	white-space: pre-wrap;
+}
+
+[draggable="true"] {
+	user-select: none;
 }
 
 q::before {
@@ -275,7 +317,7 @@ br {
 	display:inline-block;
 }
 
-br[clear="all"]
+br[clear="all"], br[clear="both"]
 {
 	clear:both;
 }
@@ -294,10 +336,6 @@ span {
 	display:inline
 }
 
-img {
-	display: inline-block;
-}
-
 video {
 	object-fit: contain;
 	overflow: clip;
@@ -309,24 +347,30 @@ track {
 	display: none
 }
 
-img[align="right"]
-{
-	float: right;
-}
-
-img[align="left"]
-{
-	float: left;
-}
-
 hr {
 	display: block;
+	overflow: hidden;
 	margin-top: 0.5em;
 	margin-bottom: 0.5em;
 	margin-left: auto;
 	margin-right: auto;
 	border-style: inset;
-	border-width: 1px
+	border-width: 1px;
+	color: gray;
+}
+
+fieldset {
+	display: block;
+	min-inline-size: min-content;
+	margin-inline: 2px;
+	padding-block: 0.35em 0.625em;
+	padding-inline: 0.75em;
+	border: 2px groove #f0f0f0;
+}
+
+legend {
+	display: block;
+	padding-inline: 2px;
 }
 
 
@@ -336,15 +380,20 @@ table {
 	border-collapse: separate;
 	border-spacing: 2px;
 	text-indent: initial;
-	border-top-color:gray;
-	border-left-color:gray;
-	border-bottom-color:black;
-	border-right-color:black;
 }
 
 tbody, tfoot, thead {
-	display:table-row-group;
-	vertical-align:middle;
+	display: table-row-group;
+	vertical-align: middle;
+	border-color: inherit;
+}
+
+thead {
+	display: table-header-group;
+}
+
+tfoot {
+	display: table-footer-group;
 }
 
 tr {
@@ -356,33 +405,113 @@ tr {
 td, th {
 	display: table-cell;
 	vertical-align: inherit;
-	border-width:1px;
 	padding:1px;
 }
 
+/* -internal-center: center unless the row or the table is aligned */
 th {
 	font-weight: bold;
-	text-align: center;
+	text-align: -internal-center;
 }
 
 table[border] {
-	border-style:solid;
+	border-style: outset;
 }
 
 table[border^="0"] {
-	border-style:none;
+	border-style: none;
 }
 
-table[border] td, table[border] th {
-	border-style:solid;
-	border-top-color:black;
-	border-left-color:black;
-	border-bottom-color:gray;
-	border-right-color:gray;
+table[border] > tr > td,
+table[border] > tr > th,
+table[border] > :is(thead, tbody, tfoot) > tr > td,
+table[border] > :is(thead, tbody, tfoot) > tr > th {
+	border: 1px inset;
 }
 
-table[border^="0"] td, table[border^="0"] th {
-	border-style:none;
+table[border][bordercolor] {
+	border-style: solid;
+}
+
+table[border][bordercolor] > tr > td,
+table[border][bordercolor] > tr > th,
+table[border][bordercolor] > :is(thead, tbody, tfoot) > tr > td,
+table[border][bordercolor] > :is(thead, tbody, tfoot) > tr > th {
+	border-style: solid;
+	border-color: inherit;
+}
+
+table[border^="0"] > tr > td,
+table[border^="0"] > tr > th,
+table[border^="0"] > :is(thead, tbody, tfoot) > tr > td,
+table[border^="0"] > :is(thead, tbody, tfoot) > tr > th {
+	border: none;
+}
+
+/* the lines between the cells */
+table:is([rules="none"], [rules="groups"], [rules="rows"], [rules="cols"], [rules="all"]) {
+	border-collapse: collapse;
+}
+table:is([rules="none"], [rules="groups"], [rules="rows"], [rules="cols"], [rules="all"]):not([border]) {
+	border-style: hidden;
+}
+table[rules] > :is(thead, tbody, tfoot) > tr > td,
+table[rules] > :is(thead, tbody, tfoot) > tr > th {
+	border: none;
+}
+table[rules="all"] > :is(thead, tbody, tfoot) > tr > td,
+table[rules="all"] > :is(thead, tbody, tfoot) > tr > th {
+	border: 1px solid;
+	border-color: inherit;
+}
+table[rules="rows"] > :is(thead, tbody, tfoot) > tr > td,
+table[rules="rows"] > :is(thead, tbody, tfoot) > tr > th {
+	border-width: 1px 0;
+	border-style: solid none;
+	border-color: inherit;
+}
+table[rules="cols"] > :is(thead, tbody, tfoot) > tr > td,
+table[rules="cols"] > :is(thead, tbody, tfoot) > tr > th {
+	border-width: 0 1px;
+	border-style: none solid;
+	border-color: inherit;
+}
+table[rules="groups"] > thead, table[rules="groups"] > tbody, table[rules="groups"] > tfoot {
+	border-width: 1px 0;
+	border-style: solid none;
+}
+table[rules="groups"] > colgroup {
+	border-width: 0 1px;
+	border-style: none solid;
+}
+
+/* the sides of the table's own border */
+table[frame] {
+	border-width: 1px;
+}
+table[frame="void"] {
+	border-style: hidden;
+}
+table[frame="above"] {
+	border-style: solid hidden hidden hidden;
+}
+table[frame="below"] {
+	border-style: hidden hidden solid hidden;
+}
+table[frame="hsides"] {
+	border-style: solid hidden;
+}
+table[frame="vsides"] {
+	border-style: hidden solid;
+}
+table[frame="lhs"] {
+	border-style: hidden hidden hidden solid;
+}
+table[frame="rhs"] {
+	border-style: hidden solid hidden hidden;
+}
+table[frame="box"], table[frame="border"] {
+	border-style: solid;
 }
 
 table[align=left] {
@@ -400,6 +529,10 @@ table[align=center] {
 
 caption {
 	display: table-caption;
+	text-align: -webkit-center;
+}
+caption[align="bottom"] {
+	caption-side: bottom;
 }
 
 colgroup {
@@ -424,6 +557,9 @@ pre, xmp, plaintext, listing {
 	white-space: pre;
 	margin: 1em 0
 }
+pre[wrap] {
+	white-space: pre-wrap;
+}
 
 ul, menu, dir {
 	display: block;
@@ -446,11 +582,14 @@ li {
 	display: list-item;
 }
 
-ul ul, ol ul {
+/* The right-hand tags apart: the rules are looked up by them. For ul and ol the ancestors too: a plain tag among them is
+   looked for at once, an :is() by a walk up to the root. */
+ul ul, ol ul, menu ul, dir ul, :is(ul, ol, menu, dir) menu, :is(ul, ol, menu, dir) dir {
 	list-style-type: circle;
 }
 
-ol ol ul, ol ul ul, ul ol ul, ul ul ul {
+:is(ul, ol, menu, dir) ul ul, :is(ul, ol, menu, dir) ol ul, :is(ul, ol, menu, dir) menu ul, :is(ul, ol, menu, dir) dir ul,
+:is(ul, ol, menu, dir) :is(ul, ol, menu, dir) menu, :is(ul, ol, menu, dir) :is(ul, ol, menu, dir) dir {
 	list-style-type: square;
 }
 
@@ -471,9 +610,9 @@ dt {
 	display: block;
 }
 
-ol ul, ul ol, ul ul, ol ol {
-	margin-top: 0;
-	margin-bottom: 0
+ul ul, ol ul, menu ul, dir ul, dl ul, ul ol, ol ol, menu ol, dir ol, dl ol, :is(ul, ol, menu, dir, dl) menu,
+:is(ul, ol, menu, dir, dl) dir, :is(ul, ol, menu, dir, dl) dl {
+	margin-block: 0;
 }
 
 blockquote {
@@ -488,6 +627,9 @@ details {
 	display: block;
 }
 summary {
+	display: block;
+}
+details > summary:first-of-type {
 	display: list-item;
 	counter-increment: list-item 0;
 	list-style-position: inside;
@@ -506,20 +648,51 @@ form {
 }
 
 option {
+	display: block;
+	min-height: 1.2em;
+	padding: 0 2px 1px;
+	font-weight: normal;
+	white-space: nowrap;
+}
+optgroup {
+	display: block;
+	font-weight: bold;
+}
+/* a drop-down list shows one option in a box of its own (document::add_field_text) */
+select option, select optgroup {
 	display: none;
+}
+select option {
+	min-width: 24px;
+	min-height: 24px;
+}
+select optgroup {
+	white-space: normal;
 }
 
 input, textarea, keygen, select, button, isindex {
+	appearance: auto;
 	margin: 0em;
 	color: initial;
 	line-height: normal;
 	text-transform: none;
 	text-indent: 0;
+	text-align: start;
 	text-shadow: none;
 	display: inline-block;
 }
+input {
+	font-family: Arial;
+	font-size: 13.3333px;
+}
 input[type="hidden"] {
 	display: none;
+	appearance: none;
+	cursor: default;
+}
+input[type="image"] {
+	appearance: none;
+	cursor: pointer;
 }
 
 iframe {
@@ -530,62 +703,148 @@ input::placeholder, textarea::placeholder {
 	color: #757575;
 }
 
-input:not([type]), input[type="text"], input[type="email"], input[type="search"], input[type="password"],
-input[type="tel"], input[type="url"], input[type="number"], input[type="date"], input[type="time"],
-input[type="month"], input[type="week"], input[type="datetime-local"], textarea {
-	border: 1px solid #767676;
-	border-radius: 2px;
+/* html_tag::draw_native_look draws another look of fields, lists and buttons until the author styles the background or the
+   border; el_control makes the widths from the font */
+input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="image"],
+          [type="submit"], [type="button"], [type="reset"]), textarea {
+	border: 2px inset;
+	border-color: light-dark(rgb(118, 118, 118), rgb(133, 133, 133));
 	padding: 1px 2px;
-	background-color: white;
-	color: black;
-	font-family: Arial, sans-serif;
+	background-color: Field;
+	color: FieldText;
 	font-size: 13.3333px;
-	width: 147px;
 	overflow: hidden;
 	cursor: text;
-	/* a long value is cut, not wrapped */
-	white-space: pre;
+}
+input[type="search"] {
+	box-sizing: border-box;
+}
+input[type="date"], input[type="time"], input[type="month"], input[type="week"], input[type="datetime-local"] {
+	padding: 0 0 0 1px;
+	font-family: monospace;
+	cursor: default;
+}
+input[type="date"] {
+	width: calc(7.6em + 10px);
+}
+input[type="time"] {
+	width: calc(4.425em + 10px);
+}
+input[type="month"] {
+	width: calc(10.75em + 10px);
+}
+input[type="week"] {
+	width: calc(12.4em + 10px);
+}
+input[type="datetime-local"] {
+	width: calc(11.2em + 10px);
 }
 textarea {
+	border-width: 1px;
+	border-style: solid;
 	font-family: monospace;
 	white-space: pre-wrap;
-	width: 176px;
+	overflow-wrap: break-word;
 	padding: 2px;
 	overflow: auto;
 	resize: both;
 }
+textarea[wrap="off" i] {
+	white-space: pre;
+}
 input[type="file"] {
 	color: black;
-	font-family: Arial, sans-serif;
-	font-size: 13.3333px;
 	white-space: pre;
+	text-overflow: ellipsis;
 	cursor: default;
 }
-button, input[type="submit"], input[type="button"], input[type="reset"] {
-	border: 1px solid #767676;
-	border-radius: 2px;
+/* el_control draws the colour */
+input[type="color"] {
+	box-sizing: border-box;
+	width: 50px;
+	height: 27px;
+	padding: 1px 2px;
+	border: 1px solid;
+	border-color: light-dark(rgb(118, 118, 118), rgb(133, 133, 133));
+	background-color: ButtonFace;
+}
+button, input[type="submit"], input[type="button"], input[type="reset"], input[type="file"]::file-selector-button {
+	border: 2px outset ButtonBorder;
 	padding: 1px 6px;
-	background-color: #efefef;
-	color: black;
-	font-family: Arial, sans-serif;
+	background-color: ButtonFace;
+	color: ButtonText;
+	font-family: Arial;
 	font-size: 13.3333px;
 	text-align: center;
 	cursor: default;
 	box-sizing: border-box;
 }
+input[type="submit"], input[type="button"], input[type="reset"], input[type="file"]::file-selector-button {
+	white-space: pre;
+}
+input[type="submit"], input[type="button"], input[type="reset"] {
+	user-select: none;
+}
+input[type="file"]::file-selector-button {
+	display: inline-block;
+	margin-inline-end: 4px;
+}
 select {
-	border: 1px solid #767676;
-	border-radius: 2px;
-	padding: 1px 4px;
-	background-color: #efefef;
-	color: black;
-	font-family: Arial, sans-serif;
+	border: 1px solid;
+	border-color: light-dark(rgb(118, 118, 118), rgb(133, 133, 133));
+	padding: 0;
+	background-color: Field;
+	color: FieldText;
+	font-family: Arial;
 	font-size: 13.3333px;
-	white-space: nowrap;
+	white-space: pre;
 	cursor: default;
 	box-sizing: border-box;
 }
-/* el_control draws the box and mark when appearance is auto */
+/* a list box: the options are its rows, el_control makes the height from their number */
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) {
+	border-radius: 2px;
+	overflow: hidden scroll;
+	white-space: nowrap;
+	vertical-align: text-bottom;
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) option {
+	display: block;
+	min-width: 0;
+	min-height: 1.2em;
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) option[label]:not([label=""])::before {
+	content: attr(label);
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) optgroup {
+	display: block;
+	white-space: nowrap;
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) optgroup::before {
+	content: attr(label);
+	display: block;
+	min-height: 1.2em;
+	padding: 0 2px 1px;
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) optgroup option {
+	padding-inline-start: 20px;
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) option:disabled, select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) optgroup:disabled {
+	color: light-dark(rgb(109, 109, 109), rgb(170, 170, 170));
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) option:checked {
+	color: light-dark(rgb(16, 16, 16), rgb(255, 255, 255));
+	background-color: light-dark(rgb(206, 206, 206), rgb(84, 84, 84));
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])):focus option:checked {
+	color: light-dark(rgb(255, 255, 255), rgb(59, 59, 59));
+	background-color: light-dark(rgb(25, 103, 210), rgb(153, 200, 255));
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])):disabled option:checked, select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) option:checked:disabled {
+	color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170));
+	background-color: light-dark(rgb(206, 206, 206), rgb(84, 84, 84));
+}
+/* el_control draws the box and mark when appearance is auto, and puts the box on the baseline */
 input[type="checkbox"], input[type="radio"] {
 	cursor: default;
 	box-sizing: border-box;
@@ -595,7 +854,9 @@ input[type="checkbox"], input[type="radio"] {
 	padding: 0;
 	border: initial;
 	background-color: initial;
-	vertical-align: middle;
+}
+input[type="radio"] {
+	margin: 3px 3px 0 5px;
 }
 /* drawn by el_control when appearance is auto */
 input[type="range"] {
@@ -604,6 +865,7 @@ input[type="range"] {
 	margin: 2px;
 	padding: 0;
 	border: none;
+	color: light-dark(rgb(16, 16, 16), rgb(255, 255, 255));
 	cursor: default;
 }
 input[type="range"]::-webkit-slider-thumb {
@@ -613,6 +875,7 @@ input[type="range"]::-webkit-slider-thumb {
 /* el_meter: the native look is internal boxes with hints; these style the bar with appearance: none or an author
    background or border, as in Chrome */
 progress, meter {
+	appearance: auto;
 	box-sizing: border-box;
 	display: inline-block;
 	height: 1em;
@@ -646,17 +909,31 @@ meter::-webkit-meter-even-less-good-value {
 	from { margin-left: -25%; }
 	to { margin-left: 100%; }
 }
-label, input[type="color"], input[type="date"], input[type="time"], input[type="month"], input[type="week"],
-input[type="datetime-local"], input:disabled, textarea:disabled {
+label, input[type="color"], input:disabled, textarea:disabled {
 	cursor: default;
 }
 area[href] {
 	cursor: pointer;
 }
-input:disabled, textarea:disabled, select:disabled, button:disabled {
-	color: #8e8e8e;
-	background-color: #f5f5f5;
-	border-color: #c0c0c0;
+input:disabled, textarea:disabled, select:disabled {
+	color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170));
+	border-color: rgba(118, 118, 118, 0.3);
+}
+input:disabled, textarea:disabled {
+	background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3));
+}
+select:disabled {
+	color: light-dark(rgb(109, 109, 109), rgb(170, 170, 170));
+	opacity: 0.7;
+}
+button:disabled, input[type="submit"]:disabled, input[type="button"]:disabled, input[type="reset"]:disabled,
+input[type="file"]:disabled::file-selector-button {
+	color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3));
+	background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3));
+	border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3));
+}
+input[type="file"]:disabled, input[type="range"]:disabled, input[type="image"]:disabled {
+	background-color: transparent;
 }
 input[type="checkbox"]:disabled:checked, input[type="radio"]:disabled:checked {
 	background-color: #a0c4ff;
@@ -675,6 +952,13 @@ input[type="checkbox"]:indeterminate {
 }
 input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
 	outline-offset: 2px;
+}
+/* the option the keys move from (el_control::on_list_key) */
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])) option:focus-visible {
+	outline-offset: -1px;
+}
+select:is([multiple], [size]:not([size=""], [size="0"], [size="1"])):not(:focus) option:focus-visible {
+	outline: none;
 }
 
 

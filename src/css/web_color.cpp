@@ -533,6 +533,7 @@ namespace yurba::html
 			{"VisitedText", "rgb(0,102,204)", "rgb(208,173,240)"},
 			{"-webkit-link", "rgb(0,0,238)", "rgb(158,158,255)"},
 			{"-webkit-activelink", "rgb(255,0,0)", "rgb(255,158,158)"},
+			{"-webkit-focus-ring-color", "rgb(16,16,16)", "rgb(238,238,238)"},
 		};
 
 		static const struct

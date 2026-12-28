@@ -1,7 +1,9 @@
 #include "fragment_scan.h"
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
+#include <string>
 
 namespace yurba::html
 {
@@ -236,17 +238,21 @@ namespace yurba::html
 		struct scanner
 		{
 				std::string_view html;
-				fragment_items& out;
+				fragment_builder& out;
 				size_t at = 0;
 				std::vector<open_tag> stack;
 				int open_p = 0;
+				bool in_form = false;
+				std::vector<fragment_attr> attrs; // of the tag being read
+				std::string buffer;               // see decoded()
 
 				// the rows of a list repeat their tags, which are not read again
 				struct known_tag
 				{
 						std::string_view written;
-						fragment_item item;
-						uint8_t flags;
+						std::string_view name;
+						const html_tag* made = nullptr;
+						uint8_t flags = 0;
 				};
 
 				std::array<known_tag, 32> known{};
@@ -277,8 +283,8 @@ namespace yurba::html
 				// once for all of it, so that it never moves: nothing is longer decoded than written
 				std::string& decoded()
 				{
-					if(out.decoded.capacity() < html.size()) out.decoded.reserve(html.size());
-					return out.decoded;
+					if(buffer.capacity() < html.size()) buffer.reserve(html.size());
+					return buffer;
 				}
 		};
 
@@ -396,7 +402,7 @@ namespace yurba::html
 			// a null or a CR
 			if(at < html.size() && html[at] != '<') return false;
 
-			out.items.push_back({fragment_item::text, text});
+			out.text(text);
 			return true;
 		}
 
@@ -413,7 +419,7 @@ namespace yurba::html
 			if(text.starts_with('>') || text.starts_with("->")) return false;
 			if(text.find_first_of(std::string_view("\0\r", 2)) != std::string_view::npos) return false;
 
-			out.items.push_back({fragment_item::comment, text});
+			out.comment(text);
 			at = end + 3;
 			return true;
 		}
@@ -452,8 +458,8 @@ namespace yurba::html
 			value = html.substr(plain, at - plain);
 			if(copied)
 			{
-				out.decoded += value;
-				value = std::string_view(out.decoded).substr(start);
+				buffer += value;
+				value = std::string_view(buffer).substr(start);
 			}
 
 			at++;
@@ -478,9 +484,9 @@ namespace yurba::html
 			// xmlns, xml:lang, xlink:href
 			if(attr.name.empty() || attr.name.starts_with("xml") || attr.name.starts_with("xlink")) return false;
 
-			for(size_t i = out.items.back().first_attr; i < out.attrs.size(); i++)
+			for(const fragment_attr& before : attrs)
 			{
-				if(out.attrs[i].name == attr.name) return false;
+				if(before.name == attr.name) return false;
 			}
 
 			skip_spaces();
@@ -497,7 +503,8 @@ namespace yurba::html
 			// Cloudflare's hidden e-mail addresses are decoded by the full path
 			if(attr.name == "data-cfemail" || attr.value.find("/cdn-cgi/") != std::string_view::npos) return false;
 
-			out.attrs.push_back(attr);
+			out.names = out.names || attr.name == "id" || attr.name == "name";
+			attrs.push_back(attr);
 			return true;
 		}
 
@@ -505,6 +512,7 @@ namespace yurba::html
 		bool scanner::allowed_here(std::string_view name, uint8_t flags) const
 		{
 			if((flags & tag_closes_p) && open_p) return false;
+			if(in_form && name == "form") return false;
 			if((flags & tag_heading) && !stack.empty() && (stack.back().flags & tag_heading)) return false;
 
 			if((flags & tag_once) && std::any_of(stack.begin(), stack.end(), [&](const open_tag& tag) { return tag.name == name; }))
@@ -533,16 +541,16 @@ namespace yurba::html
 			return &known[mixed >> 59];
 		}
 
-		// all of it, at "<" and a letter; its item is the last one then
+		// all of it, at "<" and a letter; the attributes are in attrs then
 		bool scanner::read_start_tag(known_tag& tag)
 		{
 			const size_t from = at++;
-			const std::string_view tag_name = name(c_tag);
-			tag.flags = tag_flags(tag_name);
+			attrs.clear();
+			tag.name = name(c_tag);
+			tag.flags = tag_flags(tag.name);
 			if(!(tag.flags & tag_known)) return false;
 			if(!is(peek(), c_space) && peek() != '>' && peek() != '/') return false;
 
-			out.items.push_back({fragment_item::open, tag_name, static_cast<uint32_t>(out.attrs.size())});
 			while(true)
 			{
 				skip_spaces();
@@ -559,11 +567,7 @@ namespace yurba::html
 				if(!attribute()) return false;
 			}
 
-			fragment_item& item = out.items.back();
-			item.attr_count = static_cast<uint32_t>(out.attrs.size()) - item.first_attr;
 			at++;
-
-			tag.item = item;
 			tag.written = html.substr(from, at - from);
 			return true;
 		}
@@ -572,28 +576,30 @@ namespace yurba::html
 		{
 			known_tag* slot = known_slot();
 			known_tag read;
-			if(slot && !slot->written.empty() && html.substr(at).starts_with(slot->written))
-			{
+			const bool known_one = slot && slot->made && html.substr(at).starts_with(slot->written);
+			if(known_one)
 				at += slot->written.size();
-				out.items.push_back(slot->item);
+			else if(!read_start_tag(read))
+				return false;
+
+			const std::string_view tag = known_one ? slot->name : read.name;
+			const uint8_t flags = known_one ? slot->flags : read.flags;
+			if(!allowed_here(tag, flags)) return false;
+
+			if(known_one)
+			{
+				out.copy(*slot->made);
 			}
 			else
 			{
-				if(!read_start_tag(read)) return false;
-
-				if(slot)
-					*slot = read;
-				else
-					slot = &read;
+				read.made = out.open(tag, attrs);
+				if(slot) *slot = read;
 			}
-
-			const std::string_view tag = slot->item.text_or_tag;
-			const uint8_t flags = slot->flags;
-			if(!allowed_here(tag, flags)) return false;
 
 			if(flags & tag_void)
 			{
-				out.items.push_back({fragment_item::close, tag});
+				out.sources = out.sources || tag == "source";
+				out.close();
 				return true;
 			}
 
@@ -623,7 +629,7 @@ namespace yurba::html
 			stack.pop_back();
 			if(tag == "p") open_p--;
 
-			out.items.push_back({fragment_item::close, tag});
+			out.close();
 			return true;
 		}
 
@@ -633,10 +639,7 @@ namespace yurba::html
 			if(!(flags & (tag_known | tag_context)) || (flags & tag_void)) return false;
 
 			// a <form> in a <form> is dropped
-			const bool in_form = context == "form";
-
-			out.items.reserve(html.size() / 16 + 4);
-			out.attrs.reserve(html.size() / 32 + 4);
+			in_form = context == "form";
 
 			while(at < html.size())
 			{
@@ -656,7 +659,6 @@ namespace yurba::html
 				else
 				{
 					ok = is(peek(1), c_alnum) && peek(1) > '9' && start_tag();
-					if(ok && in_form && out.items.back().text_or_tag == "form") return false;
 				}
 
 				if(!ok) return false;
@@ -666,7 +668,7 @@ namespace yurba::html
 		}
 	} // namespace
 
-	bool scan_fragment(std::string_view context, std::string_view html, fragment_items& out)
+	bool scan_fragment(std::string_view context, std::string_view html, fragment_builder& out)
 	{
 		return scanner{html, out}.run(context);
 	}

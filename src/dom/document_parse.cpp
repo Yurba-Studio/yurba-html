@@ -43,7 +43,7 @@
 
 namespace yurba::html
 {
-	elements_list document::parse_fragment(const element::ptr& parent, const std::string& html)
+	parsed_fragment document::parse_fragment(const element::ptr& parent, const std::string& html)
 	{
 		const char* context = "body";
 		if(parent && parent->get_tagName()[0] && strcmp(parent->get_tagName(), "html") != 0)
@@ -104,86 +104,103 @@ namespace yurba::html
 		return h.doc;
 	}
 
-	static elements_list build_fragment(document& doc, const fragment_items& parsed)
+	struct document::element_builder final : fragment_builder
 	{
-		static const string_map no_attrs;
+			document& doc;
+			const document::ptr self;
+			std::vector<element::ptr> nodes; // the top level
+			std::vector<element*> opened;
+			std::string buffer;
 
-		const document::ptr self = doc.shared_from_this();
-		elements_list roots;
-		std::vector<element::ptr> open;
-		// by first_attr: an element written as an earlier one is its copy
-		std::vector<const html_tag*> made(parsed.attrs.size());
-		std::string text;
+			explicit element_builder(document& d) : doc(d), self(d.shared_from_this()) {}
 
-		auto add = [&](const element::ptr& el)
-		{
-			if(open.empty())
-				roots.push_back(el);
-			else
-				open.back()->appendChild(el);
-		};
-
-		auto make = [&](const fragment_item& item)
-		{
-			if(item.attr_count && made[item.first_attr]) return doc.copy_element(*made[item.first_attr]);
-
-			text = item.text_or_tag;
-			if(!item.attr_count) return doc.create_element(text.c_str(), no_attrs);
-
-			string_map attrs;
-			for(uint32_t i = 0; i < item.attr_count; i++)
+			const html_tag* open(std::string_view tag, const std::vector<fragment_attr>& attrs) override
 			{
-				const fragment_attr& attr = parsed.attrs[item.first_attr + i];
-				attrs.set(attr.name, attr.value);
+				string_map map;
+				if(!attrs.empty()) map.reserve(attrs.size());
+				for(const fragment_attr& attr : attrs)
+					map.append(attr.name, attr.value);
+
+				buffer = tag;
+				const string_id id = _id(buffer);
+				element::ptr el = make(buffer.c_str(), id, map);
+				html_tag* made = el->as_html_tag();
+				if(made && !map.empty())
+				{
+					made->m_attrs = std::move(map);
+					made->m_inline_changed = made->m_attrs.contains("style");
+					made->read_names(doc.m_mode);
+					if(id == _input_) made->attributes_taken();
+				}
+
+				add_open(std::move(el));
+				return made;
 			}
 
-			element::ptr el = doc.create_element(text.c_str(), attrs);
-			made[item.first_attr] = el->as_html_tag();
-			return el;
-		};
-
-		for(const fragment_item& item : parsed.items)
-		{
-			switch(item.kind)
+			void copy(const html_tag& from) override
 			{
-			case fragment_item::open:
-				open.push_back(make(item));
-				break;
+				static const string_map none;
 
-			case fragment_item::close:
-			{
-				const element::ptr el = std::move(open.back());
-				open.pop_back();
+				const string_id id = from.tag();
+				element::ptr el = make(from.get_tagName(), id, none);
+				if(html_tag* made = el->as_html_tag(); made && !from.m_attrs.empty())
+				{
+					made->m_attrs = from.m_attrs;
+					made->m_inline_changed = made->m_attrs.contains("style");
+					made->m_classes = from.m_classes;
+					made->m_id = from.m_id;
+					if(id == _input_) made->attributes_taken();
+				}
 
-				// in a finalized document it gets them when inserted (add_field_texts)
-				if(el->tag() == _input_ && !doc.is_finalized()) doc.add_field_text(el);
-
-				add(el);
-				break;
+				add_open(std::move(el));
 			}
 
-			case fragment_item::text:
+			void close() override { opened.pop_back(); }
+
+			void text(std::string_view text) override
 			{
-				text = item.text_or_tag;
-				auto el = make_element<el_text>(text, self);
+				buffer = text;
+				auto el = make_element<el_text>(buffer, self);
 				el->use_pieces();
-				add(el);
-				break;
+				add(std::move(el));
 			}
 
-			case fragment_item::comment:
+			void comment(std::string_view text) override
 			{
-				text = item.text_or_tag;
+				buffer = text;
 				auto el = make_element<el_comment>(self);
-				el->set_data(text.c_str());
-				add(el);
-				break;
+				el->set_data(buffer.c_str());
+				add(std::move(el));
 			}
-			}
-		}
 
-		return roots;
-	}
+		private:
+			element::ptr make(const char* tag, string_id id, const string_map& attrs) const
+			{
+				element::ptr el = doc.m_container ? doc.m_container->create_element(tag, attrs, self) : nullptr;
+				if(!el) el = doc.make_by_tag(id, self);
+
+				el->set_tag_id(id);
+				return el;
+			}
+
+			void add(element::ptr el)
+			{
+				if(opened.empty())
+					nodes.push_back(std::move(el));
+				else
+					opened.back()->append_new(std::move(el));
+			}
+
+			void add_open(element::ptr el)
+			{
+				// in a finalized document it gets them when inserted (add_field_texts)
+				if(el->tag() == _input_ && !doc.m_finalized) doc.add_field_text(el);
+
+				element* added = el.get();
+				add(std::move(el));
+				opened.push_back(added);
+			}
+	};
 
 	static bool same_tree(const element& a, const element& b)
 	{
@@ -210,7 +227,7 @@ namespace yurba::html
 	}
 
 	// for YURBA_HTML_FRAGMENT_CHECK; fast: null if the markup is not simple
-	static void check_fragment(const elements_list* fast, const elements_list& full, const char* context, std::string_view html)
+	static void check_fragment(const parsed_fragment* fast, const parsed_fragment& full, const char* context, std::string_view html)
 	{
 		static FILE* f = fopen(getenv("YURBA_HTML_FRAGMENT_CHECK"), "a");
 		if(!f) return;
@@ -220,7 +237,7 @@ namespace yurba::html
 			return same_tree(*x, *y);
 		};
 
-		const bool equal = fast && std::equal(fast->begin(), fast->end(), full.begin(), full.end(), same);
+		const bool equal = fast && std::ranges::equal(fast->nodes, full.nodes, same);
 		std::string shown(html.substr(0, !fast || equal ? 200 : 4000));
 		std::replace(shown.begin(), shown.end(), '\n', ' ');
 
@@ -228,26 +245,24 @@ namespace yurba::html
 		fflush(f);
 	}
 
-	elements_list document::parse_html_fragment(const char* context, const char* html, size_t size, int ns)
+	parsed_fragment document::parse_html_fragment(const char* context, const char* html, size_t size, int ns)
 	{
 		static const bool check = getenv("YURBA_HTML_FRAGMENT_CHECK") != nullptr;
-		std::optional<elements_list> fast;
+		std::optional<parsed_fragment> fast;
 
 		if(!ns || ns == LXB_NS_HTML)
 		{
-			fragment_items parsed;
-			if(scan_fragment(context, {html, size}, parsed))
+			element_builder built(*this);
+			if(scan_fragment(context, {html, size}, built))
 			{
-				elements_list elements = build_fragment(*this, parsed);
-				if(!check) return elements;
-
-				fast = std::move(elements);
+				fast = parsed_fragment{std::move(built.nodes), built.names, built.sources};
+				if(!check) return std::move(*fast);
 			}
 		}
 
-		elements_list elements;
+		parsed_fragment full;
 		lxb_html_document_t* fragment = fragment_document();
-		if(!fragment) return elements;
+		if(!fragment) return full;
 
 		lxb_html_document_scripting_set(fragment, true);
 		fragment->dom_document.compat_mode = m_mode == quirks_mode           ? LXB_DOM_DOCUMENT_CMODE_QUIRKS
@@ -264,13 +279,15 @@ namespace yurba::html
 		if(ctx)
 		{
 			lxb_dom_node_t* root = lxb_html_document_parse_fragment(fragment, ctx, reinterpret_cast<const lxb_char_t*>(html), size);
+			elements_list elements;
 			if(root) create_node(root, elements, true, false);
+			full.nodes.assign(elements.begin(), elements.end());
 		}
 
 		lxb_html_document_clean(fragment);
 
-		if(check) check_fragment(fast ? &*fast : nullptr, elements, context, {html, size});
-		return fast ? std::move(*fast) : std::move(elements);
+		if(check) check_fragment(fast ? &*fast : nullptr, full, context, {html, size});
+		return fast ? std::move(*fast) : std::move(full);
 	}
 
 	encoding adjust_meta_encoding(encoding meta_encoding, encoding current_encoding)
@@ -1074,7 +1091,7 @@ namespace yurba::html
 				tag->read_names();
 
 				// a field's value and state come from all of them together
-				if(tag_id == _input_) tag->copy_attributes(*tag);
+				if(tag_id == _input_) tag->attributes_taken();
 				return newTag;
 			}
 
@@ -1096,7 +1113,7 @@ namespace yurba::html
 		}
 
 		// parsed as <body> content
-		elements_list child_elements = parse_html_fragment("body", str, strlen(str));
+		const parsed_fragment parsed = parse_html_fragment("body", str, strlen(str));
 
 		auto parent_render = parent.get_render_item();
 
@@ -1106,7 +1123,7 @@ namespace yurba::html
 			if(parent_render) parent_render->children().clear();
 		}
 
-		for(const auto& child : child_elements)
+		for(const auto& child : parsed.nodes)
 		{
 			parent.appendChild(child);
 

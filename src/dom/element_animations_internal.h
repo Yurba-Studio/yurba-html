@@ -20,6 +20,8 @@ namespace yurba::html
 		bool lengths_interpolable(const css_length& a, const css_length& b, int prop);
 		bool values_equal(int prop, const anim_value& a, const anim_value& b);
 		anim_value interpolate(int prop, const anim_value& a, const anim_value& b, double t, size box);
+		// current: the color shown now, for the ends that are currentcolor
+		anim_value interpolate(int prop, const anim_value& a, const anim_value& b, double t, size box, const web_color& current);
 		anim_value add_value(int prop, const anim_value& under, const anim_value& value);
 
 		uint64_t transition_mask(const std::string& name);

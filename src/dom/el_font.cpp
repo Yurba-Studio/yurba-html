@@ -32,7 +32,11 @@ void yurba::html::el_font::parse_attributes()
 		{
 			m_style.add_property(_font_size_, "x-small");
 		}
-		else if(sz >= 6)
+		else if(sz >= 7)
+		{
+			m_style.add_property(_font_size_, "48px");
+		}
+		else if(sz == 6)
 		{
 			m_style.add_property(_font_size_, "xx-large");
 		}

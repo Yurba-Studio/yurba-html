@@ -46,10 +46,12 @@ namespace yurba::html
 
 	html::html_tag::html_tag(const std::shared_ptr<document>& doc) : element(doc)
 	{
+		m_kind = node_kind::tag;
 	}
 
 	html::html_tag::html_tag(const element::ptr& parent, const std::string& style) : element(parent->get_document())
 	{
+		m_kind = node_kind::tag;
 		m_anonymous = true;
 
 		// below display: contents a style reads more than the parent's
@@ -195,22 +197,42 @@ namespace yurba::html
 			it = m_children.erase(it);
 		}
 
-		if(!m_pseudo_children) return;
+		if(!m_pseudo_children)
+		{
+			// what the last ones left was for new ones that never came
+			if(m_rare_part)
+			{
+				m_rare_part->m_pseudo_carry[0].reset();
+				m_rare_part->m_pseudo_carry[1].reset();
+			}
+
+			return;
+		}
 
 		m_pseudo_children = false;
+		const auto doc = get_document();
 
 		for(auto it = m_children.begin(); it != m_children.end();)
 		{
 			if((*it)->tag() == __tag_before_ || (*it)->tag() == __tag_after_)
 			{
-				// running animations move to the recreated pseudo-element
-				auto old = std::dynamic_pointer_cast<html_tag>(*it);
-				if(old && old->m_animations && !old->m_animations->empty())
+				// running animations move to the recreated pseudo-element, transitions start from the old style
+				const auto old = std::dynamic_pointer_cast<html_tag>(*it);
+				const bool running = old && old->m_animations && !old->m_animations->empty();
+				// one that got no style yet leaves what it was to take itself
+				if(running || (doc && doc->has_pseudo_transitions() && old && old->m_styles_computed))
 				{
 					auto carry = std::make_shared<pseudo_carry>();
-					element_animations::snapshot(old->css(), carry->values);
-					carry->animations = std::move(old->m_animations);
-					carry->animations->m_registered = false;
+					carry->css = old->m_css.shared();
+					carry->written = old->rare().m_written_props;
+					carry->style_read = old->m_style_read || m_style_read;
+
+					if(running)
+					{
+						carry->animations = std::move(old->m_animations);
+						carry->animations->m_registered = false;
+					}
+
 					rare_w().m_pseudo_carry[(*it)->tag() == __tag_before_ ? 0 : 1] = std::move(carry);
 				}
 
@@ -218,14 +240,8 @@ namespace yurba::html
 				for(const auto& ri : (*it)->render_items())
 					drawn = drawn || !ri.expired();
 
-				if(drawn || (*it)->counter_sig())
-				{
-					if(auto doc = get_document())
-					{
-						if(drawn) doc->pseudo_removed(shared_from_this());
-						if((*it)->counter_sig()) doc->counters_changed();
-					}
-				}
+				if(doc && drawn) doc->pseudo_removed(shared_from_this());
+				if(doc && (*it)->counter_sig()) doc->counters_changed();
 
 				(*it)->parent(nullptr);
 				it = m_children.erase(it);
@@ -251,11 +267,6 @@ namespace yurba::html
 	string_id html_tag::id() const
 	{
 		return m_id;
-	}
-
-	string_id html_tag::tag() const
-	{
-		return m_tag;
 	}
 
 	const char* html_tag::get_tagName() const
@@ -323,32 +334,43 @@ namespace yurba::html
 
 	void html_tag::read_names()
 	{
+		read_names(get_document()->mode());
+	}
+
+	void html_tag::read_names(document_mode mode)
+	{
 		const auto classes = m_attrs.find("class");
 		const auto id = m_attrs.find("id");
 		if(classes == m_attrs.end() && id == m_attrs.end()) return;
 
-		const bool quirks = get_document()->mode() == quirks_mode;
-		std::string text;
+		const bool quirks = mode == quirks_mode;
+		std::string lowered;
+		auto name = [&](const std::string& value) -> const std::string&
+		{
+			if(!quirks) return value;
+
+			lowered = value;
+			lcase(lowered);
+			return lowered;
+		};
+
 		if(classes != m_attrs.end())
 		{
-			text = classes->second;
-			if(quirks) lcase(text);
+			const std::string& text = name(classes->second);
 
 			m_classes.clear();
 			for(size_t at = text.find_first_not_of(whitespace); at != std::string::npos;)
 			{
 				const size_t end = text.find_first_of(whitespace, at);
-				m_classes.push_back(_id(text.substr(at, end - at)));
+				const bool whole = at == 0 && end == std::string::npos;
+				m_classes.push_back(whole ? _id(text) : _id(text.substr(at, end - at)));
 				at = end == std::string::npos ? end : text.find_first_not_of(whitespace, end);
 			}
 		}
 
 		if(id != m_attrs.end())
 		{
-			text = id->second;
-			if(quirks) lcase(text);
-
-			m_id = _id(text);
+			m_id = _id(name(id->second));
 		}
 	}
 
@@ -775,20 +797,37 @@ namespace yurba::html
 		switch(m_tag)
 		{
 		case _img_:
-			return one_of({"width", "height", "border"});
 		case _object_:
-			return one_of({"width", "height", "border"});
+			return one_of({"width", "height", "border", "align", "hspace", "vspace"});
 		case _embed_:
-			return one_of({"width", "height"});
+			return one_of({"width", "height", "align", "hspace", "vspace"});
 		case _iframe_:
-			return one_of({"width", "height", "frameborder"});
+			return one_of({"width", "height", "frameborder", "align", "hspace", "vspace"});
+		case _hr_:
+			return one_of({"width", "size", "color", "noshade", "align"});
+		case _h1_:
+		case _h2_:
+		case _h3_:
+		case _h4_:
+		case _h5_:
+		case _h6_:
+		case _legend_:
+			return one_of({"align"});
+		case _ul_:
+		case _ol_:
+		case _li_:
+			return one_of({"type"});
+		case _thead_:
+		case _tbody_:
+		case _tfoot_:
+			return one_of({"align", "valign"});
 		case _td_:
 		case _th_:
 			return one_of({"width", "height", "background", "bgcolor", "align", "valign"});
 		case _tr_:
 			return one_of({"height", "align", "valign", "bgcolor"});
 		case _table_:
-			return one_of({"width", "height", "cellspacing", "border", "bgcolor"});
+			return one_of({"width", "height", "cellspacing", "border", "bordercolor", "bgcolor"});
 		case _font_:
 			return one_of({"color", "face", "size"});
 		case _p_:
@@ -822,8 +861,130 @@ namespace yurba::html
 		m_style = kept;
 	}
 
+	// align of an image or a frame: to a side, or against the line
+	static void hint_image_align(html_tag& el, const std::string& align)
+	{
+		if(align == "left" || align == "right")
+		{
+			el.add_presentational_hint(_float_, align);
+			el.add_presentational_hint(_vertical_align_, "top");
+			return;
+		}
+
+		static constexpr std::pair<const char*, const char*> values[] = {
+			{"top", "top"},          {"texttop", "text-top"}, {"middle", "-webkit-baseline-middle"}, {"center", "-webkit-baseline-middle"},
+			{"absmiddle", "middle"}, {"absbottom", "bottom"},
+		};
+
+		for(const auto& [name, value] : values)
+		{
+			if(align == name) el.add_presentational_hint(_vertical_align_, value);
+		}
+	}
+
+	static void hint_list_type(html_tag& el, const char* type)
+	{
+		static constexpr std::pair<const char*, const char*> numbers[] = {
+			{"1", "decimal"}, {"a", "lower-alpha"}, {"A", "upper-alpha"}, {"i", "lower-roman"}, {"I", "upper-roman"}};
+		for(const auto& [name, value] : numbers)
+		{
+			if(el.tag() != _ul_ && strcmp(type, name) == 0) el.add_presentational_hint(_list_style_type_, value);
+		}
+
+		for(const char* name : {"none", "disc", "circle", "square"})
+		{
+			if(el.tag() != _ol_ && _stricmp(type, name) == 0) el.add_presentational_hint(_list_style_type_, name);
+		}
+	}
+
+	static void hint_rule(html_tag& el, const std::string& align)
+	{
+		if(align == "left" || align == "right" || align == "center")
+		{
+			el.add_presentational_hint(_margin_left_, align == "left" ? "0px" : "auto");
+			el.add_presentational_hint(_margin_right_, align == "right" ? "0px" : "auto");
+		}
+
+		const char* color = el.get_attr("color");
+		if(!color && el.get_attr("noshade")) color = "gray";
+		if(color)
+		{
+			el.add_presentational_hint(_border_style_, "solid");
+			el.add_presentational_hint(_border_color_, color);
+			el.add_presentational_hint(_background_color_, color);
+		}
+
+		// with both borders
+		int size = 0;
+		const char* str = el.get_attr("size");
+		if(!str || !html_parse_non_negative_integer(str, size)) return;
+
+		if(size <= 1)
+			el.add_presentational_hint(_border_bottom_width_, "0px");
+		else
+			el.add_presentational_hint(_height_, std::to_string(size - 2) + "px");
+	}
+
 	void html::html_tag::parse_attributes()
 	{
+		auto align = [this]
+		{
+			return lowcase(trim(std::string(get_attr("align", ""))));
+		};
+
+		switch(m_tag)
+		{
+		case _img_:
+		case _object_:
+		case _embed_:
+		case _iframe_:
+			hint_image_align(*this, align());
+			if(const char* space = get_attr("hspace"))
+			{
+				map_to_dimension_property(_margin_left_, space);
+				map_to_dimension_property(_margin_right_, space);
+			}
+			if(const char* space = get_attr("vspace"))
+			{
+				map_to_dimension_property(_margin_top_, space);
+				map_to_dimension_property(_margin_bottom_, space);
+			}
+			break;
+
+		case _hr_:
+			hint_rule(*this, align());
+			if(const char* width = get_attr("width")) map_to_dimension_property(_width_, width);
+			break;
+
+		case _h1_:
+		case _h2_:
+		case _h3_:
+		case _h4_:
+		case _h5_:
+		case _h6_:
+		case _legend_:
+			if(!get_attr("align")) break;
+			if(const std::string to = align(); is_one_of(to, "left", "center", "right", "justify"))
+				add_presentational_hint(_text_align_, to);
+			break;
+
+		case _ul_:
+		case _ol_:
+		case _li_:
+			if(const char* type = get_attr("type")) hint_list_type(*this, type);
+			break;
+
+		case _thead_:
+		case _tbody_:
+		case _tfoot_:
+			if(const char* to = get_attr("align")) add_presentational_hint(_text_align_, legacy_align(to));
+			if(const char* valign = get_attr("valign")) add_presentational_hint(_vertical_align_, valign);
+			break;
+
+		default:
+			break;
+		}
+
 		if(m_tag == _img_ || m_tag == _object_)
 		{
 			const char* border = get_attr("border");

@@ -129,6 +129,7 @@ add_library(yurba-html STATIC
     src/text/num_cvt.cpp
     src/layout/render_block.cpp
     src/layout/render_block_context.cpp
+    src/layout/render_fieldset.cpp
     src/layout/render_flex.cpp
     src/layout/render_grid.cpp
     src/layout/render_image.cpp

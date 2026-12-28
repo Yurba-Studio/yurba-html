@@ -218,13 +218,12 @@ namespace yurba::html
 		}
 	}
 
-	void element_animations::transitions_changed(const css_properties& css, const anim_value* new_base, const anim_value* old_values,
-	                                             const css_properties* old_css, double now)
+	void element_animations::transitions_changed(const css_properties& css, const anim_value* new_base, const css_properties* old_css,
+	                                             double now)
 	{
 		anim_value read_old;
 		auto old = [&](int p) -> const anim_value&
 		{
-			if(old_values) return old_values[p];
 			get_value(*old_css, p, read_old);
 			return read_old;
 		};
@@ -364,10 +363,8 @@ namespace yurba::html
 		m_animations = std::move(animations);
 	}
 
-	void element_animations::style_changed(html_tag* el, const anim_value* old_values, double now, const css_properties* old_css)
+	void element_animations::style_changed(html_tag* el, double now, const css_properties* old_css)
 	{
-		const bool had_old = old_values || old_css;
-
 		t_size_keywords = el->css().extra().interpolate_size == 1;
 		m_owner = el;
 
@@ -377,13 +374,14 @@ namespace yurba::html
 		anim_value new_base[ap_count];
 		snapshot(css, new_base);
 
-		if(not_displayed || !had_old)
+		if(not_displayed || !old_css)
 		{
 			m_transitions.clear();
+			m_written_transitions.clear();
 		}
 		else
 		{
-			transitions_changed(css, new_base, old_values, old_css, now);
+			transitions_changed(css, new_base, old_css, now);
 		}
 
 		for(int p = 0; p < ap_count; p++)
@@ -395,7 +393,7 @@ namespace yurba::html
 
 		animations_changed(el, !not_displayed, now);
 
-		if(not_displayed || !had_old)
+		if(not_displayed || !old_css)
 		{
 			m_custom_transitions.clear();
 			m_custom_base.clear();
@@ -534,8 +532,34 @@ namespace yurba::html
 		}
 	}
 
+	web_color element_animations::shown_color(double now, size box) const
+	{
+		anim_value shown = m_base[ap_color];
+
+		for(const auto& anim : m_animations)
+		{
+			anim_value value;
+			if(!anim.tracks[ap_color].empty() && animation_value(anim, ap_color, now, box, shown, shown.color, value)) shown = value;
+		}
+
+		for(const auto& tr : m_transitions)
+		{
+			if(tr.property != ap_color) continue;
+
+			const double t = tr.start < 0 ? 0 : now - tr.start - tr.delay;
+			if(t <= 0)
+				shown = tr.from;
+			else if(t < tr.duration)
+				shown = interpolate(ap_color, tr.from, tr.to, tr.easing.apply(t / tr.duration), box);
+			else
+				shown = m_base[ap_color];
+		}
+
+		return shown.color;
+	}
+
 	bool element_animations::animation_value(const animation_state& anim, int prop, double now, size box, const anim_value& underlying,
-	                                         anim_value& out) const
+	                                         const web_color& current, anim_value& out) const
 	{
 		const auto& track = anim.tracks[prop];
 
@@ -553,7 +577,7 @@ namespace yurba::html
 
 		if(!k1.composite && !k2.composite)
 		{
-			out = interpolate(prop, k1.value, k2.value, k1.easing.apply(t), box);
+			out = interpolate(prop, k1.value, k2.value, k1.easing.apply(t), box, current);
 			return true;
 		}
 
@@ -563,7 +587,7 @@ namespace yurba::html
 		};
 
 		t_keep_size = k1.composite == 1 || k2.composite == 1;
-		out = interpolate(prop, composed(k1), composed(k2), k1.easing.apply(t), box);
+		out = interpolate(prop, composed(k1), composed(k2), k1.easing.apply(t), box, current);
 		t_keep_size = false;
 		return true;
 	}
@@ -846,6 +870,7 @@ namespace yurba::html
 		m_owner = el;
 
 		size box = border_box_size(el);
+		const web_color current = shown_color(now, box);
 		anim_value values[ap_count];
 		bool animated[ap_count] = {};
 
@@ -891,7 +916,7 @@ namespace yurba::html
 				if(anim.tracks[p].empty()) continue;
 
 				anim_value value;
-				if(animation_value(anim, p, now, box, animated[p] ? values[p] : m_base[p], value))
+				if(animation_value(anim, p, now, box, animated[p] ? values[p] : m_base[p], current, value))
 				{
 					values[p] = std::move(value);
 					animated[p] = true;
@@ -931,7 +956,7 @@ namespace yurba::html
 			}
 			else
 			{
-				values[tr.property] = interpolate(tr.property, tr.from, tr.to, tr.easing.apply(t / tr.duration), box);
+				values[tr.property] = interpolate(tr.property, tr.from, tr.to, tr.easing.apply(t / tr.duration), box, current);
 			}
 
 			animated[tr.property] = true;

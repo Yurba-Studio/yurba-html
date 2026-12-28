@@ -256,6 +256,25 @@ namespace yurba::html
 
 		const size_t structure = m_pending_structure.size();
 
+		// a native look shows these states without a rule
+		bool repainted = false;
+		std::vector<std::pair<const element*, string_id>> seen;
+		for(const auto& note : notes)
+		{
+			const element::ptr el = note.el.lock();
+			if(!el || !is_one_of(note.cls, _hover_, _active_) || !el->css().native_look()) continue;
+
+			// the first note of a state has the value it had
+			const std::pair<const element*, string_id> key(el.get(), note.cls);
+			if(std::ranges::contains(seen, key)) continue;
+
+			seen.push_back(key);
+			if(el->has_pseudo_class(note.cls) == note.was) continue;
+
+			repaint_element(el);
+			repainted = true;
+		}
+
 		state_restyle pass(*this);
 		for(const auto& note : notes)
 			pass.read(note);
@@ -274,7 +293,7 @@ namespace yurba::html
 		else if(!targets.empty())
 			restyle_targets(targets, nullptr);
 
-		return !targets.empty() || m_pending_structure.size() != structure;
+		return repainted || !targets.empty() || m_pending_structure.size() != structure;
 	}
 
 	void document::note_svg_restyled(element* el)

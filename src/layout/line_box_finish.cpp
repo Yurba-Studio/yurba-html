@@ -54,6 +54,8 @@ namespace yurba::html
 		case va_middle:
 			// the box's middle at half the parent's x-height
 			return current.baseline - current.fm.x_height / 2_px + (over - under) / 2_px;
+		case va_baseline_middle:
+			return current.baseline + (over - under) / 2_px;
 		case va_text_top:
 			return current.baseline - (current.fm.ascent - current.fm.content_inset_top) + over;
 		case va_text_bottom:

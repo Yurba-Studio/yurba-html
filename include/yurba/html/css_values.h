@@ -245,7 +245,8 @@ namespace yurba::html
 		list_style_position_outside
 	};
 
-	inline constexpr auto vertical_align_strings = split_css_values<8>("baseline;sub;super;top;text-top;middle;bottom;text-bottom");
+	inline constexpr auto vertical_align_strings =
+		split_css_values<9>("baseline;sub;super;top;text-top;middle;bottom;text-bottom;-webkit-baseline-middle");
 
 	enum vertical_align
 	{
@@ -257,7 +258,8 @@ namespace yurba::html
 		va_middle,
 		va_bottom,
 		va_text_bottom,
-		va_length, // a <length-percentage>, see css_properties::get_va_shift
+		va_baseline_middle, // the middle of the box on the baseline: <img align=middle>
+		va_length,          // a <length-percentage>, see css_properties::get_va_shift
 	};
 
 	inline constexpr auto border_width_strings = split_css_values<3>("thin;medium;thick");
@@ -455,8 +457,9 @@ namespace yurba::html
 		element_position_sticky,
 	};
 
-	inline constexpr auto text_align_strings = split_css_values<11>(
-		"left;right;center;justify;start;end;-webkit-center;-webkit-left;-webkit-right;match-parent;-webkit-match-parent");
+	inline constexpr auto text_align_strings =
+		split_css_values<12>("left;right;center;justify;start;end;-webkit-center;-webkit-left;-webkit-right;match-parent;"
+	                         "-webkit-match-parent;-internal-center");
 
 	enum text_align
 	{
@@ -471,6 +474,7 @@ namespace yurba::html
 		text_align_webkit_right,
 		text_align_match_parent, // computed from the parent's value in css_properties::compute
 		text_align_webkit_match_parent,
+		text_align_internal_center, // <th>: the parent's value, center instead of start
 	};
 
 	inline constexpr auto text_transform_strings = split_css_values<6>("none;capitalize;uppercase;lowercase;full-width;full-size-kana");

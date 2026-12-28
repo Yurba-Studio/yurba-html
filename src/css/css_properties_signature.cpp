@@ -146,7 +146,7 @@ namespace yurba::html
 		s.add(m_box_sizing);
 		s.add(m_display);
 		s.add(m_flow_root);
-		s.add(m_appearance);
+		s.add((uint64_t) m_appearance | ((uint64_t) m_native_look << 8) | ((uint64_t) m_fitted_width << 9));
 		s.add(g_text().m_visibility);
 		s.add(g_text().m_writing_mode);
 		s.add(g_text().m_direction);
@@ -165,6 +165,7 @@ namespace yurba::html
 		s.add(m_skip_contents);
 		s.add((uint64_t) g_text().m_font);
 		s.add_len(g_text().m_font_size);
+		s.add((uint64_t) (g_text().m_font_size_kind + 2));
 		s.add_s(g_text().m_font_family);
 		s.add_len(g_text().m_font_weight);
 		s.add(g_text().m_font_style);

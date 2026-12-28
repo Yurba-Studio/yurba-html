@@ -62,6 +62,7 @@ namespace yurba::html
 			static double ms(clock::time_point a, clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); }
 
 			void parse_base_sheets(const std::string& master_styles, const std::string& user_styles);
+			void add_base_sheet(css& sheet, const std::string& text, const std::string& name);
 			void style_tree();
 			void apply_sheets();
 			void apply_sheet(size_t index);
@@ -100,15 +101,21 @@ namespace yurba::html
 		if(master_styles != "")
 		{
 			doc.m_master_css.set_origin(cascade_origin_ua);
-			doc.m_master_css.parse_css_stylesheet(master_styles, "", doc.shared_from_this());
+			add_base_sheet(doc.m_master_css, master_styles, "browser");
 			if(doc.m_mode == quirks_mode)
 			{
-				doc.m_master_css.parse_css_stylesheet(
-					std::string("table { white-space: normal; line-height: normal; font-weight: normal; font-size: medium; "
-				                "font-variant: normal; font-style: normal; text-align: start; }\n"
-				                "input:not([type=image]), textarea { box-sizing: border-box; }\n"
-				                "form { margin-bottom: 1em; }\n"),
-					"", doc.shared_from_this());
+				static const std::string quirks("table { white-space: normal; line-height: normal; font-weight: normal; font-size: medium; "
+				                                "font-variant: normal; font-style: normal; text-align: start; color: initial; }\n"
+				                                // the color of <body text> goes into tables, one from a style sheet doesn't
+				                                "body[text] table { color: inherit; }\n"
+				                                "img[align=\"left\"] { margin-right: 3px; }\n"
+				                                "img[align=\"right\"] { margin-left: 3px; }\n"
+				                                "li { list-style-position: inside; }\n"
+				                                "li ul, li ol, li menu, li dir { list-style-position: outside; }\n"
+				                                ":is(ul, ol, menu, dir, li) li { list-style-position: outside; }\n"
+				                                "input:not([type=image]), textarea { box-sizing: border-box; }\n"
+				                                "form { margin-bottom: 1em; }\n");
+				add_base_sheet(doc.m_master_css, quirks, "browser quirks");
 			}
 
 			doc.m_master_css.sort_selectors();
@@ -117,9 +124,56 @@ namespace yurba::html
 		if(user_styles != "")
 		{
 			doc.m_user_css.set_origin(cascade_origin_user);
-			doc.m_user_css.parse_css_stylesheet(user_styles, "", doc.shared_from_this());
+			add_base_sheet(doc.m_user_css, user_styles, "user");
 			doc.m_user_css.sort_selectors();
 		}
+	}
+
+	// as copy_cached and keep_parsed; name stands for the address in the cache of parsed sheets
+	void document::first_styling::add_base_sheet(css& sheet, const std::string& text, const std::string& name)
+	{
+		const bool cacheable = only_rule_sheet(text) && !has_layer_rule(text);
+		const uint64_t hash = cacheable ? std::hash<std::string>()(text) : 0;
+		keyframes_map& tree_keyframes = doc.m_keyframes[0];
+
+		if(cacheable)
+		{
+			const auto cached = find_cached_sheet(hash, text, name, "", doc.m_mode);
+			css_selector::vector added;
+			if(cached && css::clone_selectors(cached->selectors, doc.m_container, added))
+			{
+				for(const auto& sel : added)
+					sel->add_media_to_doc(&doc);
+
+				sheet.add_cloned(added);
+				for(const auto& [keyframes, rule] : cached->keyframes)
+					tree_keyframes[keyframes] = rule;
+				return;
+			}
+		}
+
+		const size_t first = sheet.selectors().size();
+		const size_t fonts = doc.m_font_faces.size();
+		const size_t properties = doc.m_registered_properties.size();
+		const keyframes_map before = tree_keyframes;
+		sheet.parse_css_stylesheet(text, "", doc.shared_from_this());
+		if(!cacheable || doc.m_font_faces.size() != fonts || doc.m_registered_properties.size() != properties) return;
+
+		const css_selector::vector parsed(sheet.selectors().begin() + (std::ptrdiff_t) first, sheet.selectors().end());
+		auto entry = std::make_shared<cached_sheet>();
+		if(!css::clone_selectors(parsed, nullptr, entry->selectors)) return;
+
+		entry->hash = hash;
+		entry->text = text;
+		entry->baseurl = name;
+		entry->mode = doc.m_mode;
+		for(const auto& [keyframes, rule] : tree_keyframes)
+		{
+			const auto old = before.find(keyframes);
+			if(old == before.end() || old->second != rule) entry->keyframes.emplace_back(keyframes, rule);
+		}
+
+		store_cached_sheet(std::move(entry));
 	}
 
 	void document::first_styling::style_tree()

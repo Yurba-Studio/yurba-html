@@ -40,6 +40,8 @@ namespace yurba::html
 		if(m_selected == on) return;
 
 		el_control* owner = select();
+		if(owner) owner->scroll_later(this);
+
 		if(owner && on)
 		{
 			owner->choose(this, false);
@@ -59,10 +61,26 @@ namespace yurba::html
 		if(was != m_selected || !select()) m_dirty = true;
 	}
 
+	bool el_option::shows_label() const
+	{
+		const char* label = get_attr("label");
+		if(!label || !*label) return false;
+
+		const el_control* owner = select();
+		return owner && owner->is_list_box();
+	}
+
+	void el_option::label_changed(const char* name)
+	{
+		if(!name || t_strcasecmp(name, "label") != 0 || !initialized()) return;
+		if(auto doc = get_document()) doc->children_changed(shared_from_this());
+	}
+
 	void el_option::set_attr(const char* name, const char* val)
 	{
 		const bool sets = val && name && !m_dirty && t_strcasecmp(name, "selected") == 0 && !get_attr("selected");
 		html_tag::set_attr(name, val);
+		label_changed(name);
 
 		if(sets) change(true);
 	}
@@ -71,6 +89,7 @@ namespace yurba::html
 	{
 		const bool clears = name && !m_dirty && t_strcasecmp(name, "selected") == 0 && get_attr("selected");
 		html_tag::remove_attr(name);
+		label_changed(name);
 
 		if(clears) change(false);
 	}

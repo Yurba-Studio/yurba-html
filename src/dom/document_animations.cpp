@@ -21,7 +21,10 @@ namespace yurba::html
 		if(el->m_animations && !el->m_animations->m_registered)
 		{
 			el->m_animations->m_registered = true;
-			m_animated.push_back(el);
+			if(el->rare().m_still_animated)
+				el->rare_w().m_still_animated = false;
+			else
+				m_animated.push_back(el);
 		}
 	}
 
@@ -107,6 +110,7 @@ namespace yurba::html
 			}
 
 			if(el && el->m_animations) el->m_animations->m_registered = false;
+			if(el && el->rare().m_still_animated) el->rare_w().m_still_animated = false;
 			it = m_animated.erase(it);
 		}
 

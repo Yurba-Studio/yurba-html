@@ -44,7 +44,6 @@ namespace yurba::html
 				return rare().m_letter_joined && !rare().m_first_letter.empty() && rare().m_first_letter.size() == rare().m_letter_bytes;
 			}
 
-			std::string m_transformed_text;
 			size m_size;
 			// the width is measured lazily: most text is laid out by fragments
 			bool m_width_valid = true;
@@ -54,10 +53,7 @@ namespace yurba::html
 			bool m_has_shy = false;
 			// false when the element is itself one piece (a word element, el_space)
 			bool m_pieces = false;
-			mutable int8_t m_rtl = -1;             // -1 if unknown
-			mutable std::vector<uint8_t> m_breaks; // empty: to be found again
-			mutable line_break_options m_breaks_for;
-			mutable bool m_breaks_ascii = false;
+			mutable int8_t m_rtl = -1; // -1 if unknown
 
 			// The pieces of the text with their sizes, so that boxes made anew are not measured again. Joined lines keep
 			// the widths themselves (text_line_piece::measured): joining drops the table.
@@ -82,6 +78,8 @@ namespace yurba::html
 			piece_table& pieces_for(uint_ptr font);
 			void fill_piece_table(piece_table& table) const;
 			void measure_piece(text_piece& p, const piece_table& table) const;
+			void measure_words(piece_table& table) const;
+			void add_used_extent(text_piece& p, const piece_table& table, const std::string& text) const;
 			// the whole piece a box stands for; nullptr: none in the table
 			const text_piece* measured_piece(const render_text& t, uint_ptr font);
 
@@ -137,7 +135,7 @@ namespace yurba::html
 			void text_changed();
 			bool has_rtl() const;
 
-			const std::string& display_text() const { return m_use_transformed ? m_transformed_text : m_text; }
+			const std::string& display_text() const { return m_use_transformed ? rare().m_transformed_text : m_text; }
 
 			void use_pieces() { m_pieces = true; }
 
@@ -181,8 +179,6 @@ namespace yurba::html
 			void split_for_overflow(const std::shared_ptr<render_item>& ri, pixel_t width);
 			void join_overflow_split(const std::shared_ptr<render_item>& ri);
 			void compute_styles(bool recursive) override;
-
-			bool is_text() const override { return true; }
 
 			bool is_white_space() const override;
 			bool is_space() const override;
@@ -230,8 +226,8 @@ namespace yurba::html
 			text_span span_on_line(const render_item& ri, const position& pos, pixel_t x) const;
 
 		private:
-			// What ::first-letter, ::first-line and soft hyphens need, allocated at the first write: most text has none
-			// of them. Reads of a missing part see the defaults.
+			// What ::first-letter, ::first-line, soft hyphens, text-transform and breaks inside words need, allocated at
+			// the first write: most text has none of them. Reads of a missing part see the defaults.
 			struct rare_part
 			{
 					std::string m_first_letter; // what ::first-letter and ::first-line took from the start of the text
@@ -240,17 +236,26 @@ namespace yurba::html
 					size_t m_line_bytes = 0;    // taken by ::first-line, the letter's included
 					bool m_letter_joined = false;
 					std::string m_shy_free_text; // the displayed text without soft hyphens, when it has any
+					std::string m_transformed_text;
+					std::vector<uint8_t> m_breaks; // empty: to be found again
+					line_break_options m_breaks_for;
+					bool m_breaks_ascii = false;
 			};
 
-			std::unique_ptr<rare_part> m_rare_part;
+			mutable std::unique_ptr<rare_part> m_rare_part;
 			static const rare_part& empty_rare_part();
 
 			const rare_part& rare() const { return m_rare_part ? *m_rare_part : empty_rare_part(); }
 
-			rare_part& rare_w()
+			rare_part& rare_w() const
 			{
 				if(!m_rare_part) m_rare_part = std::make_unique<rare_part>();
 				return *m_rare_part;
+			}
+
+			void drop_breaks()
+			{
+				if(m_rare_part) m_rare_part->m_breaks.clear();
 			}
 	};
 } // namespace yurba::html

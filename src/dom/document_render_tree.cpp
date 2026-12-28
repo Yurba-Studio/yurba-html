@@ -468,7 +468,7 @@ namespace yurba::html
 		el->compute_styles();
 	}
 
-	void document::restyle(const element::ptr& el)
+	void document::restyle(const element::ptr& el, bool shown)
 	{
 		restyle_reason_scope reason_scope(this, "restyle");
 		style_cache_scope cache(this);
@@ -523,7 +523,7 @@ namespace yurba::html
 
 		// Nor are rows of the same shape styled with it, but as rows put into it later are: one, whose styles the others take
 		std::vector<element::ptr> rows;
-		if(fresh && !has_shadow_trees())
+		if(shown || (fresh && !has_shadow_trees()))
 		{
 			find_new_rows(el, rows);
 			for(const auto& row : rows)
@@ -546,13 +546,7 @@ namespace yurba::html
 			keep_scope keeping(keep.empty() ? nullptr : &keep);
 			el->reset_styles();
 
-			if(fresh)
-			{
-				el->parse_attributes();
-				if(auto tag = dynamic_cast<html_tag*>(el.get())) tag->save_presentational_hints();
-				add_field_texts(this, el);
-				mark_initialized(el);
-			}
+			prepare_new(el);
 
 			apply_styles(el);
 		}
@@ -573,6 +567,28 @@ namespace yurba::html
 		{
 			layout_changed(el, display_before, &pseudo_before, true);
 		}
+	}
+
+	// Reads the attributes of an element that had no styles yet, with all inside it. An older one can hold such elements
+	// too: moved, and given new content before anything was styled. The top ones go into found
+	void document::prepare_new(const element::ptr& el, std::vector<element::ptr>* found)
+	{
+		if(keeps_style(el.get())) return;
+
+		if(el->initialized())
+		{
+			for(const auto& child : el->children())
+				prepare_new(child, found);
+
+			return;
+		}
+
+		if(found) found->push_back(el);
+
+		el->parse_attributes();
+		if(auto tag = el->as_html_tag()) tag->save_presentational_hints();
+		add_field_texts(this, el);
+		mark_initialized(el);
 	}
 
 	void document::children_changed(const element::ptr& parent)

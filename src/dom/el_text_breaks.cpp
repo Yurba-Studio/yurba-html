@@ -187,37 +187,18 @@ namespace yurba::html
 		}
 
 		// asked for every word; the language matters to no ASCII text
-		const bool known = m_breaks.size() == text.size() + 1;
-		if(!known) m_breaks_ascii = std::ranges::all_of(text, [](char c) { return static_cast<unsigned char>(c) < 0x80; });
-		if(!m_breaks_ascii) opt.cjk = cjk_language(par.get());
+		rare_part& r = rare_w();
+		const bool known = r.m_breaks.size() == text.size() + 1;
+		if(!known) r.m_breaks_ascii = std::ranges::all_of(text, [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+		if(!r.m_breaks_ascii) opt.cjk = cjk_language(par.get());
 
-		if(known && m_breaks_for.line_break == opt.line_break && m_breaks_for.word_break == opt.word_break && m_breaks_for.cjk == opt.cjk)
-		{
-			return m_breaks;
-		}
+		const line_break_options& was = r.m_breaks_for;
+		if(known && was.line_break == opt.line_break && was.word_break == opt.word_break && was.cjk == opt.cjk) return r.m_breaks;
 
-		m_breaks_for = opt;
+		r.m_breaks_for = opt;
 
-		std::u32string cps;
-		std::vector<size_t> offsets;
-		cps.reserve(text.size());
-		offsets.reserve(text.size());
-		each_code_point(text,
-		                [&](const code_point& cp)
-		                {
-							cps.push_back(cp.c);
-							offsets.push_back(cp.pos);
-						});
-
-		std::vector<uint8_t> out;
-		yurba::html::line_breaks(cps, out, opt);
-
-		m_breaks.assign(text.size() + 1, lb_no_break);
-		for(size_t k = 0; k < cps.size(); k++)
-			m_breaks[offsets[k]] = out[k];
-
-		m_breaks[text.size()] = lb_mandatory;
-		return m_breaks;
+		yurba::html::line_breaks(text, r.m_breaks, opt);
+		return r.m_breaks;
 	}
 
 	void el_text::add_render_items(const std::shared_ptr<render_item>& parent_ri)

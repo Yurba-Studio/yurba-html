@@ -25,7 +25,8 @@ const yurba::html::render_item::box_part& yurba::html::render_item::empty_box()
 yurba::html::render_item::render_item(std::shared_ptr<element> _src_el) : m_element(std::move(_src_el))
 {
 	s_created.fetch_add(1, std::memory_order_relaxed);
-	m_made_display = m_element->css().get_display();
+	m_made_display = (int8_t) m_element->css().get_display();
+	m_fieldset = m_element->tag() == _fieldset_;
 	init_outlines();
 }
 
@@ -898,12 +899,21 @@ void yurba::html::render_item::calc_outlines(pixel_t parent_width)
 	p.top = m_element->css().get_padding().top.calc_percent(parent_width);
 	p.bottom = m_element->css().get_padding().bottom.calc_percent(parent_width);
 
+	// a table with collapsed borders has no padding, whatever its style says
+	if(is_one_of(m_made_display, display_table, display_inline_table) && m_element->css().get_border_collapse() == border_collapse_collapse)
+	{
+		p = margins();
+	}
+
 	if(bx().m_no_start_edge || bx().m_no_end_edge)
 	{
 		const bool rtl = m_element->css().get_direction() == direction_rtl;
 		if(rtl ? bx().m_no_end_edge : bx().m_no_start_edge) p.left = b.left = m.left = 0_px;
 		if(rtl ? bx().m_no_start_edge : bx().m_no_end_edge) p.right = b.right = m.right = 0_px;
 	}
+
+	// until the next layout of the legend
+	b.top += legend_room();
 
 	// a text item has none: its box part stays missing (bx_set)
 	bx_set(&box_part::m_margins, m);
@@ -1025,6 +1035,9 @@ bool yurba::html::render_item::baseline_is_bottom_edge() const
 
 	// a <progress> or <meter> has no baseline of its own, as in Chrome: its bar's inner flex box mustn't give one
 	if(c.get_display() == display_inline_block && is_one_of(src_el()->tag(), _progress_, _meter_)) return true;
+	// nor has a range
+	if(c.get_display() == display_inline_block && src_el()->tag() == _input_ && !t_strcasecmp(src_el()->get_attr("type", ""), "range"))
+		return true;
 	if(c.get_display() != display_inline_block || c.get_overflow() == overflow_visible) return false;
 
 	return !is_one_of(src_el()->tag(), _input_, _select_, _textarea_, _button_);

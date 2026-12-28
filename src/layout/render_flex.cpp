@@ -1,4 +1,6 @@
 #include "types.h"
+#include "render_fieldset.h"
+#include <optional>
 #include "render_flex.h"
 #include "render_inline_context.h"
 #include "html_tag.h"
@@ -721,6 +723,10 @@ void yurba::html::render_item_flex::compute_intrinsic(const containing_block_con
 		return;
 	}
 
+	// the legend isn't an item
+	std::optional<legend_scope> legend;
+	if(src_el()->tag() == _fieldset_) legend.emplace(*this);
+
 	calc_outlines(cb.render_width);
 
 	containing_block_context inner = calculate_containing_block_context(cb).new_width(0_px, containing_block_context::size_mode_content);
@@ -822,6 +828,12 @@ void yurba::html::render_item_flex::compute_intrinsic(const containing_block_con
 	{
 		max_w += gap * pixel_t(count - 1);
 		if(!wrap) min_w += gap * pixel_t(count - 1);
+	}
+
+	if(legend)
+	{
+		legend->measure(inner, fmt_ctx);
+		legend->widen(max_w, min_w);
 	}
 
 	finish_intrinsic(min_w, max_w, min_content, max_content, content_min);

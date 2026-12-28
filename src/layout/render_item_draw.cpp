@@ -798,6 +798,24 @@ void yurba::html::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y,
 {
 	if(src_el()->css().skips_contents()) return;
 
+	const auto other_pass = [&](const std::shared_ptr<render_item>& el)
+	{
+		return el->is_painted_positioned() &&
+		       (flag != draw_positioned || (el->paint_z_index() != zindex && el->creates_stacking_context()));
+	};
+
+	const auto legend = legend_apart();
+	if(legend && !fx().m_drawing_column && legend->is_visible() && !other_pass(legend))
+	{
+		position pos = m_pos;
+		pos.x += x;
+		pos.y += y;
+
+		children_painter painter{*this, hdc, clip, flag, zindex, src_el()->get_document(), pos};
+		children_painter::shift_guard shifted(painter.pos, legend);
+		painter.draw(legend);
+	}
+
 	if(fx().m_multicol && !fx().m_drawing_column)
 	{
 		draw_columns(hdc, x, y, clip, flag, zindex);
@@ -820,6 +838,8 @@ void yurba::html::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y,
 	const z_pass_list* pass = nullptr;
 	const auto keep_pass = flag == draw_positioned ? z_pass(zindex, &painted == &m_children, pass) : nullptr;
 
+	const bool lists_current = flag == draw_positioned && painter.doc->positioned_lists_current();
+
 	size_t next = 0;
 	auto it = painted.cbegin();
 	while(true)
@@ -841,10 +861,13 @@ void yurba::html::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y,
 
 		const auto& el = *elp;
 
+		if(el->m_text_leaf && (flag == draw_positioned || flag == draw_floats)) continue;
+		if(lists_current && el->m_none_positioned && el->m_not_listed) continue;
+		if(el == legend) continue;
+
 		// nothing of a positioned box is drawn in another phase, nor of a stacking context in another z-index's pass;
 		// checked before the ink bounds: Leaflet gives each map marker its own z-index, one pass per value
-		if(el->is_painted_positioned() && (flag != draw_positioned || (el->paint_z_index() != zindex && el->creates_stacking_context())))
-			continue;
+		if(other_pass(el)) continue;
 
 		children_painter::shift_guard shifted(painter.pos, el);
 		if(el->is_visible() && !el->m_clamp_hidden) painter.draw(el);
@@ -954,8 +977,30 @@ std::shared_ptr<yurba::html::render_item::z_passes> yurba::html::render_item::z_
 	return zp;
 }
 
+bool yurba::html::render_item::listed_z_indexes(std::vector<int>& z_indexes) const
+{
+	if(!contains_absolute()) return false;
+
+	for(const auto& el : fx().m_positioned)
+	{
+		z_indexes.push_back(el->paint_z_index());
+
+		// what is inside a layer that contains no absolute boxes is in this list too
+		if(el->creates_stacking_context() ? !el->contains_absolute() : !el->listed_z_indexes(z_indexes)) return false;
+	}
+
+	return true;
+}
+
 const std::vector<int>& yurba::html::render_item::painted_z_indexes()
 {
+	auto sort_unique = [](std::vector<int>& list)
+	{
+		std::ranges::sort(list);
+		const auto rest = std::ranges::unique(list);
+		list.erase(rest.begin(), rest.end());
+	};
+
 	// cached per z generation
 	int generation = src_el()->get_document()->z_generation();
 
@@ -963,12 +1008,33 @@ const std::vector<int>& yurba::html::render_item::painted_z_indexes()
 	{
 		fxw().m_z_generation = generation;
 
-		std::map<int, bool> z_indexes;
-		collect_z_indexes(z_indexes);
+		auto& z_indexes = fxw().m_z_indexes;
+		z_indexes.clear();
+		const bool listed = src_el()->get_document()->positioned_lists_current() && listed_z_indexes(z_indexes);
+		if(!listed)
+		{
+			z_indexes.clear();
+			collect_z_indexes(z_indexes);
+		}
 
-		fxw().m_z_indexes.clear();
-		for(const auto& idx : z_indexes)
-			fxw().m_z_indexes.push_back(idx.first);
+		sort_unique(z_indexes);
+
+		static const char* const check = getenv("YURBA_HTML_EXTENT_CHECK");
+		if(check && *check && listed)
+		{
+			std::vector<int> walked;
+			collect_z_indexes(walked);
+			sort_unique(walked);
+
+			if(walked != z_indexes)
+			{
+				if(FILE* f = fopen(check, "a"))
+				{
+					fprintf(f, "z-indexes of the lists differ from a walk: %s\n", intrinsic_path(src_el()).c_str());
+					fclose(f);
+				}
+			}
+		}
 	}
 
 	return fx().m_z_indexes;

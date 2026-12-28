@@ -329,6 +329,25 @@ yurba::html::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t clien
 
 	if(doc.hit_fixed_only() && flag != draw_positioned) return nullptr;
 
+	const auto other_pass = [&](const std::shared_ptr<render_item>& el)
+	{
+		return el->is_painted_positioned() &&
+		       (flag != draw_positioned || (el->paint_z_index() != zindex && el->creates_stacking_context()));
+	};
+
+	const auto legend = legend_apart();
+	if(legend && legend->is_visible() && !other_pass(legend))
+	{
+		position at(x - m_pos.x, y - m_pos.y, 0_px, 0_px);
+		child_hit::unshift_guard unshifted(at, legend);
+		child_hit::untransform_guard untransformed(at, legend, false);
+		const position client(client_x, client_y, 0_px, 0_px);
+
+		child_hit hit{legend, doc, flag, zindex, check, at, client, client_x, client_y, nullptr};
+		hit.run();
+		if(hit.ret) return hit.ret;
+	}
+
 	bool escaping = false;
 	if(src_el()->css().get_overflow() > overflow_visible || src_el()->css().paint_clip())
 	{
@@ -406,8 +425,7 @@ yurba::html::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t clien
 		const auto& el = *elp;
 
 		// as in draw_children: skipped before the ink bounds, a pass per z-index walked every marker of a Leaflet map
-		if(el->is_painted_positioned() && (flag != draw_positioned || (el->paint_z_index() != zindex && el->creates_stacking_context())))
-			continue;
+		if(other_pass(el) || el == legend) continue;
 
 		child_hit::unshift_guard unshifted(el_pos, el);
 
@@ -647,12 +665,52 @@ static void document_offset(const yurba::html::render_item& ri, yurba::html::pix
 	}
 }
 
+// the outermost box whose columns or vertical flow hold ri
+static const yurba::html::render_item* remapping_ancestor(const yurba::html::render_item& ri)
+{
+	using namespace yurba::html;
+
+	const render_item* found = nullptr;
+	const render_item* box = &ri;
+	while(box->css().get_position() != element_position_fixed)
+	{
+		box = box->parent().get();
+		if(!box) break;
+		if(box->remaps_children()) found = box;
+	}
+
+	return found;
+}
+
+// how far the sticky boxes that hold ri, and ri itself, are from their places; false: not at all
+static bool sticky_shift(const yurba::html::render_item& ri, yurba::html::pixel_t& dx, yurba::html::pixel_t& dy)
+{
+	using namespace yurba::html;
+
+	for(const render_item* box = &ri; box; box = box->parent().get())
+	{
+		const auto pos = box->css().get_position();
+		if(pos == element_position_fixed) break;
+		if(pos != element_position_sticky) continue;
+
+		pixel_t x;
+		pixel_t y;
+		box->sticky_offset(x, y);
+		dx += x;
+		dy += y;
+	}
+
+	return dx != 0_px || dy != 0_px;
+}
+
 // pos with the box's shadows, transformed
 static yurba::html::position painted_area(const yurba::html::render_item& ri, const yurba::html::position& pos)
 {
 	using namespace yurba::html;
 
 	position ink = pos;
+	if(ri.css().get_border_image().is_set()) ink = border_image_area(ri.css().get_border_image(), pos, ri.get_borders());
+
 	for(const auto& sh : ri.css().get_box_shadows())
 	{
 		if(sh.inset) continue;
@@ -704,6 +762,13 @@ static yurba::html::position painted_area(const yurba::html::render_item& ri, co
 
 void yurba::html::render_item::get_rendering_boxes(const std::function<void(const position&)>& redraw_box_) const
 {
+	// boxes in columns or a vertical flow are painted elsewhere than their coordinates say
+	if(const render_item* holder = remapping_ancestor(*this))
+	{
+		holder->get_rendering_boxes(redraw_box_);
+		return;
+	}
+
 	transform_matrix ancestors;
 	const bool transformed = ancestors_transform(*this, ancestors);
 
@@ -716,11 +781,24 @@ void yurba::html::render_item::get_rendering_boxes(const std::function<void(cons
 		};
 	}
 
-	const std::function<void(const position&)>& redraw_box = transformed ? mapped : redraw_box_;
+	const std::function<void(const position&)>& straight = transformed ? mapped : redraw_box_;
 
 	pixel_t add_x = 0_px;
 	pixel_t add_y = 0_px;
 	document_offset(*this, add_x, add_y);
+
+	// a stuck box is painted away from its place; the host may keep it as a layer, which is found by the place
+	pixel_t stuck_x = 0_px;
+	pixel_t stuck_y = 0_px;
+	const bool stuck = src_el()->get_document()->has_sticky() && sticky_shift(*this, stuck_x, stuck_y);
+
+	const std::function<void(const position&)> both = [&](const position& b)
+	{
+		straight(b);
+		straight(position(b.x + stuck_x, b.y + stuck_y, b.width, b.height));
+	};
+
+	const std::function<void(const position&)>& redraw_box = stuck ? both : straight;
 
 	auto inline_processed = for_inline_boxes(
 		[&](const position& box, bool, bool)
@@ -762,7 +840,57 @@ void yurba::html::render_item::get_rendering_boxes(const std::function<void(cons
 		pos.y += add_y;
 
 		redraw_box(painted_area(*this, pos));
+		redraw_children(redraw_box_, redraw_box, add_x, add_y, painted_area(*this, pos));
+		return;
 	}
+
+	// what is in an inline box may be higher than its lines
+	redraw_children(redraw_box_, redraw_box, add_x, add_y, position());
+}
+
+// What the children paint outside covered, for a box whose ink isn't one area: an inline box, or one that holds fixed
+// boxes. document_box takes document coordinates, redraw_box those of this box's parent moved by add_x, add_y.
+void yurba::html::render_item::redraw_children(const std::function<void(const position&)>& document_box,
+                                               const std::function<void(const position&)>& redraw_box, pixel_t add_x, pixel_t add_y,
+                                               const position& covered) const
+{
+	const bool is_inline = src_el()->css().get_display() == display_inline;
+	const bool clips = clips_overflow() && !is_inline;
+
+	position inner;
+	bool any = false;
+
+	for(const auto& child : m_children)
+	{
+		if(child->m_skip || child->src_el()->css().get_display() == display_none) continue;
+		if(is_inline && child->m_text_leaf) continue;
+
+		position ink = child->ink_bounds();
+		if(ink.width >= 1000000_px || ink.height >= 1000000_px)
+		{
+			child->get_rendering_boxes(document_box);
+			continue;
+		}
+
+		if(clips && !child->escapes_as_absolute()) continue;
+		if(ink.width <= 0_px || ink.height <= 0_px) continue;
+
+		ink.x += m_pos.x - get_scroll_left() + add_x;
+		ink.y += m_pos.y - get_scroll_top() + add_y;
+
+		if(any)
+			unite(inner, ink);
+		else
+			inner = ink;
+
+		any = true;
+	}
+
+	if(!any) return;
+
+	const bool inside =
+		inner.x >= covered.x && inner.y >= covered.y && inner.right() <= covered.right() && inner.bottom() <= covered.bottom();
+	if(!inside) redraw_box(inner);
 }
 
 void yurba::html::render_item::dump(yurba::html::dumper& cout)

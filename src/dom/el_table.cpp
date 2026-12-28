@@ -46,6 +46,12 @@ namespace yurba::html
 			map_to_pixel_length_property_with_default_value(_border_width_, str, 1);
 		}
 
+		str = get_attr("bordercolor");
+		if(str)
+		{
+			m_style.add_property(_border_color_, str, "", false, get_document()->container());
+		}
+
 		str = get_attr("bgcolor");
 		if(str)
 		{

@@ -105,14 +105,11 @@ namespace yurba::html
 
 		css_token_vector rest;
 		bool ring_style = false;
-		bool ring_color = false;
 
 		for(const auto& tok : tokens)
 		{
 			if(tok.ident() == "auto" && !ring_style)
 				ring_style = true;
-			else if(tok.ident() == "-webkit-focus-ring-color" && !ring_color)
-				ring_color = true;
 			else
 				rest.push_back(tok);
 		}
@@ -123,17 +120,6 @@ namespace yurba::html
 		}
 
 		if(ring_style && style != border_style_none) return; // two styles
-		if(ring_color) color = web_color(16, 16, 16);
-
-		if(ring_color && std::any_of(rest.begin(), rest.end(),
-		                             [&](const css_token& t)
-		                             {
-										 web_color c;
-										 return parse_color(t, c, container);
-									 }))
-		{
-			return; // two colors
-		}
 
 		add_parsed_property(_outline_width_, property_value(width, important));
 		add_parsed_property(_outline_style_, property_value(ring_style ? outline_style_auto : (int) style, important));

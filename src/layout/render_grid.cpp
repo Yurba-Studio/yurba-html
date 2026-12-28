@@ -1,9 +1,11 @@
 #include "html.h"
 #include "grid_internal.h"
 #include "render_inline_context.h"
+#include "render_fieldset.h"
 #include "html_tag.h"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 // not supported: masonry, implicit tracks before the explicit grid
 
@@ -20,6 +22,10 @@ namespace yurba::html
 			render_item::compute_intrinsic(cb, fmt_ctx, min_content, max_content, content_min);
 			return;
 		}
+
+		// the legend isn't an item
+		std::optional<legend_scope> legend;
+		if(src_el()->tag() == _fieldset_) legend.emplace(*this);
 
 		calc_outlines(cb.render_width);
 
@@ -50,7 +56,15 @@ namespace yurba::html
 		size_tracks(g.col_tracks, ptrs, true, 0, false, g.column_gap, false, this, contributions, &min_w);
 		float max_w = place_tracks(g.col_tracks, g.column_gap, 0, false, flex_justify_content_start);
 
-		finish_intrinsic(pixel_t(min_w), pixel_t(max_w), min_content, max_content, content_min);
+		pixel_t least(min_w);
+		pixel_t most(max_w);
+		if(legend)
+		{
+			legend->measure(inner, fmt_ctx);
+			legend->widen(most, least);
+		}
+
+		finish_intrinsic(least, most, min_content, max_content, content_min);
 	}
 
 	// Subgrids take their parent's tracks. aspect-ratio gives the width only from a height that is set: with an auto one

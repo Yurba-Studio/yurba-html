@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "render_item_util.h"
+
 namespace
 {
 	struct column_breaks
@@ -309,6 +311,29 @@ void yurba::html::render_item::multicol_map(pixel_t& x, pixel_t& y, pixel_t heig
 
 	x += at->x;
 	y += at->top - at->start;
+}
+
+yurba::html::position yurba::html::render_item::multicol_ink(const position& ink) const
+{
+	position out;
+	bool any = false;
+
+	for(const auto& p : fx().m_multicol->parts)
+	{
+		const pixel_t top = std::max(ink.top(), p.start);
+		const pixel_t bottom = std::min(ink.bottom(), p.end);
+		if(bottom <= top) continue;
+
+		const position part(ink.x + p.x, top + p.top - p.start, ink.width, bottom - top);
+		if(any)
+			unite(out, part);
+		else
+			out = part;
+
+		any = true;
+	}
+
+	return any ? out : ink;
 }
 
 void yurba::html::render_item::layout_columns(pixel_t content_height, int count, pixel_t width, pixel_t gap, pixel_t max_height,

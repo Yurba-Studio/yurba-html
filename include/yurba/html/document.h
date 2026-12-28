@@ -38,6 +38,16 @@ namespace yurba::html
 	class el_control;
 	class el_svg;
 
+	// what document::parse_fragment made
+	struct parsed_fragment
+	{
+			std::vector<std::shared_ptr<element>> nodes; // the top level
+			// false if no element in it has an id or a name
+			bool names = true;
+			// false if it has no frame, plug-in, player or <source>
+			bool players = true;
+	};
+
 	class document : public std::enable_shared_from_this<document>
 	{
 		public:
@@ -64,6 +74,7 @@ namespace yurba::html
 			bool m_has_rtl_text = false;
 			uint64_t m_positioned_token = ~0ull;
 			uint64_t m_positioned_changes = 0;
+			uint64_t m_positioned_seen = 0; // m_positioned_changes when the lists were last fetched
 			uint64_t m_hit_lists_key = 0;
 			bool m_has_positioned = false;
 			bool m_positioned_all = true; // the next walk visits every box
@@ -105,7 +116,6 @@ namespace yurba::html
 			std::vector<std::weak_ptr<element>> m_modals;
 			std::shared_ptr<render_item> scrollbar_box_at(pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y, int& part) const;
 			void scrollbar_step(const std::shared_ptr<render_item>& ri, int part, const std::function<void(const position&)>& redraw_box);
-			void note_user_scroll(const std::shared_ptr<element>& el) const;
 			bool resize_by_grip(const std::shared_ptr<render_item>& ri, pixel_t x, pixel_t y);
 			document_container* m_container;
 			fonts_map m_fonts;
@@ -217,7 +227,8 @@ namespace yurba::html
 			void add_share_names(const element* e, std::set<string_id>& names) const;
 			bool sibling_sensitive(const std::shared_ptr<element>& root, const share_context& context);
 			void shape_signature(const std::shared_ptr<element>& el, std::string& out) const;
-			// the topmost rows of the same shape in a new subtree, to be styled after what is around them
+			bool id_in_rules(string_id id) const;
+			// the topmost rows of the same shape without styles yet, to be styled after what is around them
 			void find_new_rows(const std::shared_ptr<element>& el, std::vector<std::shared_ptr<element>>& rows);
 			bool share_subtree_styles(const std::shared_ptr<element>& src, const std::shared_ptr<element>& dst);
 
@@ -496,6 +507,16 @@ namespace yurba::html
 			std::vector<std::weak_ptr<el_control>> m_checked_radios; // checked by their attribute, see join_radio_groups()
 			std::vector<std::weak_ptr<element>> m_changed_options;   // see take_changed_options()
 
+			struct list_scroll
+			{
+					std::weak_ptr<element> list;
+					std::weak_ptr<element> option;
+			};
+
+			std::vector<list_scroll> m_list_scrolls; // see scroll_list_later()
+			void scroll_lists();
+			bool drag_list(const std::shared_ptr<element>& list, pixel_t y, const std::function<void(const position&)>& redraw_box);
+
 			struct pending_structure
 			{
 					std::weak_ptr<element> parent;
@@ -686,8 +707,12 @@ namespace yurba::html
 			bool m_text_selecting = false;
 			bool m_html_drag = false;
 			std::weak_ptr<element> m_range_drag;
+			pixel_t m_list_y = 0_px; // where the pointer holds a pressed list box
+			double m_list_next = 0;  // the time of its next step past the edge
 			bool m_design_mode = false;
 			bool m_keep_focus = false;
+			bool m_press_ctrl = false;
+			bool m_press_shift = false;
 			// check_focus() told the container the focused element can no longer have the focus; until the focus changes
 			// or take_focus_check()
 			bool m_focus_check_posted = false;
@@ -774,6 +799,10 @@ namespace yurba::html
 			                    const std::function<void(const position&)>& redraw_box, bool& pressed);
 			bool scrollbar_up(const std::function<void(const position&)>& redraw_box);
 			bool scrollbar_repeat(const std::function<void(const position&)>& redraw_box);
+			// a list box is pressed and the pointer is held above or below it: the selection goes on that way with time
+			bool list_held_outside() const;
+			// the step that is due; false if no list is held so
+			bool list_repeat(const std::function<void(const position&)>& redraw_box);
 			int scrollbar_state(const render_item* ri, bool active) const;
 
 			// ri: a box with scrollbars or a resize grip, once (render_item::m_sb_noted)
@@ -813,6 +842,12 @@ namespace yurba::html
 
 			// a style change that may add or remove positioned items (css_properties::positioned_key)
 			void note_positioned_change() { m_positioned_changes++; }
+
+			// the positioned lists of the boxes are those of the tree as it is
+			bool positioned_lists_current() const
+			{
+				return m_positioned_token != ~0ull && !m_positioned_all && m_positioned_seen == m_positioned_changes;
+			}
 
 			// Matched properties cache, valid for one style update: viewport, fonts and root font size must not change.
 			class style_cache_scope
@@ -936,6 +971,7 @@ namespace yurba::html
 			bool has_scrollbar_shapes() const { return !m_sb_shapes.empty(); }
 
 			std::vector<std::shared_ptr<element>> take_user_scrolled();
+			void note_user_scroll(const std::shared_ptr<element>& el) const;
 
 			// The input handlers return true if the document needs repainting; redraw_box gets the changed boxes.
 			bool on_lbutton_down(pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y,
@@ -1016,6 +1052,13 @@ namespace yurba::html
 
 			// scripts canceled mousedown: the next on_lbutton_down keeps focus and selection
 			void keep_focus_once() { m_keep_focus = true; }
+
+			// the keys held at the next on_lbutton_down
+			void set_press_keys(bool ctrl, bool shift)
+			{
+				m_press_ctrl = ctrl;
+				m_press_shift = shift;
+			}
 
 			void begin_drag();
 
@@ -1537,8 +1580,9 @@ namespace yurba::html
 			bool is_finalized() const { return m_finalized; }
 
 			// parsed in parent's context, not inserted
-			elements_list parse_fragment(const std::shared_ptr<element>& parent, const std::string& html);
-			void restyle(const std::shared_ptr<element>& el);
+			parsed_fragment parse_fragment(const std::shared_ptr<element>& parent, const std::string& html);
+			// shown: it was hidden, and what was put into it meanwhile has no styles yet
+			void restyle(const std::shared_ptr<element>& el, bool shown = false);
 			// layout = false: only painted properties changed. layer_only: only transform or opacity changed.
 			// inline_only: only el's style attribute changed, not its children.
 			void refresh_style(const std::shared_ptr<element>& el, bool layout, bool layer_only = false, bool inline_only = false);
@@ -1649,6 +1693,7 @@ namespace yurba::html
 			                        const std::shared_ptr<css_properties>& before);
 			// true if el is inside a display: none subtree whose restyles wait (el is then left as it is)
 			bool defer_hidden(const std::shared_ptr<element>& el);
+			void prepare_new(const std::shared_ptr<element>& el, std::vector<std::shared_ptr<element>>* found = nullptr);
 			// tag became display: none in a restyle: true if its descendants are left with their old styles instead of
 			// being recomputed (they are when it is shown; a read in between recomputes the chain read)
 			bool skip_hidden_children(html_tag* tag, int display_before);
@@ -1659,6 +1704,10 @@ namespace yurba::html
 			// one more for every restyle put off, so a read knows what it restyled since is still current
 			unsigned m_hidden_epoch = 0;
 			bool m_quiet_restyle = false;
+			// no longer display: none since the last flush: nothing inside them had a style to start a transition from
+			std::unordered_set<const element*> m_just_shown;
+			// a ::before or ::after had a transition from elsewhere than a rule of its own (all: inherit)
+			bool m_pseudo_transitions = false;
 			// fires the click event, then the default action; checkboxes change state before the event
 			void click_element(const std::shared_ptr<element>& el);
 
@@ -1779,10 +1828,8 @@ namespace yurba::html
 			// keeps the sheet's id, position and owner
 			void replace_stylesheet(int sheet, const char* str, const char* baseurl, const char* media, int scope);
 
-			void nodes_removed()
-			{
-				if(!m_sheet_owners.empty()) m_check_sheets = true;
-			}
+			// call after the child is taken out
+			void nodes_removed(const element* child);
 
 			void check_sheets();
 			// Looks for a style sheet link whose text arrived and whose rules are not there: the sheet is gone, it has
@@ -1830,7 +1877,8 @@ namespace yurba::html
 				return m_tree_dirty || m_layout_dirty || m_restyle_all || !m_new_selectors.empty() || !m_pending_children.empty() ||
 				       !m_pending_inserts.empty() || !m_pending_slotted.empty() || !m_pending_inline.empty() || !m_pseudo_owners.empty() ||
 				       !m_pending_restyles.empty() || !m_state_notes.empty() || !m_stale_fields.empty() || !m_pending_structure.empty() ||
-				       !m_structure_restyles.empty() || !m_scroll_extents.empty() || !m_changed_options.empty() || !m_rendered;
+				       !m_structure_restyles.empty() || !m_scroll_extents.empty() || !m_changed_options.empty() ||
+				       !m_list_scrolls.empty() || !m_rendered;
 			}
 
 			// a field whose text is built before the next layout (el_control::build_stale_text)
@@ -1839,6 +1887,8 @@ namespace yurba::html
 			void add_checked_radio(const std::shared_ptr<el_control>& radio) { m_checked_radios.push_back(radio); }
 
 			void add_changed_option(const std::shared_ptr<element>& option);
+			// a script or the markup chose option in the list box: the next layout scrolls to it
+			void scroll_list_later(const std::shared_ptr<element>& list, const std::shared_ptr<element>& option);
 			// The options of the document that were selected or stopped being it since the last call. Who takes them calls
 			// attribute_changed for each; those nobody took are told before the next styles.
 			elements_list take_changed_options();
@@ -1875,6 +1925,19 @@ namespace yurba::html
 			// no transitions: the styles were never shown
 			bool quiet_restyle() const { return m_quiet_restyle; }
 
+			void note_pseudo_transitions() { m_pseudo_transitions = true; }
+
+			// only then a new ::before or ::after takes the old one's style
+			bool has_pseudo_transitions() const
+			{
+				return m_pseudo_transitions || m_styles.has_pseudo_transitions() || m_user_css.has_pseudo_transitions();
+			}
+
+			void note_shown(const element* el) { m_just_shown.insert(el); }
+
+			// something around it is display: none, or was before this flush
+			bool in_undisplayed(const element* el) const;
+
 			void ensure_layout();
 			// width of the last render(), or the viewport width
 			pixel_t layout_width() const;
@@ -1902,6 +1965,7 @@ namespace yurba::html
 
 			// steps of the long functions, defined in the .cpp files that use them
 			struct damage_adoption;
+			struct element_builder;
 			struct field_parts;
 			struct first_styling;
 			struct late_sheet;
@@ -1937,7 +2001,7 @@ namespace yurba::html
 			// the caller destroys the result
 			lxb_html_document* parse_html(estring str);
 			// ns: the context element's lexbor namespace
-			elements_list parse_html_fragment(const char* context, const char* html, size_t size, int ns = 0);
+			parsed_fragment parse_html_fragment(const char* context, const char* html, size_t size, int ns = 0);
 			// node is an lxb_dom_node_t*
 			void create_node(void* node, elements_list& elements, bool parseTextNode, bool process_root);
 			std::shared_ptr<element> create_text_node(void* node, bool parseTextNode);

@@ -707,11 +707,13 @@ bool yurba::html::render_item_block_context::predict_empty_uncached(pixel_t cb_w
 
 bool yurba::html::render_item_block_context::line_baseline(bool last, pixel_t& bl)
 {
+	// the legend stands in the border, its text is no line of the box
+	const auto legend = legend_box();
 	auto check = [&](const std::shared_ptr<render_item>& item)
 	{
 		const auto& c = item->css();
-		if(c.get_display() == display_none || c.get_float() != float_none || c.get_position() == element_position_absolute ||
-		   c.get_position() == element_position_fixed)
+		if(item == legend || c.get_display() == display_none || c.get_float() != float_none ||
+		   c.get_position() == element_position_absolute || c.get_position() == element_position_fixed)
 		{
 			return false;
 		}

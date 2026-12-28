@@ -465,6 +465,8 @@ void yurba::html::el_image::parse_attributes()
 	{
 		map_to_dimension_property(_height_, str);
 	}
+
+	html_tag::parse_attributes();
 }
 
 void yurba::html::el_image::draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const std::shared_ptr<render_item>& ri)

@@ -46,7 +46,13 @@ namespace yurba::html
 		bool selection_changed = false;
 		if(auto range = m_range_drag.lock())
 		{
-			if(as_control(range)->range_from_point(x))
+			auto ctl = as_control(range);
+			if(ctl->is_list_box())
+			{
+				m_list_y = y;
+				if(drag_list(range, y, redraw_box)) selection_changed = true;
+			}
+			else if(ctl->range_from_point(x))
 			{
 				selection_changed = true;
 				redraw_slider(range, redraw_box);
@@ -485,11 +491,11 @@ namespace yurba::html
 	{
 		if(!m_focused) return;
 
-		element::ptr top = m_focused;
-		while(auto p = top->parent())
+		const element* top = m_focused.get();
+		while(const element* p = top->parent_ptr())
 			top = p;
 
-		if(top == m_root) return;
+		if(top == m_root.get()) return;
 
 		blur_removed(true);
 
@@ -816,6 +822,38 @@ namespace yurba::html
 		return true;
 	}
 
+	bool document::drag_list(const element::ptr& list, pixel_t y, const std::function<void(const position&)>& redraw_box)
+	{
+		auto ctl = as_control(list);
+		if(ctl->beside_list(y))
+		{
+			const double now = scrollbar_clock();
+			if(now < m_list_next) return false;
+
+			m_list_next = now + 0.05;
+		}
+
+		if(!ctl->list_drag(y)) return false;
+
+		flush_restyles();
+		redraw_slider(list, redraw_box);
+		return true;
+	}
+
+	bool document::list_held_outside() const
+	{
+		auto ctl = as_control(m_range_drag.lock());
+		return ctl && ctl->is_list_box() && ctl->beside_list(m_list_y);
+	}
+
+	bool document::list_repeat(const std::function<void(const position&)>& redraw_box)
+	{
+		if(!list_held_outside()) return false;
+
+		drag_list(m_range_drag.lock(), m_list_y, redraw_box);
+		return true;
+	}
+
 	bool document::on_mouse_leave(const std::function<void(const position&)>& redraw_box)
 	{
 		if(!m_root || !m_root_render)
@@ -948,6 +986,11 @@ namespace yurba::html
 				focus_changed = true;
 				in_field = true;
 			}
+			else if(ctl->is_list_box() && target == m_focused)
+			{
+				// no text is selected in it
+				in_field = true;
+			}
 		}
 
 		if(clear_selection(redraw_box)) focus_changed = true;
@@ -1020,6 +1063,15 @@ namespace yurba::html
 				ctl->range_begin();
 				if(ctl->range_from_point(x)) state_was_changed = true;
 			}
+			else if(ctl->is_list_box() && !m_keep_focus && ctl->list_press(over_el.get(), m_press_ctrl, m_press_shift))
+			{
+				m_range_drag = el;
+				m_list_y = y;
+				m_list_next = 0;
+				state_was_changed = true;
+				flush_restyles();
+				redraw_slider(el, redraw_box);
+			}
 
 			break;
 		}
@@ -1057,7 +1109,14 @@ namespace yurba::html
 		if(auto ctl = as_control(m_focused)) ctl->end_selecting();
 		m_text_selecting = false;
 
-		if(auto range = m_range_drag.lock()) as_control(range)->range_end();
+		if(const element::ptr held = m_range_drag.lock())
+		{
+			auto ctl = as_control(held);
+			if(ctl->is_list_box())
+				ctl->list_release();
+			else
+				ctl->range_end();
+		}
 		m_range_drag.reset();
 
 		if(m_html_drag)

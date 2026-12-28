@@ -86,15 +86,16 @@ void yurba::html::el_before_after_base::compute_styles(bool recursive)
 	html_tag::compute_styles(recursive);
 	fill_quotes();
 
-	const auto& content = m_style.get_property(_content_);
-	bool none = !content.is<std::string>();
-	if(!none)
-	{
-		const auto& str = content.get<std::string>();
-		none = str.empty() || str == "normal" || str == "none";
-	}
+	if(!has_content()) css_w().set_display(display_none);
+}
 
-	if(none) css_w().set_display(display_none);
+bool yurba::html::el_before_after_base::has_content() const
+{
+	const auto& content = m_style.get_property(_content_);
+	if(!content.is<std::string>()) return false;
+
+	const auto& str = content.get<std::string>();
+	return !str.empty() && str != "normal" && str != "none";
 }
 
 void yurba::html::el_before_after_base::add_style(const style& style)

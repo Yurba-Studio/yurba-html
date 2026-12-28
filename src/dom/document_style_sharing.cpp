@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <set>
 #include "attr_key.h"
@@ -188,12 +190,20 @@ namespace yurba::html
 			}
 		}
 
+		// neither it nor anything in it; put in under display: none, elements are initialized and have no styles
+		bool has_no_styles(const element::ptr& el)
+		{
+			const html_tag* tag = el->as_html_tag();
+			return !tag || (!tag->styles_computed() && std::ranges::all_of(el->children(), has_no_styles));
+		}
+
 		// two new elements that may be rows of one list
 		bool look_alike(const element::ptr& a, const element::ptr& b)
 		{
 			const html_tag* x = a->as_html_tag();
 			const html_tag* y = b->as_html_tag();
-			return x && y && x->tag() == y->tag() && !b->initialized() && std::ranges::equal(x->classes(), y->classes());
+			return x && y && x->tag() == y->tag() && std::ranges::equal(x->classes(), y->classes()) &&
+			       (!b->initialized() || has_no_styles(b));
 		}
 	} // namespace
 
@@ -379,6 +389,12 @@ namespace yurba::html
 		return name == "href" || name == "title" || name == "for" || name == "target" || name == "rel";
 	}
 
+	bool document::id_in_rules(string_id id) const
+	{
+		return std::ranges::any_of(std::array{&m_master_css, &m_styles, &m_user_css}, [id](const css* sheet)
+		                           { return sheet->dependency(select_id, id) != 0 || sheet->used_in_has(select_id, id) != 0; });
+	}
+
 	// what the subtree's styles depend on besides the ancestors
 	void document::shape_signature(const element::ptr& el, std::string& out) const
 	{
@@ -434,6 +450,9 @@ namespace yurba::html
 				continue;
 			}
 
+			// each row can have an id of its own
+			if(name == "id" && !m_value_attrs.contains(name) && !m_content_attrs.contains(_id(name)) && !id_in_rules(tag->m_id)) continue;
+
 			if(only_rules_read(name) && !m_value_attrs.contains(name) && !m_content_attrs.contains(_id(name))) continue;
 
 			// only emptiness of a field's value matters (:placeholder-shown)
@@ -465,13 +484,23 @@ namespace yurba::html
 			out += '~';
 			out += field->is_range() ? field->value() : field->value().empty() ? "0" : "1";
 			if(field->checked()) out += 'c';
+
+			// as wide as its widest option
+			if(field->is_select())
+			{
+				for(const auto& option : field->options())
+				{
+					out += el_control::option_label(option);
+					out += '\x1f';
+				}
+			}
 		}
 
 		out += '{';
 		for(const auto& child : el->children())
 		{
 			// nor does the text of a <textarea> matter
-			if(field && (child->is_text() || is_one_of(child->tag(), __tag_field_text_, __tag_select_arrow_))) continue;
+			if(field && (child->is_text() || child->tag() == __tag_field_text_)) continue;
 
 			shape_signature(child, out);
 		}
@@ -838,10 +867,14 @@ namespace yurba::html
 		if(!from.styles && !from.source) return false;
 
 		auto tag = el->as_html_tag();
-		el->parse_attributes();
-		tag->save_presentational_hints();
-		add_field_texts(&doc, el);
-		mark_initialized(el);
+		if(!el->initialized())
+		{
+			el->parse_attributes();
+			tag->save_presentational_hints();
+			add_field_texts(&doc, el);
+			mark_initialized(el);
+		}
+
 		note_styled("shared", el, true);
 
 		size_t next = 0;
@@ -935,7 +968,7 @@ namespace yurba::html
 
 			auto tag = el->as_html_tag();
 			auto parent = el->parent();
-			if(!tag || !parent || el->initialized())
+			if(!tag || !parent || (el->initialized() && !has_no_styles(el)))
 			{
 				if(stats() && tag && el->initialized())
 				{

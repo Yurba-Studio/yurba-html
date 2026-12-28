@@ -51,7 +51,7 @@ namespace yurba::html
 
 	inline bool style_same(web_color a, web_color b)
 	{
-		return a == b;
+		return a == b && a.follows_color == b.follows_color;
 	}
 
 	inline bool style_same(pixel_float_t a, pixel_float_t b)
@@ -131,7 +131,7 @@ namespace yurba::html
 
 	inline bool style_same(const css_border& a, const css_border& b)
 	{
-		return style_same(a.width, b.width) && a.style == b.style && a.color == b.color;
+		return style_same(a.width, b.width) && a.style == b.style && style_same(a.color, b.color);
 	}
 
 	YH_STYLE_SAME_SIZE(css_border_radius, 128);
@@ -189,7 +189,7 @@ namespace yurba::html
 
 	inline bool style_same(const background& a, const background& b)
 	{
-		return style_same(a.m_image, b.m_image) && a.m_baseurl == b.m_baseurl && a.m_color == b.m_color &&
+		return style_same(a.m_image, b.m_image) && a.m_baseurl == b.m_baseurl && style_same(a.m_color, b.m_color) &&
 		       a.m_attachment == b.m_attachment && style_same(a.m_position_x, b.m_position_x) &&
 		       style_same(a.m_position_y, b.m_position_y) && style_same(a.m_size, b.m_size) && a.m_repeat == b.m_repeat &&
 		       a.m_clip == b.m_clip && a.m_origin == b.m_origin;
@@ -228,7 +228,7 @@ namespace yurba::html
 		return a.kind == b.kind && style_same(a.tx, b.tx) && style_same(a.ty, b.ty) && style_same(a.v, b.v);
 	}
 
-	YH_STYLE_SAME_SIZE(font_metrics, 52);
+	YH_STYLE_SAME_SIZE(font_metrics, 60);
 
 	inline bool style_same(const font_metrics& a, const font_metrics& b)
 	{
@@ -236,7 +236,7 @@ namespace yurba::html
 		       a.x_height == b.x_height && a.ch_width == b.ch_width && a.draw_spaces == b.draw_spaces && a.sub_shift == b.sub_shift &&
 		       a.super_shift == b.super_shift && a.content_inset_top == b.content_inset_top &&
 		       a.content_inset_bottom == b.content_inset_bottom && a.underline_thickness == b.underline_thickness &&
-		       a.em_descent == b.em_descent;
+		       a.em_descent == b.em_descent && a.x_advance == b.x_advance && a.widest == b.widest;
 	}
 } // namespace yurba::html
 

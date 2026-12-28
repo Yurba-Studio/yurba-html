@@ -1,10 +1,24 @@
 #include "html.h"
 #include "stylesheet.h"
+#include <algorithm>
 #include <set>
 #include <unordered_set>
 
 namespace yurba::html
 {
+	void css::note_pseudo_transition(const css_selector& selector)
+	{
+		const bool pseudo =
+			std::ranges::any_of(selector.right().m_attrs, [](const css_attribute_selector& attr)
+		                        { return attr.type == select_pseudo_element && (attr.name == _before_ || attr.name == _after_); });
+		const rule_source* source = pseudo ? selector.source_ptr() : nullptr;
+		if(!source) return;
+
+		// in the text: the declarations are parsed when the rule first matches
+		static constexpr std::string_view name = "transition";
+		m_pseudo_transitions = !std::ranges::search(source->packed, name, [](char a, char b) { return (a | 0x20) == b; }).empty();
+	}
+
 	void css::remove_sheet(int sheet, css_selector::vector& removed)
 	{
 		bool layers = false;

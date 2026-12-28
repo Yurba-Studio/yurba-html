@@ -270,7 +270,8 @@ static yurba::html::pixel_t place_cells(yurba::html::table_grid& grid)
 {
 	using namespace yurba::html;
 
-	pixel_t table_height = 0_px;
+	// rows without cells count too
+	pixel_t table_height = grid.rows_count() ? grid.row(grid.rows_count() - 1).bottom : 0_px;
 
 	for(int col = 0; col < grid.cols_count(); col++)
 	{
@@ -407,6 +408,16 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 	max_table_width += table_width_spacing;
 	table_width += table_width_spacing;
 
+	// without cells it is as wide as its style or its captions say
+	if(!m_grid->cols_count())
+	{
+		if(self_size.width.type == containing_block_context::cbc_value_type_absolute) table_width = self_size.render_width.value;
+		for(const auto& caption : m_grid->captions())
+			table_width = std::max(table_width, caption->intrinsic(self_size, fmt_ctx).min_content - border_left() - border_right());
+
+		min_table_width = max_table_width = table_width;
+	}
+
 	m_grid->calc_horizontal_positions(bx().m_borders, src_el()->css().get_border_collapse(), m_border_spacing_x);
 	if(css().get_direction() == direction_rtl) m_grid->mirror_columns();
 
@@ -436,6 +447,7 @@ yurba::html::rendered_width yurba::html::render_item_table::_render(pixel_t x, p
 	m_grid->calc_vertical_positions(bx().m_borders, src_el()->css().get_border_collapse(), m_border_spacing_y);
 
 	pixel_t table_height = place_cells(*m_grid);
+	if(!m_grid->cols_count()) table_height = std::max(minimum_table_height, table_height);
 
 	if(src_el()->css().get_border_collapse() == border_collapse_collapse)
 	{
@@ -498,22 +510,45 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_table::init()
 
 	elements_iterator row_iter(false, &table_selector, &row_selector);
 
-	row_iter.process(shared_from_this(),
-	                 [&](std::shared_ptr<render_item>& el, iterator_item_type /*item_type*/)
-	                 {
-						 m_grid->begin_row(el);
+	auto add_group = [&](const std::shared_ptr<render_item>& group, bool in_body)
+	{
+		m_grid->begin_group();
+		row_iter.process(group,
+		                 [&](std::shared_ptr<render_item>& el, iterator_item_type /*item_type*/)
+		                 {
+							 m_grid->begin_row(el, in_body);
 
-						 elements_iterator cell_iter(true, &table_selector, &cell_selector);
-						 cell_iter.process(el,
-		                                   [&](std::shared_ptr<render_item>& el, iterator_item_type item_type)
-		                                   {
-											   if(item_type != iterator_item_type_end_parent)
-											   {
-												   el = el->init();
-												   m_grid->add_cell(el);
-											   }
-										   });
-					 });
+							 elements_iterator cell_iter(true, &table_selector, &cell_selector);
+							 cell_iter.process(el,
+			                                   [&](std::shared_ptr<render_item>& el, iterator_item_type item_type)
+			                                   {
+												   if(item_type != iterator_item_type_end_parent)
+												   {
+													   el = el->init();
+													   m_grid->add_cell(el);
+												   }
+											   });
+						 });
+	};
+
+	// the first head goes first and the first foot last, the others stay in their places
+	std::shared_ptr<render_item> head;
+	std::shared_ptr<render_item> foot;
+	for(const auto& el : m_children)
+	{
+		const style_display d = el->src_el()->css().get_display();
+		if(d == display_table_header_group && !head) head = el;
+		if(d == display_table_footer_group && !foot) foot = el;
+	}
+
+	if(head) add_group(head, false);
+
+	for(const auto& el : m_children)
+	{
+		if(el != head && el != foot && table_selector.select(el)) add_group(el, true);
+	}
+
+	if(foot) add_group(foot, false);
 
 	for(auto& el : m_children)
 	{
@@ -572,7 +607,9 @@ std::shared_ptr<yurba::html::render_item> yurba::html::render_item_table::init()
 		m_border_spacing_x = doc->to_pixels(src_el()->css().get_border_spacing_x(), fm, 0_px);
 		m_border_spacing_y = doc->to_pixels(src_el()->css().get_border_spacing_y(), fm, 0_px);
 	}
-	else
+
+	// there is no spacing in a table without cells
+	if(src_el()->css().get_border_collapse() != border_collapse_separate || !m_grid->cols_count())
 	{
 		m_border_spacing_x = 0_px;
 		m_border_spacing_y = 0_px;
@@ -681,10 +718,11 @@ bool yurba::html::render_item_table_row::for_inline_boxes(
 
 			position pos;
 			pos.x = el->left() + el->margin_left();
-			pos.y = el->top() - bx().m_padding.top - bx().m_borders.top;
+			// a row has no padding
+			pos.y = el->top() - bx().m_borders.top;
 
 			pos.width = el->right() - pos.x - el->margin_right() - el->margin_left();
-			pos.height = el->height() + bx().m_padding.top + bx().m_padding.bottom + bx().m_borders.top + bx().m_borders.bottom;
+			pos.height = el->height() + bx().m_borders.top + bx().m_borders.bottom;
 
 			prev_pos = pos;
 		}
@@ -706,10 +744,11 @@ bool yurba::html::render_item_table_row::is_point_inside(pixel_t x, pixel_t y) c
 		if(el->src_el()->css().get_display() == display_table_cell)
 		{
 			pos.x = el->left() + el->margin_left();
-			pos.y = el->top() - bx().m_padding.top - bx().m_borders.top;
+			// a row has no padding
+			pos.y = el->top() - bx().m_borders.top;
 
 			pos.width = el->right() - pos.x - el->margin_right() - el->margin_left();
-			pos.height = el->height() + bx().m_padding.top + bx().m_padding.bottom + bx().m_borders.top + bx().m_borders.bottom;
+			pos.height = el->height() + bx().m_borders.top + bx().m_borders.bottom;
 
 			if(pos.is_point_inside(x, y))
 			{

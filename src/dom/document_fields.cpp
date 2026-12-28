@@ -93,6 +93,8 @@ namespace yurba::html
 
 	void document::field_parts::add_select()
 	{
+		if(ctl->is_list_box()) return;
+
 		std::string label;
 		int index = ctl->selected_index();
 		auto options = ctl->options();
@@ -103,22 +105,16 @@ namespace yurba::html
 			label = el_control::option_label(*it);
 		}
 
-		auto box = internal_pre(__tag_field_text_);
+		// el_control::draw draws the arrow in the margin, which goes with appearance: none (el_control::fit_select_text)
+		const bool plain = el->initialized() && el->css().get_appearance() == appearance_none;
+		auto box = internal(__tag_field_text_, {{_display_, "block"},
+		                                        {_overflow_, "hidden"},
+		                                        {_white_space_, "pre"},
+		                                        {_margin_, plain ? "0" : "1px 0"},
+		                                        {_margin_inline_start_, plain ? "0" : "4px"},
+		                                        {_margin_inline_end_, plain ? "0" : "16px"}});
 		doc.add_text_children(box, label.empty() ? "\xC2\xA0" : label);
 		el->appendChild(box);
-
-		// rebuilt when a script changes the options: a styled select with appearance: none has no arrow, and
-		// compute_styles, which hides it, does not run again for the select
-		const bool no_arrow = el->css().get_appearance() == appearance_none;
-		auto arrow = internal(__tag_select_arrow_, {{_display_, no_arrow ? "none" : "inline-block"},
-		                                            {_width_, "0"},
-		                                            {_height_, "0"},
-		                                            {_border_left_, "4px solid transparent"},
-		                                            {_border_right_, "4px solid transparent"},
-		                                            {_border_top_, "5px solid #444"},
-		                                            {_margin_left_, "6px"},
-		                                            {_vertical_align_, "middle"}});
-		el->appendChild(arrow);
 	}
 
 	void document::field_parts::add_textarea()
@@ -132,8 +128,9 @@ namespace yurba::html
 			rows = std::max(1, atoi(r));
 		}
 
-		auto box =
-			internal(__tag_field_text_, {{_display_, "block"}, {_white_space_, "pre-wrap"}, {_min_height_, std::to_string(rows) + "lh"}});
+		const char* wrap = el->get_attr("wrap");
+		const char* space = wrap && t_strcasecmp(wrap, "off") == 0 ? "pre" : "pre-wrap";
+		auto box = internal(__tag_field_text_, {{_display_, "block"}, {_white_space_, space}, {_min_height_, std::to_string(rows) + "lh"}});
 
 		if(!ctl->value().empty())
 		{
@@ -183,12 +180,7 @@ namespace yurba::html
 	{
 		bool multiple = el->get_attr("multiple") != nullptr;
 		auto box = internal_pre(__tag_field_text_);
-		auto button = internal(__tag_field_text_, {{_display_, "inline-block"},
-		                                           {_border_, "1px solid #767676"},
-		                                           {_border_radius_, "2px"},
-		                                           {_padding_, "1px 6px"},
-		                                           {_background_color_, "#efefef"},
-		                                           {_margin_right_, "4px"}});
+		auto button = internal(__tag_file_button_, {});
 
 		doc.add_text_children(button, multiple ? "Выберите файлы" : "Выберите файл");
 		box->appendChild(button);
@@ -223,16 +215,20 @@ namespace yurba::html
 			text = ctl->value();
 		}
 
-		auto box = internal_pre(__tag_field_text_);
+		// the parts of a date in Chrome have a padding of their own
+		auto box = el_control::is_date_type(type)
+		               ? internal(__tag_field_text_,
+		                          {{_display_, "block"}, {_white_space_, "pre"}, {_padding_, type == "time" ? "2.5px 0" : "1px 0"}})
+		               : internal_pre(__tag_field_text_);
 		if(!text.empty())
 		{
 			doc.add_text_children(box, text);
 		}
 		else
 		{
-			// a no-break space keeps the line height
+			// a no-break space keeps the line height; in a button, whose width it would add to, a zero-width one
 			auto ph = internal_pre(__tag_placeholder_);
-			doc.add_text_children(ph, has_placeholder ? placeholder : "\xC2\xA0");
+			doc.add_text_children(ph, is_button ? "\xE2\x80\x8B" : has_placeholder ? placeholder : "\xC2\xA0");
 			box->appendChild(ph);
 		}
 

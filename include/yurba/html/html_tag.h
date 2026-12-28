@@ -11,14 +11,15 @@
 #include "stylesheet.h"
 #include "table.h"
 #include "scrollbar.h"
+#include <cstring>
 
 namespace yurba::html
 {
 	class element_animations;
 	struct pseudo_carry;
 
-	// A few ids in one block, its size first: 8 bytes in the element where a vector took 24. The pseudo-classes an
-	// element is in (:link, :hover, :root, :defined, custom states), which most elements have none of.
+	// A few ids: 8 bytes in the element, which hold one id themselves; more are in a block, its size first. The classes of
+	// an element and the pseudo-classes it is in (:link, :hover, :root, :defined, custom states).
 	class id_list
 	{
 			struct block
@@ -28,7 +29,27 @@ namespace yurba::html
 					string_id ids[1];
 			};
 
-			block* m = nullptr;
+			// mark is odd, as no block's address is
+			struct single
+			{
+					uint32_t mark;
+					string_id id;
+			};
+
+			union
+			{
+					block* m = nullptr;
+					single m_one;
+			};
+
+			bool is_one() const { return (m_one.mark & 1) != 0; }
+
+			void set_one(string_id id) { m_one = {1, id}; }
+
+			void drop()
+			{
+				if(!is_one()) ::operator delete(m);
+			}
 
 			static block* make(uint32_t cap)
 			{
@@ -43,6 +64,12 @@ namespace yurba::html
 
 			id_list(const id_list& o)
 			{
+				if(o.is_one())
+				{
+					set_one(o.m_one.id);
+					return;
+				}
+
 				if(o.empty()) return;
 
 				m = make(o.m->size);
@@ -50,42 +77,59 @@ namespace yurba::html
 				std::copy_n(o.m->ids, o.m->size, m->ids);
 			}
 
-			id_list(id_list&& o) noexcept : m(std::exchange(o.m, nullptr)) {}
+			id_list(id_list&& o) noexcept { swap(o); }
 
 			id_list& operator=(id_list o) noexcept
 			{
-				std::swap(m, o.m);
+				swap(o);
 				return *this;
 			}
 
-			~id_list() { ::operator delete(m); }
+			~id_list() { drop(); }
+
+			void swap(id_list& o) noexcept
+			{
+				char mine[sizeof(id_list)];
+				memcpy(mine, &m_one, sizeof(mine));
+				memcpy(&m_one, &o.m_one, sizeof(mine));
+				memcpy(&o.m_one, mine, sizeof(mine));
+			}
 
 			void clear()
 			{
-				::operator delete(m);
+				drop();
+				m_one = {};
 				m = nullptr;
 			}
 
-			const string_id* begin() const { return m ? m->ids : nullptr; }
+			const string_id* begin() const { return is_one() ? &m_one.id : m ? m->ids : nullptr; }
 
-			const string_id* end() const { return m ? m->ids + m->size : nullptr; }
+			const string_id* end() const { return begin() + size(); }
 
-			size_t size() const { return m ? m->size : 0; }
+			size_t size() const { return is_one() ? 1 : m ? m->size : 0; }
 
-			bool empty() const { return !m || !m->size; }
+			bool empty() const { return size() == 0; }
 
 			void push_back(string_id id)
 			{
-				if(!m || m->size == m->cap)
+				if(is_one())
 				{
-					block* b = make(m ? m->cap * 2 : 2);
-					if(m)
-					{
-						b->size = m->size;
-						std::copy_n(m->ids, m->size, b->ids);
-						::operator delete(m);
-					}
+					block* b = make(4);
+					b->size = 1;
+					b->ids[0] = m_one.id;
+					m = b;
+				}
+				else if(!m)
+				{
+					return set_one(id);
+				}
 
+				if(m->size == m->cap)
+				{
+					block* b = make(m->cap * 2);
+					b->size = m->size;
+					std::copy_n(m->ids, m->size, b->ids);
+					::operator delete(m);
 					m = b;
 				}
 
@@ -94,6 +138,8 @@ namespace yurba::html
 
 			void erase(const string_id* it)
 			{
+				if(is_one()) return clear();
+
 				const size_t i = it - m->ids;
 				std::copy(m->ids + i + 1, m->ids + m->size, m->ids + i);
 				m->size--;
@@ -115,7 +161,6 @@ namespace yurba::html
 			using ptr = std::shared_ptr<html_tag>;
 
 		protected:
-			string_id m_tag = empty_id;
 			string_id m_id = empty_id;
 			id_list m_classes;
 			style m_style;
@@ -139,6 +184,8 @@ namespace yurba::html
 
 		public:
 			const property_value& cascaded_property(string_id name) const { return m_style.get_property(name); }
+
+			const props_map& cascaded_properties() const { return m_style.properties(); }
 
 			// without the animated value; nullptr if unknown
 			const property_value* underlying_property(string_id name) const
@@ -250,7 +297,6 @@ namespace yurba::html
 			// hints go between master and author styles; m_master_styles counts master selectors in m_used_styles
 			std::shared_ptr<style> m_hints;
 			uint32_t m_master_styles = 0;
-			bool m_anonymous = false;
 
 			bool only_plain_rules() const;
 			void find_tests(const html::css* const (&sheets)[3], rule_changes& c) const;
@@ -274,10 +320,6 @@ namespace yurba::html
 		public:
 			explicit html_tag(const std::shared_ptr<document>& doc);
 			bool can_share_styles() const;
-
-			html_tag* as_html_tag() override { return this; }
-
-			const html_tag* as_html_tag() const override { return this; }
 
 			// this element must be new and not yet styled
 			void share_styles_from(const html_tag& src);
@@ -329,7 +371,6 @@ namespace yurba::html
 			virtual bool checked() const { return false; }
 
 			void reset_styles() override;
-			string_id tag() const override;
 			string_id id() const override;
 			const char* get_tagName() const override;
 			void set_tagName(const char* tag) override;
@@ -346,8 +387,13 @@ namespace yurba::html
 			void set_attr(const char* name, const char* val) override;
 			// all of from's, for an element that has none
 			virtual void copy_attributes(const html_tag& from);
+
+			// a new element took all of them at once, not through set_attr
+			virtual void attributes_taken() {}
+
 			// the classes and the id from their attributes again: a quirks document has them in lower case
 			void read_names();
+			void read_names(document_mode mode);
 
 			void set_tag_id(string_id tag) override { m_tag = tag; }
 
@@ -390,6 +436,8 @@ namespace yurba::html
 			void rule_candidates(const html::css& stylesheet, std::vector<int>& out) const;
 			bool container_queries_match(const css_selector& sel) const;
 			void reset_styles_self();
+			// its rules from nothing, and those it gives to its parts
+			void match_rules(const html::css& master, const html::css& page, const html::css& user);
 			// The rules after the change of names, from those matched before it; null where all have to be matched again.
 			// sheets: the browser's, the page's and the user's; kept: document::m_rule_changes
 			std::shared_ptr<const matched_rules> changed_rules(const html::css* const (&sheets)[3], std::vector<rule_changes>& kept,
@@ -412,11 +460,17 @@ namespace yurba::html
 			void save_presentational_hints();
 			bool is_range_input() const;
 			element::ptr find_slider_part(string_id tag) const;
+			bool is_file_input() const;
+			// the ::file-selector-button of an <input type=file>
+			element::ptr find_file_button() const;
+			// <button>, an <input> drawn as one, ::file-selector-button
+			bool is_push_button() const;
+			// a push button, text field or <select>
+			bool has_native_look() const;
+			void draw_native_look(uint_ptr hdc, position box, bool fill) const;
 			void apply_presentational_hints();
 
 			bool is_white_space() const override;
-
-			bool is_anonymous() const override { return m_anonymous; }
 
 			bool is_body() const override;
 			bool is_break() const override;
@@ -613,6 +667,7 @@ namespace yurba::html
 					std::shared_ptr<pseudo_carry> m_pseudo_carry[2];
 					// animated_vars() and animated_props(): an element gets them from its animations
 					lazy_map<string_id, css_token_vector> m_animated_vars;
+					bool m_still_animated = false; // in document::m_animated with its m_animations gone
 					lazy_map<string_id, std::string> m_animated_props;
 					// the values m_animated_props replaced in m_style
 					lazy_map<string_id, property_value> m_props_underlying;
@@ -677,6 +732,16 @@ namespace yurba::html
 		}
 
 		return default_value;
+	}
+
+	inline html_tag* element::as_html_tag()
+	{
+		return m_kind == node_kind::tag ? static_cast<html_tag*>(this) : nullptr;
+	}
+
+	inline const html_tag* element::as_html_tag() const
+	{
+		return m_kind == node_kind::tag ? static_cast<const html_tag*>(this) : nullptr;
 	}
 } // namespace yurba::html
 

@@ -1,6 +1,8 @@
 #include "render_item.h"
 #include "line_box.h"
 #include "html_tag.h"
+#include "el_text.h"
+#include "render_inline.h"
 #include "document.h"
 #include "document_container.h"
 #include "types.h"
@@ -24,6 +26,34 @@ namespace
 {
 	using namespace yurba::html;
 
+	// Rather too little: a letter of two or three bytes counts as so many of these. Counting stops at enough.
+	float text_area(const render_item& item, float width, float size, float enough)
+	{
+		const auto* text = dynamic_cast<const el_text*>(item.src_el().get());
+		const auto* box = dynamic_cast<const render_text*>(&item);
+		const float one = size * size * 0.25f;
+		if(!text || !box || one <= 0) return 0;
+
+		const std::string& s = text->display_text();
+		const size_t begin = box->has_piece() ? std::min(box->m_piece_begin, s.size()) : 0;
+		const size_t end = box->has_piece() ? std::min(box->m_piece_end, s.size()) : s.size();
+
+		const white_space spaces = item.css().get_white_space();
+		const bool wraps = spaces != white_space_nowrap && spaces != white_space_pre;
+		const float line = spaces == white_space_pre ? width * size : 0;
+
+		float area = 0;
+		for(size_t i = begin; i < end && area < enough; i++)
+		{
+			if(wraps && static_cast<unsigned char>(s[i]) > ' ')
+				area += one;
+			else if(s[i] == '\n')
+				area += line;
+		}
+
+		return area;
+	}
+
 	// Adds up a rough area of the text in a box until there is more than enough of it. Too little is fine, too much is not.
 	void add_content_area(const render_item& item, float width, float enough, float& area)
 	{
@@ -45,8 +75,7 @@ namespace
 
 			if(el->is_text())
 			{
-				// a word or a space
-				area += size * size * 0.7f;
+				area += text_area(*child, width, size, enough - area);
 				continue;
 			}
 
@@ -850,6 +879,18 @@ void yurba::html::render_item::calc_document_size_raw(yurba::html::size& result,
 						src_el()->get_document()->scrollbar_shown(shared_from_this());
 					}
 				}
+
+				// the ends of the scrolling are at whole device pixels: the difference of the two rounded sizes
+				const float dpr = (float) src_el()->device_pixel_ratio();
+				const auto scroll_range = [dpr](pixel_t content, pixel_t shown, pixel_t padding)
+				{
+					const float all = std::round((float) (content + padding) * dpr);
+					const float seen = std::round((float) (shown + padding) * dpr);
+					return pixel_t(std::max(0.0f, all - seen) / dpr);
+				};
+
+				child_size.width = m_pos.width + scroll_range(child_size.width, m_pos.width, bx().m_padding.width());
+				child_size.height = m_pos.height + scroll_range(child_size.height, m_pos.height, bx().m_padding.height());
 
 				if(!fx().m_scroll_view)
 				{

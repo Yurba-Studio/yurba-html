@@ -433,6 +433,8 @@ namespace yurba::html
 
 		if(auto ctl = dynamic_cast<el_control*>(m_focused.get()))
 		{
+			if(ctl->is_list_box()) return false;
+
 			if(ctl->is_text_field())
 			{
 				const std::string& v = ctl->value();

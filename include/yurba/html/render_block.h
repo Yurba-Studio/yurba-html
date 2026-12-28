@@ -5,6 +5,8 @@
 
 namespace yurba::html
 {
+	class legend_scope;
+
 	class render_item_block : public render_item
 	{
 			// centers a button's content; reused children are already shifted
@@ -13,6 +15,7 @@ namespace yurba::html
 			std::vector<std::weak_ptr<render_item>> m_clamp_marked;
 			std::weak_ptr<render_item> m_clamp_last;
 			struct line_clamp;
+			friend class legend_scope;
 			void apply_line_clamp(const containing_block_context& self_size);
 			// the steps of _render
 			bool set_width(const containing_block_context& containing_block_size, const containing_block_context& self_size,

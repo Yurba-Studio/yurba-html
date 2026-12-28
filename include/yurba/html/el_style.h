@@ -14,6 +14,9 @@ namespace yurba::html
 			std::string m_added_text;
 			int m_added_scope = -1;
 			int m_sheet = 0;
+
+			bool owns_sheet() const override { return m_sheet != 0; }
+
 			// the sheet returns with the element
 			void sheet_removed();
 			// m_added_text stays, so restyling with the same text keeps these rules
@@ -22,7 +25,6 @@ namespace yurba::html
 			void parse_attributes() override;
 			bool appendChild(const element::ptr& el) override;
 			void compute_styles(bool recursive) override;
-			string_id tag() const override;
 			const char* get_tagName() const override;
 	};
 } // namespace yurba::html

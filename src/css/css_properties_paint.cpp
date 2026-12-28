@@ -3,6 +3,7 @@
 #include "document.h"
 #include "html_tag.h"
 #include "document_container.h"
+#include <algorithm>
 #include <cstring>
 #include "css_properties_internal.h"
 #include "web_color_internal.h"
@@ -10,6 +11,50 @@
 
 namespace yurba::html
 {
+	void css_properties::set_color(web_color color)
+	{
+		g_text().m_color = color;
+
+		const web_color current = color.followed();
+		auto stale = [&](const web_color& c)
+		{
+			return c.follows_color && c != current;
+		};
+		auto any_stale = [&](const auto& shadows)
+		{
+			return std::ranges::any_of(shadows, [&](const auto& sh) { return stale(sh.color); });
+		};
+		auto update = [&](web_color& c)
+		{
+			if(c.follows_color) c = current;
+		};
+
+		// read first: a write copies a group shared with other elements
+		const css_properties& now = *this;
+
+		const css_borders& borders = now.g_box().m_css_borders;
+		if(stale(borders.left.color) || stale(borders.top.color) || stale(borders.right.color) || stale(borders.bottom.color))
+		{
+			css_borders& own = g_box().m_css_borders;
+			update(own.left.color);
+			update(own.top.color);
+			update(own.right.color);
+			update(own.bottom.color);
+		}
+
+		if(stale(now.g_paint().m_bg.m_color)) g_paint().m_bg.m_color = current;
+
+		if(any_stale(now.g_paint().m_box_shadows))
+		{
+			for(auto& sh : g_paint().m_box_shadows)
+				update(sh.color);
+		}
+
+		update(g_text().m_text_emphasis_color);
+		for(auto& sh : g_text().m_text_shadows)
+			update(sh.color);
+	}
+
 	void css_properties::compute_shadows(const html_tag* el, const document::ptr& doc)
 	{
 		static const css_token_vector none;
@@ -25,7 +70,7 @@ namespace yurba::html
 				doc->cvt_units(sh.y, g_text().m_font_metrics, 0_px);
 				doc->cvt_units(sh.blur, g_text().m_font_metrics, 0_px);
 				doc->cvt_units(sh.spread, g_text().m_font_metrics, 0_px);
-				if(sh.color.is_current_color) sh.color = g_text().m_color;
+				if(sh.color.is_current_color) sh.color = g_text().m_color.followed();
 			}
 		}
 
@@ -39,7 +84,7 @@ namespace yurba::html
 				doc->cvt_units(sh.x, g_text().m_font_metrics, 0_px);
 				doc->cvt_units(sh.y, g_text().m_font_metrics, 0_px);
 				doc->cvt_units(sh.blur, g_text().m_font_metrics, 0_px);
-				if(sh.color.is_current_color) sh.color = g_text().m_color;
+				if(sh.color.is_current_color) sh.color = g_text().m_color.followed();
 			}
 		}
 	}
@@ -691,5 +736,44 @@ namespace yurba::html
 
 			g_text().m_svg_paint += decl + val;
 		}
+	}
+
+	namespace
+	{
+		// a declaration of any of these by the author turns the native look off
+		bool turns_native_off(const std::string& name)
+		{
+			if(name.starts_with("background-")) return !name.starts_with("background-repeat") && name != "background-blend-mode";
+
+			return name.starts_with("border-") && name != "border-collapse" && !name.starts_with("border-spacing");
+		}
+	} // namespace
+
+	void css_properties::compute_native_look(const html_tag* el)
+	{
+		m_native_look = false;
+		if(m_appearance == appearance_none || !el->has_native_look()) return;
+
+		// also the rules of a shadow tree, which rank below the document's
+		constexpr int author = 2 * cascade_origin_author * cascade_origin_span;
+
+		const auto by_author = [el](string_id name, const property_value* value)
+		{
+			// an animated value says nothing about the rules
+			if(value->m_cascade == cascade_animation) value = el->underlying_property(name);
+
+			return value && value->m_cascade >= author && !value->m_revert;
+		};
+
+		// the initial value is none in Chrome
+		const property_value& declared = el->cascaded_property(_appearance_);
+		if((declared.is<initial>() || declared.is<unset>()) && by_author(_appearance_, &declared)) return;
+
+		for(const auto& [name, value] : el->cascaded_properties())
+		{
+			if(by_author(name, &value) && turns_native_off(_s(name))) return;
+		}
+
+		m_native_look = true;
 	}
 } // namespace yurba::html

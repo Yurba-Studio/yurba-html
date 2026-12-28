@@ -186,7 +186,10 @@ namespace yurba::html
 			static void snapshot(const css_properties& css, anim_value* values);
 			// The values displayed before the change: old_values holds all of them, or old_css is read for the properties
 			// with a transition. Both null on the first computation.
-			void style_changed(html_tag* el, const anim_value* old_values, double now, const css_properties* old_css = nullptr);
+			void style_changed(html_tag* el, double now, const css_properties* old_css = nullptr);
+			// Whether both this and written_transitions_changed would start nothing on an element without animations;
+			// written: as old there.
+			static bool starts_nothing(const html_tag* el, const css_properties& old_css, const props_map* written);
 			// changed gets a (1 << anim_property) bit per changed property
 			bool apply(html_tag* el, double now, uint64_t* changed = nullptr);
 			void start_pending(double now);
@@ -233,13 +236,14 @@ namespace yurba::html
 			static int size_slot(int prop);
 			static void get_value(const css_properties& css, int prop, anim_value& out);
 			static bool set_value(css_properties& css, int prop, const anim_value& value);
+			// value is another one than it has, with no currentcolor left to look up
+			static bool set_known_value(css_properties& css, int prop, const anim_value& value);
 			static size border_box_size(const html_tag* el);
 			static bool keyframe_length(const html_tag* el, const style& st, int prop, anim_value& out);
 			bool keyframe_value(const html_tag* el, const style& st, int prop, anim_value& out) const;
 			void add_keyframe(const html_tag* el, animation_state& anim, const keyframe& frame, document* doc) const;
 			void compute_tracks(html_tag* el, animation_state& anim) const;
-			void transitions_changed(const css_properties& css, const anim_value* new_base, const anim_value* old_values,
-			                         const css_properties* old_css, double now);
+			void transitions_changed(const css_properties& css, const anim_value* new_base, const css_properties* old_css, double now);
 			void animations_changed(html_tag* el, bool displayed, double now);
 			static bool custom_base(const html_tag* el, string_id name, css_token_vector& out);
 			void custom_transitions_changed(html_tag* el, double now);
@@ -256,15 +260,20 @@ namespace yurba::html
 
 		private:
 			bool animation_progress(const animation_state& anim, double now, double& progress) const;
+			// current: the color shown now, for keyframes with currentcolor
 			bool animation_value(const animation_state& anim, int prop, double now, size box, const anim_value& underlying,
-			                     anim_value& out) const;
+			                     const web_color& current, anim_value& out) const;
+			// the element's color with its animations and transitions
+			web_color shown_color(double now, size box) const;
 	};
 
-	// lets a pseudo-element recreated by a restyle continue its animations
+	// lets a pseudo-element recreated by a restyle continue its animations and start transitions
 	struct pseudo_carry
 	{
-			element_animations_ptr animations;
-			anim_value values[ap_count]; // displayed values; transitions start from them
+			element_animations_ptr animations;   // null if none ran
+			std::shared_ptr<css_properties> css; // as displayed; transitions start from it
+			std::shared_ptr<props_map> written;  // m_written_props
+			bool style_read = false;
 	};
 } // namespace yurba::html
 

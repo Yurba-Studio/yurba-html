@@ -645,7 +645,77 @@ namespace yurba::html
 
 			return false;
 		}
+
+		// the names of transition-property's that go the written way, asked once per name
+		class covered_names
+		{
+				const std::string& m_property;
+				std::vector<uint8_t>& m_known; // 0: not asked yet, 1: covered, 2: not
+
+				static std::vector<uint8_t>& known_of(const std::string& property)
+				{
+					thread_local std::unordered_map<std::string, std::vector<uint8_t>> cache;
+					if(cache.size() >= 32 && !cache.contains(property)) cache.clear();
+					return cache[property];
+				}
+
+			public:
+				explicit covered_names(const std::string& property) : m_property(property), m_known(known_of(property)) {}
+
+				bool contains(string_id name)
+				{
+					const size_t i = static_cast<size_t>(name);
+					if(i >= m_known.size()) m_known.resize(i + 256, 0);
+					if(!m_known[i]) m_known[i] = !not_written(name) && transition_covers(m_property, _s(name)) ? 1 : 2;
+					return m_known[i] == 1;
+				}
+		};
 	} // namespace
+
+	bool element_animations::starts_nothing(const html_tag* el, const css_properties& old_css, const props_map* written)
+	{
+		const css_properties& css = el->css();
+		if(css.get_display() == display_none) return true;
+
+		t_size_keywords = css.extra().interpolate_size == 1;
+
+		uint64_t covered = 0;
+		for(const auto& def : css.get_transitions())
+			covered |= transition_mask(def.property);
+
+		anim_value was;
+		anim_value is;
+		for(int p = 0; p < ap_count; p++)
+		{
+			if(!(covered >> p & 1)) continue;
+
+			get_value(old_css, p, was);
+			get_value(css, p, is);
+			if(!values_equal(p, was, is)) return false;
+		}
+
+		if(!written || written == el->m_style.shared_props().get()) return true;
+
+		for(const auto& def : css.get_transitions())
+		{
+			covered_names names(def.property);
+
+			for(const auto& [name, value] : *written)
+			{
+				if(!names.contains(name)) continue;
+
+				const property_value* now = el->underlying_property(name);
+				if(!now || !same_declared(value, *now)) return false;
+			}
+
+			for(const auto& [name, value] : el->m_style.properties())
+			{
+				if(names.contains(name) && written->find(name) == written->end()) return false;
+			}
+		}
+
+		return true;
+	}
 
 	void element_animations::written_transitions_changed(html_tag* el, const props_map* old, double now)
 	{
@@ -655,18 +725,22 @@ namespace yurba::html
 		const auto& defs = el->css().get_transitions();
 		auto doc = el->get_document();
 
-		// the names declared before or now, and the running ones
+		// the names declared before or now that a transition covers, and the running ones
 		std::vector<string_id> names;
-		for(const auto& [name, v] : el->m_style.properties())
+		for(const auto& d : defs)
 		{
-			if(!not_written(name)) names.push_back(name);
-		}
+			covered_names covered(d.property);
 
-		if(old)
-		{
+			for(const auto& [name, v] : el->m_style.properties())
+			{
+				if(covered.contains(name)) names.push_back(name);
+			}
+
+			if(!old) continue;
+
 			for(const auto& [name, v] : *old)
 			{
-				if(!not_written(name)) names.push_back(name);
+				if(covered.contains(name)) names.push_back(name);
 			}
 		}
 

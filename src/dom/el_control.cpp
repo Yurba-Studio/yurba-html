@@ -31,9 +31,14 @@ namespace yurba::html
 		if(m_tag == _textarea_) return true;
 		if(m_tag != _input_) return false;
 
+		// an unknown type is a text field
 		std::string t = type();
-		return is_one_of(t, "text", "email", "search", "password", "tel", "url", "number", "date", "time", "month", "week",
-		                 "datetime-local");
+		return !is_one_of(t, "hidden", "checkbox", "radio", "range", "color", "file", "image", "submit", "button", "reset");
+	}
+
+	bool el_control::is_date_type(const std::string& type)
+	{
+		return is_one_of(type, "date", "time", "month", "week", "datetime-local");
 	}
 
 	bool el_control::is_checkable() const
@@ -124,23 +129,14 @@ namespace yurba::html
 			sanitize_range();
 		}
 
-		// size/cols characters of 7px plus padding; a hint, so an author width wins
-		const char* type_attr = get_attr("type");
-		bool text_like = m_tag == _input_ && (!type_attr || !*type_attr || t_strcasecmp(type_attr, "text") == 0 ||
-		                                      t_strcasecmp(type_attr, "search") == 0 || t_strcasecmp(type_attr, "email") == 0 ||
-		                                      t_strcasecmp(type_attr, "password") == 0 || t_strcasecmp(type_attr, "tel") == 0 ||
-		                                      t_strcasecmp(type_attr, "url") == 0 || t_strcasecmp(type_attr, "number") == 0);
-		if(text_like)
+		// the width in the default font, which fit_columns_width makes that of the used one; a hint, so an author width wins
+		if(m_tag == _input_ && is_text_field() && !is_date_type(type()))
 		{
-			const char* size = get_attr("size");
-			int n = size ? std::atoi(size) : 0;
-			map_to_dimension_property(_width_, std::to_string(7 * (n > 0 ? n : 20) + 31));
+			map_to_dimension_property(_width_, std::to_string(7 * columns() + 29));
 		}
 		else if(m_tag == _textarea_)
 		{
-			const char* cols = get_attr("cols");
-			int n = cols ? std::atoi(cols) : 0;
-			map_to_dimension_property(_width_, std::to_string(7 * (n > 0 ? n : 20) + 22));
+			map_to_dimension_property(_width_, std::to_string(7 * columns() + 22));
 
 			const char* rows = get_attr("rows");
 			int r = rows ? std::atoi(rows) : 0;
@@ -194,7 +190,11 @@ namespace yurba::html
 	void el_control::copy_attributes(const html_tag& from)
 	{
 		html_tag::copy_attributes(from);
+		el_control::attributes_taken();
+	}
 
+	void el_control::attributes_taken()
+	{
 		if(m_tag == _input_)
 		{
 			m_value = get_attr("value", "");
@@ -377,6 +377,127 @@ namespace yurba::html
 		return true;
 	}
 
+	int el_control::columns() const
+	{
+		const int n = std::atoi(get_attr(m_tag == _textarea_ ? "cols" : "size", "0"));
+		return n > 0 ? n : 20;
+	}
+
+	namespace
+	{
+		// paddings and borders in px, both sides
+		float edges(const css_properties& css, bool horizontal)
+		{
+			const css_margins& pad = css.get_padding();
+			const css_borders& bord = css.get_borders();
+
+			float ret = 0;
+			for(const css_length* side : {horizontal ? &pad.left : &pad.top, horizontal ? &pad.right : &pad.bottom})
+			{
+				if(!side->is_predefined() && !side->has_percentage()) ret += (float) side->calc_percent(0_px);
+			}
+
+			for(const css_border* side : {horizontal ? &bord.left : &bord.top, horizontal ? &bord.right : &bord.bottom})
+			{
+				if(side->style > border_style_hidden) ret += (float) side->width.calc_percent(0_px);
+			}
+
+			return ret;
+		}
+	} // namespace
+
+	// size and cols count characters of the average width, which Chrome rounds up from a half on. A text field has room for
+	// one widest character more, a <textarea> for a scrollbar.
+	void el_control::fit_columns_width()
+	{
+		if(!is_text_field() || !from_presentational_hint(_width_)) return;
+
+		const css_length& width = css().get_width();
+		if(width.is_predefined() || width.has_percentage()) return;
+
+		const font_metrics& fm = css().get_font_metrics();
+		const float dpr = (float) device_pixel_ratio();
+		const auto rounded = [dpr](float value)
+		{
+			return std::round(value * dpr) / dpr;
+		};
+
+		const float x = fm.x_advance > 0_px ? (float) fm.x_advance : (float) css().get_font_size() / 2;
+		const float average = std::max(x, rounded(x));
+
+		float room = 15;
+		if(!multi_line()) room = std::max(0.0f, rounded((float) fm.widest) - average);
+
+		float want = multi_line() ? std::ceil(average * columns()) + room : std::ceil(average * columns() + room);
+		if(css().get_box_sizing() == box_sizing_border_box) want += edges(css(), true);
+
+		if(std::abs(want - (float) width.calc_percent(0_px)) > 0.01f) css_w().set_width(css_length(want, css_units_px));
+	}
+
+	// rows of the used font; an author height wins
+	void el_control::fit_list_height()
+	{
+		const css_length& height = css().get_height();
+		if(!height.is_predefined()) return;
+
+		const font_metrics& fm = css().get_font_metrics();
+		float row = std::max(std::round((float) css().get_font_size() * 1.2f), (float) fm.height);
+		if(!options().empty()) row += 1;
+
+		float want = row * shown_rows();
+		if(css().get_box_sizing() == box_sizing_border_box) want += edges(css(), false);
+		css_w().set_height(css_length(want, css_units_px));
+	}
+
+	void el_control::fit_select_width()
+	{
+		const css_length& width = css().get_width();
+		if(!css().fitted_width() && (!width.is_predefined() || width.predef() != width_auto)) return;
+
+		auto* container = get_document()->container();
+		float want = 0;
+		for(const auto& option : options())
+		{
+			const std::string label = option_label(option);
+			if(!label.empty()) want = std::max(want, (float) container->text_width(label.c_str(), css().get_font()));
+		}
+
+		want = std::ceil(want);
+		if(css().get_appearance() != appearance_none) want += 20;
+		if(css().get_box_sizing() == box_sizing_border_box) want += edges(css(), true);
+
+		if(width.is_predefined() || std::abs(want - (float) width.calc_percent(0_px)) > 0.01f)
+		{
+			css_w().fit_width(css_length(want, css_units_px));
+		}
+	}
+
+	// The box of the shown option. Chrome gives it no line gap and ignores line-height, unless appearance is none.
+	void el_control::fit_select_text()
+	{
+		const bool plain = css().get_appearance() == appearance_none;
+		const font_metrics& fm = css().get_font_metrics();
+		const pixel_t line = plain ? css().line_height().computed_value : fm.height - fm.content_inset_top - fm.content_inset_bottom;
+
+		for(const auto& child : m_children)
+		{
+			if(child->tag() != __tag_field_text_) continue;
+
+			const bool was_plain = child->css().get_margins().top.val() == 0;
+			const float was_line = (float) child->css().line_height().computed_value;
+			const auto box = std::dynamic_pointer_cast<html_tag>(child);
+			if(!box || (was_plain == plain && std::abs(was_line - (float) line) < 0.01f)) return;
+
+			box->update_presentational_hint(_margin_, plain ? "0" : "1px 0");
+			box->update_presentational_hint(_margin_inline_start_, plain ? "0" : "4px");
+			box->update_presentational_hint(_margin_inline_end_, plain ? "0" : "16px");
+			box->update_presentational_hint(_line_height_, std::to_string((float) line) + "px");
+			box->refresh_styles();
+			box->compute_styles();
+			return;
+		}
+	}
+
 	void el_control::fit_field_width()
 	{
 		if(css().get_field_sizing() != field_sizing_content)
@@ -399,20 +520,8 @@ namespace yurba::html
 		const css_length& height = css().get_height();
 		if(height.is_predefined() || height.has_percentage()) return;
 
-		const css_margins& pad = css().get_padding();
-		const css_borders& bord = css().get_borders();
-		float edges = 0;
-		for(const css_length* side : {&pad.top, &pad.bottom})
-		{
-			if(!side->is_predefined() && !side->has_percentage()) edges += (float) side->calc_percent(0_px);
-		}
-
-		for(const css_border* side : {&bord.top, &bord.bottom})
-		{
-			if(side->style > border_style_hidden) edges += (float) side->width.calc_percent(0_px);
-		}
-
-		if(edges > 0) css_w().set_height(css_length((float) height.calc_percent(0_px) + edges, css_units_px));
+		const float around = edges(css(), false);
+		if(around > 0) css_w().set_height(css_length((float) height.calc_percent(0_px) + around, css_units_px));
 	}
 
 	void el_control::mark_user_changed(bool on)
@@ -581,7 +690,7 @@ namespace yurba::html
 
 	bool el_control::is_list_box() const
 	{
-		return takes_many() || std::atoi(get_attr("size", "0")) > 1;
+		return is_select() && (takes_many() || std::atoi(get_attr("size", "0")) > 1);
 	}
 
 	el_option* el_control::chosen() const
@@ -659,6 +768,8 @@ namespace yurba::html
 			choose(first, false);
 		else
 			choose_default();
+
+		scroll_later(first);
 	}
 
 	void el_control::options_added(element& parent, element& el)
@@ -680,7 +791,10 @@ namespace yurba::html
 		for(const auto& one : added)
 		{
 			auto option = option_of(one);
-			if(option && option->m_selected) owner->choose(option, false);
+			if(!option || !option->m_selected) continue;
+
+			owner->choose(option, false);
+			owner->scroll_later(option);
 		}
 
 		owner->choose_default();
@@ -728,12 +842,16 @@ namespace yurba::html
 	void el_control::select_at(int index)
 	{
 		el_option* option = nullptr;
+		el_option* before = nullptr;
 		int i = 0;
 		for(const auto& el : options())
 		{
-			if(i++ == index) option = option_of(el);
+			el_option* one = option_of(el);
+			if(i++ == index) option = one;
+			if(!before && one && one->m_selected) before = one;
 		}
 
+		scroll_later(option ? option : before);
 		choose(option, true);
 		if(option) option->m_dirty = true;
 	}
@@ -781,7 +899,7 @@ namespace yurba::html
 		elements_list internal;
 		for(const auto& child : m_children)
 		{
-			if(child->tag() == __tag_field_text_ || child->tag() == __tag_placeholder_ || child->tag() == __tag_select_arrow_)
+			if(child->tag() == __tag_field_text_ || child->tag() == __tag_placeholder_)
 			{
 				internal.push_back(child);
 			}
@@ -798,7 +916,7 @@ namespace yurba::html
 
 		for(const auto& child : m_children)
 		{
-			if(child->tag() == __tag_field_text_ || child->tag() == __tag_placeholder_ || child->tag() == __tag_select_arrow_)
+			if(child->tag() == __tag_field_text_ || child->tag() == __tag_placeholder_)
 			{
 				if(!child->initialized())
 				{
@@ -809,8 +927,14 @@ namespace yurba::html
 			}
 		}
 
-		// ::placeholder rules match through the field's own styles
-		if(find_placeholder()) doc->restyle(shared_from_this());
+		// ::placeholder and ::file-selector-button rules match through the field's own styles
+		if(find_placeholder() || find_file_button()) doc->restyle(shared_from_this());
+
+		if(is_select() && !is_list_box())
+		{
+			fit_select_width();
+			fit_select_text();
+		}
 
 		if(m_scroll != 0_px)
 		{
@@ -846,6 +970,15 @@ namespace yurba::html
 			sanitize_range();
 			update_thumb();
 			return false;
+		}
+
+		if(is_select() && (name == "multiple" || name == "size"))
+		{
+			refresh_text();
+			if(!initialized()) return false;
+
+			if(auto doc = get_document()) doc->restyle(shared_from_this());
+			return true;
 		}
 
 		if(name == "type") sanitize_range();
@@ -903,6 +1036,7 @@ namespace yurba::html
 
 			if(!many) choose(last, true);
 			choose_default();
+			scroll_later(last);
 
 			if(auto doc = get_document()) doc->tell_changed_options();
 			if(initialized()) rebuild_text();
@@ -964,6 +1098,24 @@ namespace yurba::html
 			return;
 		}
 
+		if(m_tag == _input_ && type() == "color" && css().get_appearance() != appearance_none && !get_document()->text_mask_mode())
+		{
+			position box = ri->pos();
+			box.x += x;
+			box.y += y;
+			draw_color(hdc, box);
+			return;
+		}
+
+		if(is_select() && !is_list_box() && css().get_appearance() != appearance_none && !get_document()->text_mask_mode())
+		{
+			position box = ri->pos();
+			box.x += x;
+			box.y += y;
+			draw_select_arrow(hdc, box, ri);
+			return;
+		}
+
 		if(!is_checkable() || (!checked() && !is_mixed()) || css().get_appearance() == appearance_none) return;
 		if(get_document()->text_mask_mode()) return;
 
@@ -1014,6 +1166,62 @@ namespace yurba::html
 
 		container->push_layer(hdc, 1.0f, &t, false);
 		container->draw_borders(hdc, b, mark, false);
+		container->pop_layer(hdc);
+	}
+
+	// the chosen colour in a frame, 2px from the sides and 4px from the top and the bottom
+	void el_control::draw_color(uint_ptr hdc, position box) const
+	{
+		box.x += 2_px;
+		box.y += 4_px;
+		box.width -= 4_px;
+		box.height -= 8_px;
+		if(box.width <= 0_px || box.height <= 0_px) return;
+
+		box.round(device_pixel_ratio());
+
+		unsigned long rgb = 0;
+		if(m_value.size() == 7 && m_value[0] == '#') rgb = std::strtoul(m_value.c_str() + 1, nullptr, 16);
+
+		background_layer layer;
+		layer.border_box = layer.clip_box = layer.origin_box = box;
+
+		borders frame;
+		frame.left.width = 1_px;
+		frame.left.style = border_style_solid;
+		frame.left.color = web_color(0x77, 0x77, 0x77);
+		frame.top = frame.right = frame.bottom = frame.left;
+
+		auto* container = get_document()->container();
+		container->draw_solid_fill(hdc, layer, web_color((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff));
+		container->draw_borders(hdc, frame, box, false);
+	}
+
+	// 10px by 6px in the middle of the last 16px inside the border, whatever the font
+	void el_control::draw_select_arrow(uint_ptr hdc, position box, const std::shared_ptr<render_item>& ri) const
+	{
+		box += ri->get_paddings();
+		const float center = css().get_direction() == direction_rtl ? (float) box.x + 8 : (float) (box.x + box.width) - 8;
+
+		box += ri->get_borders();
+		box.round(device_pixel_ratio());
+		const float top = (float) box.y + std::floor((float) box.height / 2) - 3;
+
+		// the right and bottom borders of a square rotated 45 degrees
+		borders b;
+		b.right.width = b.bottom.width = 1.77f;
+		b.right.style = b.bottom.style = border_style_solid;
+		b.right.color = b.bottom.color = css().get_color();
+
+		const float side = 6.54f;
+		const float middle = top + 1.625f;
+		const position square(center - side / 2, middle - side / 2, side, side);
+		transform_matrix t = transform_matrix::translate(center, middle) * transform_matrix::rotate(3.14159265358979 / 4) *
+		                     transform_matrix::translate(-center, -middle);
+
+		auto* container = get_document()->container();
+		container->push_layer(hdc, 1.0f, &t, false);
+		container->draw_borders(hdc, b, square, false);
 		container->pop_layer(hdc);
 	}
 
@@ -1074,12 +1282,24 @@ namespace yurba::html
 		padding.left = padding.right = padding.top = padding.bottom = css_length(0, css_units_px);
 		css_w().set_padding(padding);
 
+		stand_on_baseline();
+
 		if(shared) doc->keep_checkable_style(from, state, css_shared());
+	}
+
+	void el_control::stand_on_baseline()
+	{
+		if(css().get_vertical_align() != va_baseline) return;
+
+		const css_length& below = css().get_margins().bottom;
+		if(!below.is_predefined() && !below.has_percentage())
+			css_w().raise_from_baseline(css_length(-(float) below.calc_percent(0_px), css_units_px));
 	}
 
 	void el_control::compute_styles(bool recursive)
 	{
 		html_tag::compute_styles(recursive);
+		fit_columns_width();
 		fit_field_width();
 		fit_rows_height();
 
@@ -1087,24 +1307,14 @@ namespace yurba::html
 
 		if(is_checkable() && css().get_appearance() != appearance_none) style_checkable();
 
-		if(is_select())
+		if(is_list_box())
 		{
-			bool none = css().get_appearance() == appearance_none;
-			for(const auto& child : m_children)
-			{
-				if(child->tag() == __tag_select_arrow_)
-				{
-					if((child->css().get_display() == display_none) != none)
-					{
-						if(auto tag = std::dynamic_pointer_cast<html_tag>(child))
-						{
-							tag->update_presentational_hint(_display_, none ? "none" : "inline-block");
-							tag->refresh_styles();
-							tag->compute_styles();
-						}
-					}
-				}
-			}
+			fit_list_height();
+		}
+		else if(is_select())
+		{
+			fit_select_width();
+			fit_select_text();
 		}
 	}
 
@@ -1119,7 +1329,7 @@ namespace yurba::html
 		}
 		else if(is_select())
 		{
-			if(doc && doc->container()) doc->container()->show_select_popup(shared_from_this());
+			if(!is_list_box() && doc && doc->container()) doc->container()->show_select_popup(shared_from_this());
 		}
 		else if(m_tag == _input_)
 		{

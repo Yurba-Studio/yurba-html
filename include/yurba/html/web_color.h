@@ -21,6 +21,8 @@ namespace yurba::html
 			byte dark_green = 0;
 			byte dark_blue = 0;
 			byte dark_alpha = 255;
+			// was currentcolor: changes with the element's color. == compares only what is drawn
+			bool follows_color = false;
 
 			static const web_color transparent;
 			static const web_color black;
@@ -42,6 +44,14 @@ namespace yurba::html
 			}
 
 			bool operator!=(web_color color) const { return !(*this == color); }
+
+			// currentcolor of an element with this color
+			web_color followed() const
+			{
+				web_color c = *this;
+				c.follows_color = true;
+				return c;
+			}
 
 			web_color darken(double fraction) const;
 

@@ -2,6 +2,7 @@
 #include "el_control.h"
 #include "document.h"
 #include "document_container.h"
+#include "render_item.h"
 #include "utf8_strings.h"
 #include <algorithm>
 #include <cstring>
@@ -349,6 +350,7 @@ namespace yurba::html
 		}
 
 		if(is_range()) return on_range_key(key);
+		if(is_list_box()) return on_list_key(key, ctrl, shift);
 
 		if(!is_text_field()) return false;
 
@@ -539,6 +541,7 @@ namespace yurba::html
 			return false;
 		}
 
+		if(is_list_box()) return on_list_char(ch);
 		if(!is_text_field() || read_only() || disabled()) return false;
 		if(ch < ' ' || ch == 0x7F) return false;
 
@@ -552,6 +555,375 @@ namespace yurba::html
 	{
 		if(!is_text_field() || read_only() || disabled() || text.empty()) return false;
 		replace_selection(text, input_type);
+		return true;
+	}
+
+	el_control::option_rows el_control::rows() const
+	{
+		option_rows ret;
+		for(const auto& el : options())
+		{
+			if(auto option = std::dynamic_pointer_cast<el_option>(el)) ret.push_back(std::move(option));
+		}
+
+		return ret;
+	}
+
+	int el_control::shown_rows() const
+	{
+		const int size = std::atoi(get_attr("size", "0"));
+		return size > 0 ? size : 4;
+	}
+
+	std::vector<bool> el_control::selected_rows(const option_rows& all)
+	{
+		std::vector<bool> ret;
+		for(const auto& option : all)
+			ret.push_back(option->m_selected);
+
+		return ret;
+	}
+
+	void el_control::mark_rows(const option_rows& all, std::vector<bool>& states, int a, int b, bool on)
+	{
+		if(a > b) std::swap(a, b);
+		for(int i = std::max(a, 0); i <= b && i < (int) all.size(); i++)
+		{
+			if(!all[i]->disabled()) states[i] = on;
+		}
+	}
+
+	void el_control::select_rows(const option_rows& all, const std::vector<bool>& states)
+	{
+		for(size_t i = 0; i < all.size(); i++)
+		{
+			if(all[i]->m_selected == states[i]) continue;
+
+			all[i]->m_dirty = true;
+			if(takes_many())
+				all[i]->set_state(states[i]);
+			else if(states[i])
+				choose(all[i].get(), true);
+		}
+	}
+
+	void el_control::list_changed(const std::vector<bool>& before)
+	{
+		if(auto doc = get_document()) doc->tell_changed_options();
+		if(selected_rows(rows()) == before) return;
+
+		notify("input");
+		notify("change");
+	}
+
+	void el_control::move_active(const option_rows& all, int index, bool ring)
+	{
+		auto doc = get_document();
+		m_list->active = index;
+
+		for(int i = 0; i < (int) all.size(); i++)
+		{
+			if(all[i]->set_pseudo_class(_focus_visible_, ring && i == index) && doc) doc->pseudo_class_changed(all[i], _focus_visible_);
+		}
+
+		if(scroll_to_row(*all[index]) && doc) doc->note_user_scroll(shared_from_this());
+	}
+
+	// the box inside the border, in document coordinates
+	static bool inner_box(element& el, position& rc)
+	{
+		const auto ri = el.get_render_item();
+		if(!ri) return false;
+
+		rc = ri->get_placement();
+		rc += ri->get_paddings();
+		return true;
+	}
+
+	bool el_control::scroll_to_row(const el_option& option)
+	{
+		position view;
+		position row;
+		const auto ri = get_render_item();
+		if(!ri || !ri->get_scroll_view() || !inner_box(*this, view) || !inner_box(const_cast<el_option&>(option), row)) return false;
+
+		pixel_t by = 0;
+		if(row.y < view.y)
+			by = row.y - view.y;
+		else if(row.bottom() > view.bottom())
+			by = row.bottom() - view.bottom();
+
+		if(by == 0_px) return false;
+
+		// to a whole device pixel
+		const float dpr = (float) device_pixel_ratio();
+		const pixel_t top = ri->get_scroll_top();
+		const pixel_t to = std::round((float) (top + by) * dpr) / dpr;
+		return ri->v_scroll(to - top) != 0_px;
+	}
+
+	bool el_control::scroll_to_selected(const element::ptr& option)
+	{
+		const auto chosen = std::dynamic_pointer_cast<el_option>(option);
+		if(!is_list_box() || !chosen) return false;
+
+		const option_rows all = rows();
+		const auto it = std::ranges::find_if(all, [](const auto& one) { return one->m_selected; });
+		return scroll_to_row(it != all.end() ? **it : *chosen);
+	}
+
+	void el_control::scroll_later(el_option* option)
+	{
+		auto doc = get_document();
+		if(doc && option && is_list_box()) doc->scroll_list_later(shared_from_this(), option->shared_from_this());
+	}
+
+	bool el_control::beside_list(pixel_t y)
+	{
+		position view;
+		return inner_box(*this, view) && (y < view.y || y >= view.bottom());
+	}
+
+	bool el_control::list_press(const element* over, bool ctrl, bool shift)
+	{
+		if(disabled()) return false;
+
+		const option_rows all = rows();
+		int index = -1;
+		for(const element* el = over; el && el != this && index < 0; el = el->parent_ptr())
+		{
+			const auto it = std::ranges::find_if(all, [el](const auto& option) { return option.get() == el; });
+			if(it != all.end()) index = (int) (it - all.begin());
+		}
+
+		if(index < 0 || all[index]->disabled()) return false;
+		if(!m_list) m_list = std::make_unique<list_state>();
+
+		m_list->pressing = true;
+		m_list->before = selected_rows(all);
+		m_list->selects = true;
+
+		const bool many = takes_many();
+		m_list->kept.assign(all.size(), false);
+		if(!many || !shift || m_list->anchor < 0)
+		{
+			m_list->anchor = index;
+			if(many && ctrl)
+			{
+				m_list->kept = m_list->before;
+				m_list->selects = !m_list->before[index];
+			}
+		}
+
+		std::vector<bool> states = m_list->kept;
+		mark_rows(all, states, many ? m_list->anchor : index, index, m_list->selects);
+		select_rows(all, states);
+		move_active(all, index, false);
+		return true;
+	}
+
+	bool el_control::list_drag(pixel_t y)
+	{
+		if(!m_list || !m_list->pressing) return false;
+
+		const option_rows all = rows();
+		position view;
+		if(m_list->kept.size() != all.size() || !inner_box(*this, view)) return false;
+
+		// past the edge the list goes on by an option with each call
+		int index = -1;
+		if(y < view.y || y >= view.bottom())
+		{
+			const int step = y < view.y ? -1 : 1;
+			for(int i = m_list->active + step; i >= 0 && i < (int) all.size() && index < 0; i += step)
+			{
+				if(!all[i]->disabled()) index = i;
+			}
+		}
+		else
+		{
+			for(int i = 0; i < (int) all.size(); i++)
+			{
+				position row;
+				if(!all[i]->disabled() && inner_box(*all[i], row) && y >= row.y && y < row.bottom()) index = i;
+			}
+		}
+
+		if(index < 0 || index == m_list->active) return false;
+
+		std::vector<bool> states = m_list->kept;
+		mark_rows(all, states, takes_many() ? m_list->anchor : index, index, m_list->selects);
+		select_rows(all, states);
+		move_active(all, index, false);
+		return true;
+	}
+
+	void el_control::list_release()
+	{
+		if(!m_list || !m_list->pressing) return;
+
+		m_list->pressing = false;
+		list_changed(m_list->before);
+	}
+
+	bool el_control::on_list_key(control_key key, bool ctrl, bool shift)
+	{
+		const option_rows all = rows();
+		if(disabled() || all.empty()) return false;
+		if(!m_list) m_list = std::make_unique<list_state>();
+
+		const int count = (int) all.size();
+		const bool many = takes_many();
+		const std::vector<bool> before = selected_rows(all);
+
+		int from = m_list->active;
+		if(from >= count || (from < 0 && std::ranges::contains(before, true)))
+			from = (int) (std::ranges::find(before, true) - before.begin());
+		if(from >= count) from = -1;
+
+		// the option that many steps away, or the last one before the end that can be selected
+		const auto go = [&](int start, int step, int steps)
+		{
+			int ret = -1;
+			for(int i = start + step; i >= 0 && i < count; i += step)
+			{
+				steps--;
+				if(all[i]->disabled()) continue;
+
+				ret = i;
+				if(steps <= 0) break;
+			}
+
+			return ret;
+		};
+
+		int to = -1;
+		switch(key)
+		{
+		case key_down:
+			to = go(from, 1, 1);
+			break;
+
+		case key_up:
+			to = go(from < 0 ? count : from, -1, 1);
+			break;
+
+		case key_page_down:
+			to = go(from, 1, shown_rows() - 1);
+			break;
+
+		case key_page_up:
+			to = go(from < 0 ? count : from, -1, shown_rows() - 1);
+			break;
+
+		case key_home:
+			to = go(-1, 1, 1);
+			break;
+
+		case key_end:
+			to = go(count, -1, 1);
+			break;
+
+		case key_a:
+		{
+			if(!many || !ctrl) return false;
+
+			std::vector<bool> states = before;
+			mark_rows(all, states, 0, count - 1, true);
+			select_rows(all, states);
+
+			// the keys go on from the last option
+			const int last = go(count, -1, 1);
+			m_list->anchor = go(-1, 1, 1);
+			if(last >= 0) move_active(all, last, false);
+
+			list_changed(before);
+			return true;
+		}
+
+		default:
+			return false;
+		}
+
+		// at the end already
+		if(to < 0) return true;
+
+		if(many && ctrl && !shift)
+		{
+			move_active(all, to, true);
+			return true;
+		}
+
+		if(!many || !shift)
+			m_list->anchor = to;
+		else if(m_list->anchor < 0 || m_list->anchor >= count)
+			m_list->anchor = from < 0 ? to : from;
+
+		std::vector<bool> states(all.size(), false);
+		mark_rows(all, states, m_list->anchor, to, true);
+		select_rows(all, states);
+		move_active(all, to, false);
+		list_changed(before);
+		return true;
+	}
+
+	// Space selects the option the keys moved to; letters go to the next option that starts with them
+	bool el_control::on_list_char(char32_t ch)
+	{
+		const option_rows all = rows();
+		if(disabled() || all.empty() || ch < ' ' || ch == 0x7F) return false;
+		if(!m_list) m_list = std::make_unique<list_state>();
+
+		const int count = (int) all.size();
+		const std::vector<bool> before = selected_rows(all);
+		const auto now = std::chrono::steady_clock::now();
+		if(now - m_list->typed_at > std::chrono::seconds(1)) m_list->typed.clear();
+
+		if(ch == ' ' && m_list->typed.empty())
+		{
+			const int at = m_list->active;
+			if(!takes_many() || at < 0 || at >= count || all[at]->disabled()) return true;
+
+			std::vector<bool> states = before;
+			states[at] = !states[at];
+			m_list->anchor = at;
+			select_rows(all, states);
+			list_changed(before);
+			return true;
+		}
+
+		auto* container = get_document()->container();
+		std::string letter;
+		append_char(letter, ch);
+		container->transform_text(letter, text_transform_lowercase);
+
+		// the same letter again goes on to the next option
+		const bool again = m_list->typed.empty() || m_list->typed == letter;
+		m_list->typed = again ? letter : m_list->typed + letter;
+		m_list->typed_at = now;
+
+		int start = m_list->active;
+		if(start < 0 || start >= count) start = (int) (std::ranges::find(before, true) - before.begin());
+		if(start >= count) start = again ? -1 : 0;
+
+		for(int i = again ? 1 : 0; i <= count; i++)
+		{
+			const int at = (start + i) % count;
+			if(all[at]->disabled()) continue;
+
+			std::string label = option_label(all[at]);
+			container->transform_text(label, text_transform_lowercase);
+			if(!label.starts_with(m_list->typed)) continue;
+
+			std::vector<bool> states(all.size(), false);
+			states[at] = true;
+			m_list->anchor = at;
+			select_rows(all, states);
+			move_active(all, at, false);
+			list_changed(before);
+			break;
+		}
+
 		return true;
 	}
 } // namespace yurba::html

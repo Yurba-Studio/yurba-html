@@ -41,7 +41,7 @@ static bool paints_nothing_itself(const yurba::html::render_item& ri)
 		return false;
 	}
 
-	if(c.get_outline_style() > border_style_hidden && c.get_outline_width().val() > 0) return false;
+	if(c.has_outline()) return false;
 	if(c.overflow_x() != overflow_visible || c.overflow_y() != overflow_visible) return false;
 	if(c.is_multicol() && c.get_column_rule_style() > border_style_hidden) return false;
 
@@ -110,6 +110,7 @@ struct yurba::html::render_item::ink_area
 
 		void add_glyphs();
 		void add_shadows();
+		void add_border_image();
 		void add_outline();
 		void add_marker();
 		bool add_children();
@@ -183,14 +184,24 @@ void yurba::html::render_item::ink_area::add_shadows()
 	}
 }
 
+void yurba::html::render_item::ink_area::add_border_image()
+{
+	const auto& image = ri.css().get_border_image();
+	if(!image.is_set()) return;
+
+	for(const auto& bx : boxes())
+	{
+		add(border_image_area(image, bx, ri.get_borders()));
+	}
+}
+
 void yurba::html::render_item::ink_area::add_outline()
 {
 	const auto& css = ri.css();
-	if(css.get_outline_style() == border_style_none || css.get_outline_width().val() <= 0) return;
+	if(!css.has_outline()) return;
 
-	// the focus ring of outline-style: auto is 3px whatever the width (html_tag::draw)
-	float width = css.get_outline_width().val();
-	if(css.get_outline_style() == outline_style_auto) width = std::max(width, 3.0f);
+	// the focus ring of outline-style: auto reaches 2px out whatever the width (html_tag::draw)
+	const float width = css.get_outline_style() == outline_style_auto ? 2.0f : css.get_outline_width().val();
 
 	const pixel_t reach = static_cast<pixel_t>(std::max(0.0f, css.get_outline_offset().val()) + width) + 1_px;
 	for(const auto& bx : boxes())
@@ -231,6 +242,8 @@ bool yurba::html::render_item::ink_area::add_children()
 				c = position(ri.fx().m_vlog_height - c.y - c.height, c.x, c.height, c.width);
 			else if(ri.fx().m_vertical < 0)
 				c = position(c.y, ri.fx().m_vlog_width - c.x - c.width, c.height, c.width);
+
+			if(ri.fx().m_multicol) c = ri.multicol_ink(c);
 
 			c.x += ri.m_pos.x;
 			c.y += ri.m_pos.y;
@@ -406,6 +419,7 @@ yurba::html::position yurba::html::render_item::self_ink_bounds(bool& unbounded)
 
 	area.add_glyphs();
 	area.add_shadows();
+	area.add_border_image();
 	area.add_outline();
 	area.add_marker();
 
@@ -506,6 +520,7 @@ void yurba::html::render_item::compute_ink(position& out, position& out_local)
 	ink_area area(*this);
 	area.add_glyphs();
 	area.add_shadows();
+	area.add_border_image();
 	area.add_outline();
 	area.add_marker();
 
@@ -650,7 +665,7 @@ void yurba::html::render_item::painted_bounds(position& acc, bool& any, pixel_t 
 		            (bd.bottom.width.val() > 0 && bd.bottom.style > border_style_hidden);
 
 		bool paints = src_el()->is_replaced() || (src_el()->is_text() && !is_white_space()) || bord || !c.get_bg().is_empty() ||
-		              !c.get_box_shadows().empty() || (c.get_outline_style() > border_style_hidden && c.get_outline_width().val() > 0) ||
+		              !c.get_box_shadows().empty() || c.has_outline() ||
 		              is_one_of(src_el()->tag(), _input_, _select_, _textarea_, _button_);
 
 		if(paints)

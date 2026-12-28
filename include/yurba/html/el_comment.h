@@ -12,7 +12,6 @@ namespace yurba::html
 		public:
 			explicit el_comment(const std::shared_ptr<document>& doc);
 
-			bool is_comment() const override;
 			void get_text(std::string& text) const override;
 			void set_data(const char* data) override;
 

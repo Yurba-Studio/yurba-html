@@ -433,11 +433,7 @@ namespace yurba::html
 		case _border_right_color_:
 		case _text_fill_color_:
 		case _text_stroke_color_:
-			if(d.name == _outline_color_ && d.ident == "-webkit-focus-ring-color")
-			{
-				add_parsed_property(d.name, property_value(web_color(16, 16, 16), d.important));
-			}
-			else if(parse_color(d.val, *clr, d.container))
+			if(parse_color(d.val, *clr, d.container))
 			{
 				add_parsed_property(d.name, property_value(*clr, d.important));
 			}

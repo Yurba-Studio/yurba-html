@@ -130,6 +130,14 @@ namespace yurba::html
 			bool m_layout_dirty = false;
 			// the last fetch_positioned didn't list the box itself; means something only while m_none_positioned is set
 			bool m_not_listed = false;
+			// the last fetch_positioned found an absolute or fixed box below this one
+			bool m_out_of_flow_below = false;
+			// the last damage check (m_dmg_self)
+			bool m_dmg_in_fixed = false;
+			bool m_dmg_overlay = false;
+			bool m_dmg_hidden = false;
+			// s_lists_clock when the positioned lists of the subtree may have last changed; 0: not since fetch_positioned
+			unsigned m_lists_mod = ~0u;
 			// the placement pass during or before which the subtree last changed (s_place_clock)
 			unsigned m_place_mod = 0;
 			// What the box and its subtree painted at the last damage check, document coordinates (viewport coordinates
@@ -138,9 +146,6 @@ namespace yurba::html
 			unsigned m_dmg_epoch = 0;
 			// the box in damage checks (m_dmg_children): an address repeats once a rebuild has freed the old boxes
 			uint32_t m_serial = s_serial.fetch_add(1, std::memory_order_relaxed);
-			bool m_dmg_in_fixed = false;
-			bool m_dmg_overlay = false;
-			bool m_dmg_hidden = false;
 
 			struct dmg_kid
 			{
@@ -163,9 +168,10 @@ namespace yurba::html
 		public:
 			// init() skips a reused item; its caches stay
 			bool m_reused = false;
-			bool m_clamp_ellipsis = false;
-			bool m_clamp_hidden = false;
-			int m_made_display = -1;
+			bool m_clamp_ellipsis : 1 = false;
+			bool m_clamp_hidden : 1 = false;
+			bool m_fieldset : 1 = false;
+			int8_t m_made_display = -1;
 
 		protected:
 			struct scrollbar_room
@@ -487,6 +493,7 @@ namespace yurba::html
 					ri->m_layout_dirty = true;
 					ri->m_ext_dirty = true;
 					ri->m_place_mod = s_place_clock.load(std::memory_order_relaxed);
+					ri->m_lists_mod = s_lists_clock.load(std::memory_order_relaxed);
 					ri->fx_set(&flow_part::m_balance_valid, false);
 
 					if(ri->m_cold)
@@ -658,6 +665,18 @@ namespace yurba::html
 
 			pixel_t content_offset_height() const { return content_offset_top() + content_offset_bottom(); }
 
+			// The legend in the top border of a fieldset, null without one. m_borders.top goes down to the end of it, and
+			// what this adds to the border of the style, the room, is a part of the CSS height.
+			std::shared_ptr<render_item> legend_box() const;
+
+			pixel_t legend_room() const { return m_fieldset ? fieldset_room() : 0_px; }
+
+			// the legend, if it isn't drawn as the other children are: it isn't clipped, scrolled or cut into columns
+			std::shared_ptr<render_item> legend_apart() const
+			{
+				return m_fieldset && (clips_overflow() || fx().m_multicol) ? legend_box() : nullptr;
+			}
+
 			// what is around the CSS width: the room of a scrollbar is inside it
 			pixel_t render_offset_left() const
 			{
@@ -685,7 +704,7 @@ namespace yurba::html
 			{
 				if(css().get_box_sizing() == box_sizing_content_box)
 				{
-					return bx().m_margins.top + bx().m_borders.top + bx().m_padding.top;
+					return bx().m_margins.top + bx().m_borders.top + bx().m_padding.top - legend_room();
 				}
 
 				return bx().m_margins.top;
@@ -733,7 +752,7 @@ namespace yurba::html
 					return bx().m_padding.top + bx().m_borders.top;
 				}
 
-				return 0_px;
+				return legend_room();
 			}
 
 			pixel_t box_sizing_bottom() const
@@ -793,7 +812,7 @@ namespace yurba::html
 				return bx().m_borders.top == 0_px && bx().m_padding.top == 0_px && m_element->in_normal_flow() &&
 				       m_element->css().get_float() == float_none && bx().m_margins.top >= 0_px && !is_flex_item() && !is_grid_item() &&
 				       !is_root() && !is_one_of(css().get_overflow(), overflow_hidden, overflow_scroll, overflow_auto) &&
-				       !css().is_independent_fc() && !css().is_multicol();
+				       !css().is_independent_fc() && !css().is_multicol() && m_element->tag() != _fieldset_;
 			}
 
 			bool collapse_bottom_margin() const
@@ -801,7 +820,7 @@ namespace yurba::html
 				return bx().m_borders.bottom == 0_px && bx().m_padding.bottom == 0_px && m_element->in_normal_flow() &&
 				       m_element->css().get_float() == float_none && bx().m_margins.bottom >= 0_px && !is_root() && !is_flex_item() &&
 				       !is_grid_item() && !is_one_of(css().get_overflow(), overflow_hidden, overflow_scroll, overflow_auto) &&
-				       !css().is_independent_fc() && !css().is_multicol();
+				       !css().is_independent_fc() && !css().is_multicol() && m_element->tag() != _fieldset_;
 			}
 
 			bool is_visible() const
@@ -900,14 +919,18 @@ namespace yurba::html
 			}
 
 			// walks descendants: a layer's positioned descendants sit in their containing block's fx().m_positioned
-			void collect_z_indexes(std::map<int, bool>& z_indexes) const
+			void collect_z_indexes(std::vector<int>& z_indexes) const
 			{
 				for(const auto& el : m_children)
 				{
-					if(el->is_painted_positioned()) z_indexes[el->paint_z_index()];
+					if(el->m_text_leaf) continue;
+					if(el->is_painted_positioned()) z_indexes.push_back(el->paint_z_index());
 					if(!el->creates_stacking_context()) el->collect_z_indexes(z_indexes);
 				}
 			}
+
+			// the same from the positioned lists; false: they don't tell
+			bool listed_z_indexes(std::vector<int>& z_indexes) const;
 
 			const std::vector<int>& painted_z_indexes();
 			// The children a draw_positioned pass for zindex visits, in tree order: that value's stacking contexts and the
@@ -993,6 +1016,7 @@ namespace yurba::html
 					bool kids_known = false;
 					bool overlay_kids_known = false;
 					bool restyled = false;
+					uint32_t parts = 0;
 					size_t children = 0;
 					size_t paint_sig = 0;
 					std::vector<dmg_kid> kids;
@@ -1131,6 +1155,7 @@ namespace yurba::html
 			static thread_local int s_scrollbar_probe_depth;
 			static inline std::atomic<unsigned> s_ext_epoch{1};
 			static inline std::atomic<unsigned> s_place_clock{1};
+			static inline std::atomic<unsigned> s_lists_clock{1};
 			// YURBA_HTML_LAYOUTLOG: boxes render_positioned visited, solved and kept with their subtrees, this pass
 			static inline thread_local int s_place_stats[3] = {};
 			void calc_document_size_self(html::size& sz, pixel_t x, pixel_t y);
@@ -1176,6 +1201,10 @@ namespace yurba::html
 			{
 				for(render_item* p = this; p && p->m_none_positioned; p = p->parent_ptr())
 					p->m_none_positioned = false;
+
+				const unsigned now = s_lists_clock.load(std::memory_order_relaxed);
+				for(render_item* p = this; p && p->m_lists_mod != now; p = p->parent_ptr())
+					p->m_lists_mod = now;
 			}
 
 			// the boxes in each list, in any order: YURBA_HTML_EXTENT_CHECK compares kept lists with fetched ones
@@ -1266,6 +1295,8 @@ namespace yurba::html
 			void layout_columns(pixel_t content_height, int count, pixel_t width, pixel_t gap, pixel_t max_height, bool balance);
 			// picks the part a little below the top: an inline box's top may be above its line
 			void multicol_map(pixel_t& x, pixel_t& y, pixel_t height = 0_px) const;
+			// where the columns show an area of the content
+			position multicol_ink(const position& ink) const;
 			static bool is_column_spanner(const render_item& child);
 
 			// false if the item has no inline boxes
@@ -1359,6 +1390,13 @@ namespace yurba::html
 			bool is_break() const;
 			bool is_space() const;
 			void get_rendering_boxes(const std::function<void(const position&)>& redraw_box) const;
+
+			// the children's coordinates aren't the ones they are painted at
+			bool remaps_children() const { return fx().m_multicol || fx().m_vertical != 0; }
+
+			void redraw_children(const std::function<void(const position&)>& document_box,
+			                     const std::function<void(const position&)>& redraw_box, pixel_t add_x, pixel_t add_y,
+			                     const position& covered) const;
 			// how far glyphs and text decorations extend past the line box, up or down
 			pixel_t glyph_reach() const;
 
@@ -1415,6 +1453,8 @@ namespace yurba::html
 					pixel_t m_own_margin_top = 0_px;
 					// set by the parent before layout
 					bool m_floats_before = false;
+					// the scroll bars or the lines of an inline box at the last damage check, 0: none
+					uint32_t m_dmg_parts = 0;
 
 					std::shared_ptr<multicol_layout> m_multicol;
 					bool m_drawing_column = false;
@@ -1499,6 +1539,7 @@ namespace yurba::html
 			}
 
 		private:
+			pixel_t fieldset_room() const;
 			void compute_ink(position& out, position& out_local);
 			// the identity of the children at a damage check; was maps a box to the one it replaced
 			size_t dmg_children_sig(const std::unordered_map<const render_item*, uint32_t>* was) const;

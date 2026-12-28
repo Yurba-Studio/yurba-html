@@ -170,6 +170,8 @@ void yurba::html::css_properties::compute(const html_tag* el, const document::pt
 	compute_clip_path(el, doc);
 	compute_border_image(el, doc);
 	compute_transform_origin(el, doc);
+	compute_native_look(el);
+	m_fitted_width = false;
 
 	if(el->is_replaced()) compute_object_fit(el, doc);
 	compute_min_max_size(doc);
@@ -364,6 +366,21 @@ void yurba::html::css_properties::compute_text_flow(const html_tag* el)
 		}
 	}
 
+	if(g_text().m_text_align == text_align_internal_center)
+	{
+		const auto parent = el->parent();
+		const text_align from = parent ? parent->css().get_text_align_keyword() : text_align_start;
+		g_text().m_text_align = from == text_align_start ? text_align_center : from;
+	}
+
+	// <center> and align= move the table itself, not what is in it
+	if(el->tag() == _table_ &&
+	   is_one_of(g_text().m_text_align, text_align_webkit_center, text_align_webkit_left, text_align_webkit_right) &&
+	   el->cascaded_property(_text_align_).is<invalid>())
+	{
+		g_text().m_text_align = text_align_start;
+	}
+
 	m_vertical_align = static_cast<vertical_align>(el->get_property<int>(_vertical_align_, false, va_baseline, offset(m_vertical_align)));
 	m_va_shift = el->get_property<css_length>(_vertical_align_, false, css_length::predef_value(0), offset(m_va_shift));
 	if(!m_va_shift.is_predefined()) m_vertical_align = va_length;
@@ -413,6 +430,16 @@ void yurba::html::css_properties::compute_used_display(const html_tag* el)
 		}
 	};
 
+	// a fieldset is a box with a formatting context of its own, never an inline or a table
+	if(el->tag() == _fieldset_)
+	{
+		if(is_one_of(m_display, display_inline, display_inline_table))
+			m_display = display_inline_block;
+		else if(is_one_of(m_display, display_table, display_table_row_group, display_table_header_group, display_table_footer_group,
+		                  display_table_row, display_table_cell, display_table_caption, display_table_column, display_table_column_group))
+			m_display = display_block;
+	}
+
 	if(m_display == display_none || m_display == display_contents)
 	{
 		m_float = float_none;
@@ -459,7 +486,12 @@ void yurba::html::css_properties::blockify_item(const html_tag* el)
 		while(container && container->css().m_display == display_contents)
 			container = container->parent();
 
-		if(container && is_one_of(container->css().m_display, display_flex, display_inline_flex, display_grid, display_inline_grid))
+		// the legend of a fieldset is a block too
+		const auto parent = el->parent();
+		const bool legend = el->tag() == _legend_ && parent && parent->tag() == _fieldset_;
+
+		if(legend ||
+		   (container && is_one_of(container->css().m_display, display_flex, display_inline_flex, display_grid, display_inline_grid)))
 		{
 			switch(m_display)
 			{
@@ -772,13 +804,13 @@ void yurba::html::css_properties::compute_margins_padding(const html_tag* el, co
 void yurba::html::css_properties::compute_borders(const html_tag* el, const document::ptr& doc)
 {
 	g_box().m_css_borders.left.color =
-		get_color_property(el, _border_left_color_, false, g_text().m_color, goffset(box, m_css_borders.left.color));
+		get_color_property(el, _border_left_color_, false, web_color::current_color, goffset(box, m_css_borders.left.color));
 	g_box().m_css_borders.right.color =
-		get_color_property(el, _border_right_color_, false, g_text().m_color, goffset(box, m_css_borders.right.color));
+		get_color_property(el, _border_right_color_, false, web_color::current_color, goffset(box, m_css_borders.right.color));
 	g_box().m_css_borders.top.color =
-		get_color_property(el, _border_top_color_, false, g_text().m_color, goffset(box, m_css_borders.top.color));
+		get_color_property(el, _border_top_color_, false, web_color::current_color, goffset(box, m_css_borders.top.color));
 	g_box().m_css_borders.bottom.color =
-		get_color_property(el, _border_bottom_color_, false, g_text().m_color, goffset(box, m_css_borders.bottom.color));
+		get_color_property(el, _border_bottom_color_, false, web_color::current_color, goffset(box, m_css_borders.bottom.color));
 
 	g_box().m_css_borders.left.style = static_cast<border_style>(
 		el->get_property<int>(_border_left_style_, false, border_style_none, goffset(box, m_css_borders.left.style)));
@@ -919,10 +951,9 @@ yurba::html::web_color yurba::html::css_properties::get_color_property(const htm
                                                                        web_color default_value, uint_ptr member_offset) const
 {
 	web_color color = el->get_property<web_color>(name, inherited, default_value, member_offset).for_scheme(g_text().m_dark_scheme);
-	if(color.is_current_color)
-	{
-		color = g_text().m_color;
-	}
+
+	// currentcolor inherits as a keyword
+	if(color.is_current_color || color.follows_color) return g_text().m_color.followed();
 
 	return color;
 }
@@ -1024,7 +1055,7 @@ void yurba::html::css_properties::compute_extra(const html_tag* el, const docume
 #undef EXTRA
 }
 
-std::vector<std::tuple<std::string, std::string>> yurba::html::css_properties::dump_get_attrs()
+std::vector<std::tuple<std::string, std::string>> yurba::html::css_properties::dump_get_attrs() const
 {
 	std::vector<std::tuple<std::string, std::string>> ret;
 

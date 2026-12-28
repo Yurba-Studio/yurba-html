@@ -125,6 +125,14 @@ namespace yurba::html
 		return ret;
 	}
 
+	bool render_text::shows_pieces() const
+	{
+		if(m_skip) return false;
+
+		const auto* pieces = line_pieces();
+		return pieces ? !std::ranges::all_of(*pieces, &text_line_piece::skip) : has_piece();
+	}
+
 	// an element's list of its boxes: made in place of old
 	void render_item_inline_context::replace_boxes(element& text, const std::vector<std::shared_ptr<render_item>>& old,
 	                                               const std::vector<std::shared_ptr<render_item>>& made)

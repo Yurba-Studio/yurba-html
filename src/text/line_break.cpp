@@ -72,12 +72,12 @@ namespace yurba::html
 			       c == 0xFF01 || c == 0xFF1F;
 		}
 
-		bool ascii_visible(char32_t c)
+		constexpr bool ascii_visible(char32_t c)
 		{
 			return c > 0x20 && c < 0x7F;
 		}
 
-		bool ascii_alnum(char32_t c)
+		constexpr bool ascii_alnum(char32_t c)
 		{
 			return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 		}
@@ -626,6 +626,220 @@ namespace yurba::html
 		for(size_t i = 1; i < n; i++)
 		{
 			if(!breaker.plain_break(i, out[i])) out[i] = breaker.break_before(i);
+		}
+	}
+
+	namespace
+	{
+		enum char_kind : uint8_t
+		{
+			kind_none, // before the text
+			kind_letter,
+			kind_digit,
+			kind_visible, // other visible ASCII
+			kind_space,
+			kind_newline,
+			kind_apostrophe, // U+2019
+			kind_other,
+		};
+
+		struct seen_char
+		{
+				char32_t c = 0;
+				char_kind kind = kind_none;
+		};
+
+		// letters of class AL that carry no marks
+		char_kind kind_of(char32_t c)
+		{
+			static constexpr auto ascii = []
+			{
+				std::array<char_kind, 0x80> kinds{};
+				for(char32_t i = 0; i < kinds.size(); i++)
+				{
+					kinds[i] = i >= '0' && i <= '9' ? kind_digit
+					           : ascii_alnum(i)     ? kind_letter
+					           : ascii_visible(i)   ? kind_visible
+					           : i == ' '           ? kind_space
+					           : i == '\n'          ? kind_newline
+					                                : kind_other;
+				}
+
+				return kinds;
+			}();
+
+			if(c < 0x80) return ascii[c];
+			if(c >= 0xC0 && c <= 0x24F) return c == 0xD7 || c == 0xF7 ? kind_other : kind_letter;
+			if((c >= 0x400 && c <= 0x481) || (c >= 0x48A && c <= 0x52F)) return kind_letter;
+
+			return c == 0x2019 ? kind_apostrophe : kind_other;
+		}
+
+		// as el_text_detail::each_code_point reads it
+		seen_char char_at(const std::string& s, size_t i, size_t& len)
+		{
+			const auto b = static_cast<unsigned char>(s[i]);
+			len = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
+			if(i + len > s.size()) len = 1;
+
+			char32_t c = len == 1 ? b : len == 2 ? (b & 0x1F) : len == 3 ? (b & 0x0F) : (b & 0x07);
+			for(size_t k = 1; k < len; k++)
+				c = (c << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+
+			return {c, kind_of(c)};
+		}
+
+		constexpr int needs_rules = -1;
+
+		// after a space; word: the last character before the spaces, next: the one after c
+		int break_after_space(const seen_char& word, const seen_char& at, const seen_char& next)
+		{
+			auto one_of = [](char32_t c, const char* list)
+			{
+				return strchr(list, static_cast<int>(c)) != nullptr;
+			};
+
+			if(word.kind == kind_other || at.kind == kind_apostrophe) return needs_rules;
+			if(word.kind == kind_visible && one_of(word.c, "([{")) return lb_no_break;
+			if(at.kind != kind_visible) return lb_allowed;
+			if(one_of(at.c, "!)/?]}")) return lb_no_break;
+
+			// ".5" may start a line
+			if(!one_of(at.c, ",.:;")) return lb_allowed;
+			if(next.kind == kind_other) return needs_rules;
+
+			return next.kind == kind_digit ? lb_allowed : lb_no_break;
+		}
+
+		// what line_breaker::break_before gives between two characters it has the simplest rules for
+		int simple_break(const seen_char& before, const seen_char& last, const seen_char& at)
+		{
+			if(last.kind == kind_none) return lb_no_break;
+			if(last.kind == kind_other || at.kind == kind_other) return needs_rules;
+			if(last.kind == kind_newline) return lb_mandatory;
+			if(at.kind == kind_space || at.kind == kind_newline) return lb_no_break;
+			if(last.c < 0x80 && at.c < 0x80) return ascii_break(before.c, last.c, at.c) ? lb_allowed : lb_no_break;
+			if(at.kind != kind_letter || last.kind != kind_visible) return lb_no_break;
+
+			if(last.c == '-')
+			{
+				if(before.kind == kind_other) return needs_rules;
+				return is_one_of(before.kind, kind_none, kind_space, kind_newline) ? lb_no_break : lb_allowed;
+			}
+
+			return strchr("!?/}|", static_cast<int>(last.c)) ? lb_allowed : lb_no_break;
+		}
+
+		// the breaks before the characters of [from, last] by all the rules, which look no further than [begin, end)
+		void breaks_by_rules(const std::string& text, size_t begin, size_t end, size_t from, size_t last, const line_break_options& opt,
+		                     std::vector<uint8_t>& out)
+		{
+			std::u32string part;
+			std::vector<size_t> places;
+			for(size_t i = begin; i < end;)
+			{
+				size_t len = 1;
+				part.push_back(char_at(text, i, len).c);
+				places.push_back(i);
+				i += len;
+			}
+
+			std::vector<uint8_t> breaks;
+			line_breaks(part, breaks, opt);
+			for(size_t k = 0; k < part.size(); k++)
+			{
+				if(places[k] >= from && places[k] <= last) out[places[k]] = breaks[k];
+			}
+		}
+	} // namespace
+
+	void line_breaks(const std::string& text, std::vector<uint8_t>& out, const line_break_options& opt)
+	{
+		const size_t n = text.size();
+		out.assign(n + 1, lb_no_break);
+		if(!n) return;
+
+		out[n] = lb_mandatory;
+		if(!opt.css || opt.line_break == line_break_anywhere || opt.word_break == word_break_break_all)
+		{
+			breaks_by_rules(text, 0, n, 0, n, opt, out);
+			return;
+		}
+
+		seen_char before;
+		seen_char last;
+		seen_char word; // the last one that is no space
+		// The rules look at most two characters away from a break and over runs of spaces, marks, numbers and flags: two
+		// letters in a row end all of it. The last such pair:
+		size_t pair = 0;
+		size_t last_at = 0;
+
+		for(size_t i = 0; i < n;)
+		{
+			size_t len = 1;
+			seen_char at = char_at(text, i, len);
+
+			int rule = lb_no_break;
+			if(last.kind == kind_letter && at.kind == kind_letter)
+			{
+				// the rest of the word
+				while(i + len < n && static_cast<unsigned char>(text[i + len]) < 0x80 &&
+				      kind_of(static_cast<unsigned char>(text[i + len])) == kind_letter)
+				{
+					last = at;
+					last_at = i;
+					i += len;
+					len = 1;
+					at = {static_cast<unsigned char>(text[i]), kind_letter};
+				}
+
+				pair = last_at;
+			}
+			else if(last.kind == kind_space && at.kind != kind_other && at.kind != kind_space && at.kind != kind_newline)
+			{
+				size_t next_len = 1;
+				rule = break_after_space(word, at, i + len < n ? char_at(text, i + len, next_len) : seen_char());
+			}
+			else
+				rule = simple_break(before, last, at);
+
+			if(rule == needs_rules)
+			{
+				size_t to = n;
+				size_t end = n;
+				size_t was_at = i;
+				bool letter = false;
+				for(size_t k = i + len; k < n;)
+				{
+					size_t next_len = 1;
+					const seen_char next = char_at(text, k, next_len);
+					if(letter && next.kind == kind_letter)
+					{
+						to = was_at;
+						end = k + next_len;
+						break;
+					}
+
+					letter = next.kind == kind_letter;
+					was_at = k;
+					k += next_len;
+				}
+
+				breaks_by_rules(text, pair, end, i, to, opt, out);
+				if(to == n) return;
+
+				// goes on after the pair's first letter
+				i = to;
+				at = char_at(text, i, len);
+			}
+			else if(rule != lb_no_break)
+				out[i] = static_cast<uint8_t>(rule);
+
+			before = last;
+			last = at;
+			last_at = i;
+			if(at.kind != kind_space) word = at;
+			i += len;
 		}
 	}
 

@@ -13,6 +13,9 @@ namespace yurba::html
 			// rel or href was set on a link in the document: its sheet is loaded, replaced or taken away
 			void source_changed();
 			int m_sheet = 0;
+
+			bool owns_sheet() const override { return m_sheet != 0; }
+
 			void sheet_removed();
 
 			// empty until loaded

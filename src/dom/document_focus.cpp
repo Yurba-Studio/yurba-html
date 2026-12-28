@@ -72,6 +72,7 @@ namespace yurba::html
 
 		string_id tag = el->tag();
 		if((tag == _a_ || tag == _area_) && el->link_href()) return true;
+		if((tag == _video_ || tag == _audio_) && el->get_attr("controls")) return true;
 
 		// a disabled <fieldset> around it disables it too
 		if(tag == _button_)
@@ -363,8 +364,9 @@ namespace yurba::html
 		// kept: the edits below run event handlers, which can move the focus and remove the field
 		const element::ptr focused = m_focused;
 		auto ctl = as_control(focused);
-		if(ctl && ctl->is_range() && ctl->on_key(key, ctrl, shift))
+		if(ctl && (ctl->is_range() || ctl->is_list_box()) && ctl->on_key(key, ctrl, shift))
 		{
+			if(ctl->is_list_box()) flush_restyles();
 			redraw_slider(focused, redraw_box);
 			return true;
 		}
@@ -398,8 +400,8 @@ namespace yurba::html
 				return true;
 			}
 
-			if(key == key_enter &&
-			   (ctl->is_checkable() || ctl->is_select() || ctl->type() == "submit" || ctl->type() == "reset" || ctl->type() == "button"))
+			if(key == key_enter && (ctl->is_checkable() || (ctl->is_select() && !ctl->is_list_box()) || ctl->type() == "submit" ||
+			                        ctl->type() == "reset" || ctl->type() == "button"))
 			{
 				click_element(m_focused);
 				return true;
@@ -434,7 +436,8 @@ namespace yurba::html
 		while(target && target->parent() &&
 		      (target->is_anonymous() || target->tag() == __tag_before_ || target->tag() == __tag_after_ ||
 		       target->tag() == __tag_field_text_ || target->tag() == __tag_placeholder_ || target->tag() == __tag_slider_track_ ||
-		       target->tag() == __tag_slider_gap_ || target->tag() == __tag_slider_thumb_ || el_meter::is_part(target->tag())))
+		       target->tag() == __tag_slider_gap_ || target->tag() == __tag_slider_thumb_ || target->tag() == __tag_file_button_ ||
+		       el_meter::is_part(target->tag())))
 		{
 			target = target->parent();
 		}
@@ -462,6 +465,13 @@ namespace yurba::html
 			position before = caret_box();
 			if(ctl->on_char(ch))
 			{
+				if(ctl->is_list_box())
+				{
+					flush_restyles();
+					redraw_slider(focused, redraw_box);
+					return true;
+				}
+
 				m_caret_visible = true;
 				if(!before.empty()) redraw_box(before);
 

@@ -38,16 +38,18 @@ namespace yurba::html
 			int m_line_clamp = 0;
 			bool m_line_clamp_std = false; // line-clamp: content after the lines is not drawn
 			appearance m_appearance = appearance_none;
+			bool m_native_look = false;
+			bool m_fitted_width = false;
 			box_sizing m_box_sizing = box_sizing_content_box;
 			container_type m_container_type = container_type_normal;
 			// a value is in cq units: a container resizing changes it
 			bool m_container_units = false;
 			// container-type adds size or inline-size
 			int m_contain = 0;
-			bool m_paint_clip = false;    // paint containment clips content to the padding box
-			int m_content_visibility = 0; // content_visibility
-			bool m_skip_contents = false; // content-visibility: hidden; content isn't drawn or hit
-			css_length m_z_index = 0;
+			bool m_paint_clip = false;                          // paint containment clips content to the padding box
+			int m_content_visibility = 0;                       // content_visibility
+			bool m_skip_contents = false;                       // content-visibility: hidden; content isn't drawn or hit
+			css_length m_z_index = css_length::predef_value(0); // auto, also that of a text
 			vertical_align m_vertical_align = va_baseline;
 			element_float m_float = float_none;
 			element_clear m_clear = clear_none;
@@ -212,6 +214,7 @@ namespace yurba::html
 			// prev: the element's style before this one, whose values are taken over when the declarations are the same
 			void compute_transform(const html_tag* el, const std::shared_ptr<document>& doc, const css_properties* prev = nullptr);
 			void compute_transform_origin(const html_tag* el, const std::shared_ptr<document>& doc);
+			void compute_native_look(const html_tag* el);
 			// the rest came from a style cache entry that differs only in these (inline_style_entry::near_text)
 			void compute_transform_and_z(const html_tag* el, const std::shared_ptr<document>& doc, const css_properties* prev = nullptr);
 			uint64_t layout_signature() const;
@@ -225,7 +228,8 @@ namespace yurba::html
 			// the overflow <body> or the root give the viewport
 			uint64_t viewport_overflow_signature() const;
 
-			std::vector<std::tuple<std::string, std::string>> dump_get_attrs();
+			// const: a write would take the groups from the style cache, which knows them by address
+			std::vector<std::tuple<std::string, std::string>> dump_get_attrs() const;
 
 			element_position get_position() const;
 			void set_position(element_position mElPosition);
@@ -264,6 +268,9 @@ namespace yurba::html
 			void set_visibility(visibility mVisibility);
 
 			appearance get_appearance() const;
+
+			// a button, text field or list with the look of the system: the author styled neither its background nor its border
+			bool native_look() const { return m_native_look; }
 
 			box_sizing get_box_sizing() const;
 
@@ -407,6 +414,7 @@ namespace yurba::html
 
 			const css_length& get_text_stroke_width() const { return g_text().m_text_stroke_width; }
 
+			// and the colors that are currentcolor
 			void set_color(web_color color);
 
 			const std::string& get_cursor() const;
@@ -585,6 +593,29 @@ namespace yurba::html
 
 			const css_length& get_outline_width() const { return g_paint().m_outline_width; }
 
+			// of a <select> with width: auto: as wide as its widest option (el_control::fit_select_width)
+			bool fitted_width() const { return m_fitted_width; }
+
+			void fit_width(const css_length& width)
+			{
+				set_width(width);
+				m_fitted_width = true;
+			}
+
+			// vertical-align as a length
+			void raise_from_baseline(const css_length& by)
+			{
+				m_vertical_align = va_length;
+				m_va_shift = by;
+			}
+
+			// the focus ring of outline-style: auto has a width of its own
+			bool has_outline() const
+			{
+				const int style = get_outline_style();
+				return style == outline_style_auto || (style > border_style_hidden && get_outline_width().val() > 0);
+			}
+
 			const web_color& get_outline_color() const { return g_paint().m_outline_color; }
 
 			const css_length& get_outline_offset() const { return g_paint().m_outline_offset; }
@@ -644,7 +675,8 @@ namespace yurba::html
 				k |= (uint64_t) has_mask() << 19 | (uint64_t) !g_rare().m_filter.empty() << 20 |
 				     (uint64_t) !g_rare().m_backdrop_filter.empty() << 21;
 				k |= (uint64_t) (m_mix_blend_mode != mix_blend_mode_normal) << 22 | (uint64_t) !g_rare().m_clip_path.empty() << 23;
-				k |= (uint64_t) contains_layout() << 24 | (uint64_t) extra_stacking_context() << 25;
+				k |= (uint64_t) contains_layout() << 24 | (uint64_t) extra_stacking_context() << 25 |
+				     (uint64_t) extra_containing_block() << 26;
 
 				return k;
 			}
@@ -1092,11 +1124,6 @@ namespace yurba::html
 	inline web_color css_properties::get_color() const
 	{
 		return g_text().m_color;
-	}
-
-	inline void css_properties::set_color(web_color color)
-	{
-		g_text().m_color = color;
 	}
 
 	inline const std::string& css_properties::get_cursor() const

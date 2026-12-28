@@ -15,6 +15,7 @@
 #include "el_link.h"
 #include "el_image.h"
 #include "el_control.h"
+#include "el_option.h"
 #include "el_meter.h"
 #include "el_base.h"
 #include <algorithm>
@@ -253,7 +254,7 @@ namespace yurba::html
 
 	std::vector<std::tuple<std::string, std::string>> element::dump_get_attrs()
 	{
-		return m_css->dump_get_attrs();
+		return css().dump_get_attrs();
 	}
 
 	void element::dump(dumper& cout)
@@ -384,6 +385,7 @@ namespace yurba::html
 			bool assigned;
 			const el_meter* meter;
 			bool textarea;
+			bool label; // el_option::shows_label
 			bool own;
 			bool in_block;
 			bool in_items;
@@ -412,6 +414,7 @@ namespace yurba::html
 			{
 				if(meter) return el->tag() == (meter->native() ? __tag_meter_native_bar_ : __tag_meter_inner_);
 				if(textarea) return el->tag() == __tag_field_text_;
+				if(label) return el->tag() == __tag_before_;
 				if(assigned && !el->shown_as()->m_slotted) return false;
 
 				// top-layer boxes are appended to the root
@@ -518,7 +521,10 @@ namespace yurba::html
 		                              typeid(*ret) == typeid(render_item_inline_context));
 		const bool in_items = ret && (typeid(*ret) == typeid(render_item_flex) || typeid(*ret) == typeid(render_item_grid));
 
-		return {self, doc, top_layer, assigned, meter, self.tag() == _textarea_, own, in_block, in_items};
+		const el_option* option = self.tag() == _option_ ? dynamic_cast<const el_option*>(&self) : nullptr;
+		const bool label = option && option->shows_label();
+
+		return {self, doc, top_layer, assigned, meter, self.tag() == _textarea_, label, own, in_block, in_items};
 	}
 
 	void element::add_children_render_items(const std::shared_ptr<render_item>& ret) const
@@ -565,7 +571,7 @@ namespace yurba::html
 	{
 		const auto doc = get_document();
 		const child_boxes boxes = child_boxes::of(*this, doc.get(), nullptr);
-		if(boxes.meter || boxes.textarea) return false;
+		if(boxes.meter || boxes.textarea || boxes.label) return false;
 
 		for(const auto& el : m_children)
 		{
@@ -744,7 +750,7 @@ namespace yurba::html
 			return true;
 
 		const element* par = parent_ptr();
-		if(!par) return true;
+		if(!par || tag() == _fieldset_ || (tag() == _legend_ && par->tag() == _fieldset_)) return true;
 
 		return display == display_block &&
 		       is_one_of(par->css().get_display(), display_inline_flex, display_flex, display_inline_grid, display_grid);
@@ -878,7 +884,6 @@ namespace yurba::html
 	}
 
 	string_id element::id() const YURBA_HTML_RETURN_FUNC(empty_id);
-	string_id element::tag() const YURBA_HTML_RETURN_FUNC(empty_id);
 	const char* element::get_tagName() const YURBA_HTML_RETURN_FUNC("");
 	void element::set_tagName(const char* /*tag*/) YURBA_HTML_EMPTY_FUNC;
 	void element::set_data(const char* /*data*/) YURBA_HTML_EMPTY_FUNC;
@@ -890,10 +895,8 @@ namespace yurba::html
 	const char* element::get_attr(const char* /*name*/, const char* def /*= 0*/) const YURBA_HTML_RETURN_FUNC(def);
 	bool element::is_white_space() const YURBA_HTML_RETURN_FUNC(false);
 	bool element::is_space() const YURBA_HTML_RETURN_FUNC(false);
-	bool element::is_comment() const YURBA_HTML_RETURN_FUNC(false);
 	bool element::is_body() const YURBA_HTML_RETURN_FUNC(false);
 	bool element::is_break() const YURBA_HTML_RETURN_FUNC(false);
-	bool element::is_text() const YURBA_HTML_RETURN_FUNC(false);
 
 	bool element::on_mouse_over() YURBA_HTML_RETURN_FUNC(false);
 	bool element::on_mouse_leave() YURBA_HTML_RETURN_FUNC(false);
