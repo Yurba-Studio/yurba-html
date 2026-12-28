@@ -205,8 +205,36 @@ void yurba::html::css_properties::compute(const html_tag* el, const document::pt
 		             m_turned);
 	}
 
+	if(is_one_of(m_display, display_table_column, display_table_column_group)) drop_column_effects();
+
 	auto parent = el->parent();
 	share_groups(parent ? &parent->css() : nullptr);
+}
+
+// a column is only a background behind its cells
+void yurba::html::css_properties::drop_column_effects()
+{
+	m_el_position = element_position_static;
+	m_opacity = 1;
+	m_mix_blend_mode = mix_blend_mode_normal;
+	m_z_index = css_length::predef_value(0);
+
+	const css_properties& now = *this;
+	if(now.get_visibility() == visibility_hidden) g_text().m_visibility = visibility_visible;
+	if(!now.get_transform().empty()) g_xform().m_transform.clear();
+	if(!now.get_filter().empty()) g_rare().m_filter.clear();
+	if(!now.get_backdrop_filter().empty()) g_rare().m_backdrop_filter.clear();
+	if(!now.get_clip_path().empty()) g_rare().m_clip_path = css_clip_path();
+	if(now.has_mask()) g_rare().m_mask.m_image.clear();
+	if(now.extra_stacking_context() || now.extra_containing_block())
+	{
+		auto& extra = g_ext().m_extra;
+		extra.isolation = 0;
+		extra.will_change = 0;
+		extra.perspective = css_length::predef_value(0);
+		extra.transform_style = 0;
+		extra.backface_skip = false;
+	}
 }
 
 void yurba::html::css_properties::compute_colors(const html_tag* el, const document::ptr& doc)

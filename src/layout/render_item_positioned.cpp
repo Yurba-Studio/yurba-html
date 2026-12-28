@@ -63,6 +63,44 @@ std::string yurba::html::render_item::positioned_list_text(const render_item* ow
 	return s;
 }
 
+bool yurba::html::render_item::scrollbars_stay()
+{
+	if(m_layout_dirty || m_inside_moved || !m_cold || m_cold->layout.generation != src_el()->get_document()->layout_generation())
+		return false;
+
+	const bool v_on = fx().m_sb_v_on;
+	const bool h_on = fx().m_sb_h_on;
+	if(!update_auto_scrollbars()) return true;
+
+	// the layout starts from the old ones
+	fxw().m_sb_v_on = v_on;
+	fxw().m_sb_h_on = h_on;
+	return false;
+}
+
+void yurba::html::render_item::out_of_flow_changed()
+{
+	for(auto ri = shared_from_this(); ri; ri = ri->parent())
+	{
+		const auto& style = ri->css();
+		const bool scrolls = style.overflow_x() == overflow_auto || style.overflow_y() == overflow_auto;
+
+		// Clamped lines and columns are made from the boxes inside. The boxes in an absolute box that stays where it is are
+		// not placed again, and a turned box moves the ones in it.
+		if(style.get_line_clamp() > 0 || style.is_multicol() || (scrolls && !ri->scrollbars_stay()) ||
+		   is_one_of(style.get_position(), element_position_absolute, element_position_fixed) || style.turned() || ri->fx().m_vertical ||
+		   ri->fx().m_in_vertical)
+		{
+			ri->mark_layout_dirty();
+			return;
+		}
+
+		ri->m_ext_dirty = true;
+		ri->m_place_mod = s_place_clock.load(std::memory_order_relaxed);
+		ri->m_lists_mod = s_lists_clock.load(std::memory_order_relaxed);
+	}
+}
+
 bool yurba::html::render_item::fetch_positioned(bool all)
 {
 	bool ret = false;
@@ -404,7 +442,7 @@ void yurba::html::render_item::sticky_offset(pixel_t& dx, pixel_t& dy) const
 		return;
 	}
 
-	auto par = parent();
+	const auto par = sticky_holder(*this);
 	if(!par) return;
 
 	// document coordinates
@@ -495,7 +533,7 @@ bool yurba::html::render_item::get_sticky_rules(sticky_rules& rules) const
 
 	const auto& off = c.get_offsets();
 
-	auto par = parent();
+	const auto par = sticky_holder(*this);
 	if(!par) return false;
 
 	position vp;

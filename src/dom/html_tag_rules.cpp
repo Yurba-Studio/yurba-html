@@ -442,8 +442,8 @@ namespace yurba::html
 
 			// the selectors inside :is() and the like are looked at themselves
 			return !is_one_of(cls, _hover_, _active_, _focus_, _focus_within_, _focus_visible_, _disabled_, _enabled_, _root_, _any_link_,
-			                  _first_child_, _last_child_, _only_child_, _first_of_type_, _last_of_type_, _only_of_type_, _is_, _where_,
-			                  _not_);
+			                  _first_child_, _last_child_, _only_child_, _first_of_type_, _last_of_type_, _only_of_type_, _nth_child_,
+			                  _nth_last_child_, _nth_of_type_, _nth_last_of_type_, _is_, _where_, _not_);
 		}
 
 		// can a change of the names switch the selector
@@ -507,6 +507,27 @@ namespace yurba::html
 			return pos < sheet.selectors().size() && sheet.selectors()[pos].get() == &sel;
 		}
 	} // namespace
+
+	bool same_in_use(const used_list& a, const used_list& b)
+	{
+		auto counts = [](const used_selector& used)
+		{
+			return used.m_used || pseudo_element_of(*used.m_selector) != empty_id;
+		};
+
+		auto x = a.begin();
+		auto y = b.begin();
+		while(true)
+		{
+			x = std::find_if(x, a.end(), counts);
+			y = std::find_if(y, b.end(), counts);
+			if(x == a.end() || y == b.end()) return x == a.end() && y == b.end();
+			if(x->m_selector != y->m_selector || x->m_used != y->m_used) return false;
+
+			++x;
+			++y;
+		}
+	}
 
 	bool own_name(const std::pair<attr_select_type, string_id>& name)
 	{
@@ -574,7 +595,7 @@ namespace yurba::html
 	std::shared_ptr<const matched_rules> html_tag::make_rules(const rule_changes& c, const rule_changes::outcome& now,
 	                                                          style_pool& pool) const
 	{
-		auto out = std::make_shared<matched_rules>();
+		auto out = std::make_shared<rules_with_vars>();
 		auto& list = out->used.edit();
 
 		auto add = [&](const css_selector::ptr& sel, bool used)
@@ -665,7 +686,7 @@ namespace yurba::html
 			c.slotted = m_slotted;
 			find_tests(sheets, c);
 
-			if(kept.size() >= 32) kept.erase(kept.begin());
+			if(kept.size() >= 64) kept.erase(kept.begin());
 			it = kept.insert(kept.end(), std::move(c));
 		}
 
@@ -678,22 +699,30 @@ namespace yurba::html
 		for(size_t i = 0; i < it->tests.size(); i++)
 		{
 			const css_selector& sel = *it->tests[i].sel;
+			if(sel.m_ancestor_names && !rematch_scope::t_current->names_above(parent_ptr()).may_have_all(sel.m_ancestor_names->bloom))
+				continue;
+
 			const uint32_t apply = select(sel, false);
 			if(apply == select_no_match) continue;
 
 			now[i] = sel.is_media_valid() && (!(apply & select_match_pseudo_class) || select(sel, true) != select_no_match) ? 2 : 1;
 		}
 
+		auto usable = [&](const std::shared_ptr<const matched_rules>& rules)
+		{
+			return rules && (plain || rules->same || same_in_use(rules->used, m_used_styles)) ? rules : nullptr;
+		};
+
 		for(const auto& [outcome, rules] : it->results)
 		{
-			if(outcome == now) return plain || (rules && rules->same) ? rules : nullptr;
+			if(outcome == now) return usable(rules);
 		}
 
 		std::shared_ptr<const matched_rules> rules = make_rules(*it, now, pool);
-		if(!rules->same && !rules_tell_all(*it, now)) rules.reset();
+		if(!rules->same && !same_in_use(rules->used, it->before) && !rules_tell_all(*it, now)) rules.reset();
 
 		it->results.emplace_back(now, rules);
-		return plain || (rules && rules->same) ? rules : nullptr;
+		return usable(rules);
 	}
 
 	void html_tag::take_rules(const matched_rules& rules)

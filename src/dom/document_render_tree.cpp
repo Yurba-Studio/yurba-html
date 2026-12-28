@@ -213,6 +213,7 @@ namespace yurba::html
 			void rebuild_below(bool displays);
 			static void find_changed(const element::ptr& e, bool displays, std::vector<element::ptr>& changed);
 			void pseudo_changed();
+			static bool in_flow(const element::ptr& e);
 			static void clear_marks(const element::ptr& x);
 			void mark(const element::ptr& e, bool top);
 	};
@@ -402,6 +403,20 @@ namespace yurba::html
 		}
 	}
 
+	// one of its boxes is in the flow, as far as is known
+	bool document::layout_change::in_flow(const element::ptr& e)
+	{
+		bool found = false;
+		e->run_on_renderers(
+			[&](const std::shared_ptr<render_item>& ri)
+			{
+				found = found || !ri->m_out_of_flow;
+				return true;
+			});
+
+		return found;
+	}
+
 	void document::layout_change::clear_marks(const element::ptr& x)
 	{
 		if(auto t = x->as_html_tag()) t->m_layout_style_changed = t->m_display_changed = false;
@@ -415,6 +430,14 @@ namespace yurba::html
 		if(auto tag = e->as_html_tag())
 		{
 			tag->m_display_changed = false;
+
+			// A hidden box goes when its parent's boxes are updated. The flow around doesn't change when it was out of it.
+			if(tag->m_layout_style_changed && e->css().get_display() == display_none && !in_flow(e))
+			{
+				clear_marks(e);
+				doc.m_layout_dirty = true;
+				return;
+			}
 
 			if(tag->m_layout_style_changed && box_only && top)
 			{

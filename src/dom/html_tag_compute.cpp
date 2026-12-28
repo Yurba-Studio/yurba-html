@@ -233,7 +233,13 @@ namespace yurba::html
 		else if(cacheable && !hit)
 		{
 			delta = std::make_shared<style::subst_delta>();
-			if(!self.m_style.subst_vars(&self, *delta)) delta.reset();
+			if(!self.m_style.subst_vars(&self, *delta))
+			{
+				delta.reset();
+
+				// substituted before and not put back since: what it read isn't known any more
+				if(!self.m_var_decls.empty()) cacheable = false;
+			}
 		}
 		else
 		{
@@ -475,28 +481,28 @@ namespace yurba::html
 
 		if(same) return;
 
-		self.run_on_renderers(
-			[this](const std::shared_ptr<render_item>& ri)
-			{
-				for(auto p = ri->parent(); p; p = p->parent())
-				{
-					if(p->has_auto_scrollbars() || p->get_scroll_view())
-					{
-						if(p->is_root()) break;
+		for_painted_renders(&self,
+		                    [this](const std::shared_ptr<render_item>& ri)
+		                    {
+								for(auto p = ri->parent(); p; p = p->parent())
+								{
+									if(p->has_auto_scrollbars() || p->get_scroll_view())
+									{
+										if(p->is_root()) break;
 
-						// Without auto scrollbars only the scroll extent changes, so nothing is laid out. YouTube's
-						// progress bar scales its parts inside an overflow: hidden list on every tick, and each
-						// tick laid the player out again.
-						if(!p->has_auto_scrollbars())
-							doc->note_scroll_extent(p);
-						else
-							p->mark_layout_dirty();
-						break;
-					}
-				}
+										// Without auto scrollbars only the scroll extent changes, so nothing is laid out. YouTube's
+										// progress bar scales its parts inside an overflow: hidden list on every tick, and each
+										// tick laid the player out again.
+										if(!p->has_auto_scrollbars())
+											doc->note_scroll_extent(p);
+										else
+											p->mark_layout_dirty();
+										break;
+									}
+								}
 
-				return true;
-			});
+								return true;
+							});
 	}
 
 	void html_tag::style_pass::run_animations()
@@ -608,6 +614,11 @@ namespace yurba::html
 		m_master_styles = known.rules->master;
 		m_style.share_props(known.props, known.ua_values, known.state);
 
+		if(const auto* use = rules_with_vars::of(known))
+			m_var_decls.get_w() = use->decls;
+		else
+			m_var_decls.clear();
+
 		m_style_epoch++;
 		doc->note_style_change();
 
@@ -682,6 +693,8 @@ namespace yurba::html
 		pass.subst_vars();
 		pass.keep_old_style();
 		pass.take_style();
+		if(t_made_style.el == this) t_made_style.reads = pass.hit_entry ? pass.hit_entry->subst : pass.delta;
+
 		pass.store();
 
 		if(is_root()) doc->clear_style_cache();

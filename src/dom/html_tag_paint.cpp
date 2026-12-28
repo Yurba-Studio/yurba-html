@@ -11,6 +11,7 @@
 #include "line_box.h"
 #include "num_cvt.h"
 #include "render_item.h"
+#include "render_table.h"
 #include "stylesheet.h"
 #include "table.h"
 #include "utf8_strings.h"
@@ -63,9 +64,11 @@ namespace yurba::html
 			double dpr;
 
 			void draw_inline_box(const position& box_, bool first, bool last);
+			void draw_cells(const std::vector<position>& own);
 			position outer_bounds(const position& border_box) const;
 			void draw_shadows(const position& border_box, const border_radiuses& outer_radius, bool inset);
-			void draw_layers(const background* bg, const position& pos);
+			// cell: the only part of pos that is painted
+			void draw_layers(const background* bg, const position& pos, const position* cell = nullptr);
 			template<class F>
 			void around_legend(const position& border_box, const position& legend, const F& draw_border);
 			void draw_box();
@@ -110,6 +113,47 @@ namespace yurba::html
 			fieldset_paint(const fieldset_paint&) = delete;
 			fieldset_paint& operator=(const fieldset_paint&) = delete;
 	};
+
+	// the background and the shadows of a row, a row group or a column
+	void html_tag::background_painter::draw_cells(const std::vector<position>& own)
+	{
+		position area = ri->pos();
+		area.x += x;
+		area.y += y;
+
+		const bool shadows = !economy && !self.css().get_box_shadows().empty();
+		if(shadows) draw_shadows(area, border_radiuses(), false);
+
+		// the borders of a row are those of its cells, and only where borders collapse
+		const css_borders& borders_of = self.css().get_borders();
+		const bool bordered = self.css().get_display() == display_table_row &&
+		                      self.css().get_border_collapse() == border_collapse_collapse && borders_of.is_visible();
+
+		const background* bg = economy ? nullptr : self.get_background();
+		if(bg || bordered)
+		{
+			for(size_t i = 0; i < own.size(); i++)
+			{
+				position box = own[i];
+				box.x += x;
+				box.y += y;
+				if(!box.does_intersect(clip)) continue;
+
+				if(bg) draw_layers(bg, area, &box);
+				if(!bordered) continue;
+
+				css_borders edges = borders_of;
+				edges.radius = css_border_radius();
+				if(i > 0) edges.left = css_border();
+				if(i + 1 < own.size()) edges.right = css_border();
+
+				box.round(dpr);
+				self.get_document()->container()->draw_borders(hdc, edges, box, false);
+			}
+		}
+
+		if(shadows) draw_shadows(area, border_radiuses(), true);
+	}
 
 	void html_tag::background_painter::draw_inline_box(const position& box_, bool first, bool last)
 	{
@@ -270,7 +314,7 @@ namespace yurba::html
 		}
 	}
 
-	void html_tag::background_painter::draw_layers(const background* bg, const position& pos)
+	void html_tag::background_painter::draw_layers(const background* bg, const position& pos, const position* cell)
 	{
 		int num_layers = bg->get_layers_number();
 		std::vector<std::pair<int, background_layer>> text_layers;
@@ -282,6 +326,12 @@ namespace yurba::html
 			if(!bg->get_layer(i, pos, &self, ri, layer))
 			{
 				continue;
+			}
+
+			if(cell)
+			{
+				layer.border_box = layer.clip_box = *cell;
+				layer.border_radius = border_radiuses();
 			}
 
 			// a parentless stale pseudo-element isn't the root
@@ -372,6 +422,8 @@ namespace yurba::html
 
 			auto draw_border = [&]
 			{
+				if(borders_left_to_table(*ri)) return;
+
 				borders bdr = self.css().get_borders();
 
 				// border styles are drawn until the border-image loads
@@ -409,50 +461,57 @@ namespace yurba::html
 				web_color line;
 		};
 
-		// a button, a dark button, a field and a dark field: at rest, under the pointer, pressed and disabled
-		static const look looks[4][4] = {
-			{
-				{web_color(0xef, 0xef, 0xef), web_color(0x76, 0x76, 0x76)},
-				{web_color(0xe5, 0xe5, 0xe5), web_color(0x4f, 0x4f, 0x4f)},
-				{web_color(0xf5, 0xf5, 0xf5), web_color(0x8d, 0x8d, 0x8d)},
-				{web_color(217, 217, 217, 113), web_color(153, 153, 153, 118)},
-			},
-			{
-				{web_color(0x6b, 0x6b, 0x6b), web_color(0x6b, 0x6b, 0x6b)},
-				{web_color(0x7b, 0x7b, 0x7b), web_color(0x7b, 0x7b, 0x7b)},
-				{web_color(0x61, 0x61, 0x61), web_color(0x61, 0x61, 0x61)},
-				{web_color(0x36, 0x36, 0x36), web_color(0x36, 0x36, 0x36)},
-			},
-			{
-				{web_color(0xff, 0xff, 0xff), web_color(0x76, 0x76, 0x76)},
-				{web_color(0xff, 0xff, 0xff), web_color(0x4f, 0x4f, 0x4f)},
-				{web_color(0xff, 0xff, 0xff), web_color(0x8d, 0x8d, 0x8d)},
-				{web_color(245, 245, 245, 174), web_color(129, 129, 129, 95)},
-			},
-			{
-				{web_color(0x3b, 0x3b, 0x3b), web_color(0x85, 0x85, 0x85)},
-				{web_color(0x3b, 0x3b, 0x3b), web_color(0xac, 0xac, 0xac)},
-				{web_color(0x3b, 0x3b, 0x3b), web_color(0x6e, 0x6e, 0x6e)},
-				{web_color(0x3b, 0x3b, 0x3b), web_color(0x62, 0x62, 0x62)},
-			},
+		struct control_looks
+		{
+				look rest;
+				look hover;
+				look pressed;
+				look disabled;
+		};
+
+		const auto gray = [](uint8_t level, uint8_t alpha = 255)
+		{
+			return web_color(level, level, level, alpha);
+		};
+
+		static const control_looks button = {
+			.rest = {gray(239), gray(118)},
+			.hover = {gray(229), gray(79)},
+			.pressed = {gray(245), gray(141)},
+			.disabled = {gray(217, 113), gray(153, 118)},
+		};
+		static const control_looks dark_button = {
+			.rest = {gray(107), gray(107)},
+			.hover = {gray(123), gray(123)},
+			.pressed = {gray(97), gray(97)},
+			.disabled = {gray(54), gray(54)},
+		};
+		static const control_looks field = {
+			.rest = {gray(255), gray(118)},
+			.hover = {gray(255), gray(79)},
+			.pressed = {gray(255), gray(141)},
+			.disabled = {gray(245, 174), gray(129, 95)},
+		};
+		static const control_looks dark_field = {
+			.rest = {gray(59), gray(133)},
+			.hover = {gray(59), gray(172)},
+			.pressed = {gray(59), gray(110)},
+			.disabled = {gray(59), gray(98)},
 		};
 
 		const html_tag* control = this;
 		if(m_tag == __tag_file_button_)
 		{
-			const element* field = parent_ptr() ? parent_ptr()->parent_ptr() : nullptr;
-			if(field && field->as_html_tag()) control = field->as_html_tag();
+			const element* input = parent_ptr() ? parent_ptr()->parent_ptr() : nullptr;
+			if(input && input->as_html_tag()) control = input->as_html_tag();
 		}
 
-		int state = 0;
-		if(control->control_disabled())
-			state = 3;
-		else if(has_pseudo_class(_active_))
-			state = 2;
-		else if(has_pseudo_class(_hover_))
-			state = 1;
-
-		const look& use = looks[(is_push_button() ? 0 : 2) + (css().is_dark_scheme() ? 1 : 0)][state];
+		const bool dark = css().is_dark_scheme();
+		const control_looks& looks = is_push_button() ? (dark ? dark_button : button) : (dark ? dark_field : field);
+		const look& use = control->control_disabled()  ? looks.disabled
+		                  : has_pseudo_class(_active_) ? looks.pressed
+		                  : has_pseudo_class(_hover_)  ? looks.hover
+		                                               : looks.rest;
 		const document::ptr doc = get_document();
 		const double dpr = device_pixel_ratio();
 		box.round(dpr);
@@ -501,7 +560,24 @@ namespace yurba::html
 				return true;
 			});
 
-		if(!inline_processed) painter.draw_box();
+		if(inline_processed) return;
+
+		std::vector<position> cells;
+		if(is_one_of(css().get_display(), display_table_row, display_table_row_group, display_table_header_group,
+		             display_table_footer_group, display_table_column, display_table_column_group) &&
+		   for_cell_boxes(*ri, [&](const position& cell) { cells.push_back(cell); }))
+			painter.draw_cells(cells);
+		else
+			painter.draw_box();
+	}
+
+	void html_tag::draw_cell_border(uint_ptr hdc, position box) const
+	{
+		borders bdr = css().get_borders();
+		if(!bdr.is_visible()) return;
+
+		box.round(device_pixel_ratio());
+		get_document()->container()->draw_borders(hdc, bdr, box, false);
 	}
 
 	void html_tag::draw_text_clipped_background(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip,

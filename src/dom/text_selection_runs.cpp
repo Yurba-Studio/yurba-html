@@ -313,13 +313,19 @@ namespace yurba::html
 			return p[0];
 		}
 
-		// 0: space, 1: a word's character, 2: punctuation
-		int char_class(char32_t c)
+		enum class char_kind
+		{
+			space,
+			word,
+			punctuation
+		};
+
+		char_kind kind_of(char32_t c)
 		{
 			if(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0xA0 || c == 0x2009 || c == 0x200A || c == 0x202F || c == 0x3000)
-				return 0;
+				return char_kind::space;
 
-			if(c < 0x80) return (isalnum(static_cast<int>(c)) || c == '_') ? 1 : 2;
+			if(c < 0x80) return (isalnum(static_cast<int>(c)) || c == '_') ? char_kind::word : char_kind::punctuation;
 
 			switch(c)
 			{
@@ -341,9 +347,9 @@ namespace yurba::html
 			case 0xFF0C:
 			case 0xFF01:
 			case 0xFF1F:
-				return 2;
+				return char_kind::punctuation;
 			default:
-				return 1;
+				return char_kind::word;
 			}
 		}
 
@@ -352,7 +358,7 @@ namespace yurba::html
 			a = b = pos;
 			if(pos >= s.size()) return;
 
-			const int cls = char_class(char_at(s, pos));
+			const char_kind kind = kind_of(char_at(s, pos));
 
 			auto joins = [&](size_t at)
 			{
@@ -369,13 +375,13 @@ namespace yurba::html
 
 				if(c == '.' || c == ',') return l < 0x80 && r < 0x80 && isdigit(static_cast<int>(l)) && isdigit(static_cast<int>(r));
 
-				return char_class(l) == 1 && char_class(r) == 1;
+				return kind_of(l) == char_kind::word && kind_of(r) == char_kind::word;
 			};
 
 			auto same = [&](size_t at)
 			{
-				const int c = char_class(char_at(s, at));
-				return c == cls || (cls == 1 && joins(at));
+				const char_kind k = kind_of(char_at(s, at));
+				return k == kind || (kind == char_kind::word && joins(at));
 			};
 
 			while(a > 0)
@@ -389,9 +395,9 @@ namespace yurba::html
 			while(b < s.size() && same(b))
 				b = next_char_of(s, b);
 
-			if(cls == 1)
+			if(kind == char_kind::word)
 			{
-				while(b < s.size() && char_class(char_at(s, b)) == 0)
+				while(b < s.size() && kind_of(char_at(s, b)) == char_kind::space)
 					b = next_char_of(s, b);
 			}
 		}

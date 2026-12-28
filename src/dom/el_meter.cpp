@@ -1,5 +1,6 @@
 #include "html.h"
 #include "el_meter.h"
+#include "control_colors.h"
 #include "document.h"
 #include <algorithm>
 #include <cmath>
@@ -28,7 +29,7 @@ namespace yurba::html
 					if(!host || host->tag() != _progress_) return;
 
 					web_color accent = css().get_accent_color();
-					if(accent.alpha == 0 || accent.is_current_color) accent = web_color(0x00, 0x75, 0xff);
+					if(accent.alpha == 0 || accent.is_current_color) accent = control_colors::accent;
 
 					background bg = css().get_bg();
 					bg.m_color = accent;

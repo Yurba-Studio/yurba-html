@@ -137,6 +137,7 @@ namespace yurba::html
 			void compute_overflow(const html_tag* el);
 			void compute_text_flow(const html_tag* el);
 			void compute_used_display(const html_tag* el);
+			void drop_column_effects();
 			void blockify_item(const html_tag* el);
 			void compute_font(const html_tag* el, const std::shared_ptr<document>& doc);
 			void compute_viewport_overflow(const html_tag* el);

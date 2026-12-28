@@ -88,7 +88,8 @@ Every preset builds with Ninja into `build\<preset>` and uses the DLL release CR
 `NO_C11`). MSVC only warns (D9002) about a `/std:c++` value it does not know and compiles as C++14, so
 `yurba_standard` checks once that the compiler reaches the standard and stops the configure if not. C++23 needs MSVC
 Build Tools 14.52 or newer (Visual Studio 2026 18.11 LTSC or 18.12+). It also makes programs and DLLs depend on
-`yurba_crt_runtime` (the CRT DLLs copied next to them) and, under `YURBA_MEMCHECK`, programs on
+`yurba_crt_runtime` (the CRT DLLs copied next to them), stops the build when one of them needs a CRT DLL that is not
+copied, and, under `YURBA_MEMCHECK`, programs on
 `yurba_memcheck_runtime` (the AddressSanitizer DLL).
 
 ## Building a project
@@ -187,6 +188,6 @@ Set by the module, not cached:
 | Variable | Meaning |
 | --- | --- |
 | `YURBA_OUT_DIR` | `dist\<preset>` of the top project (`YURBA_ROOT`, which defaults to the top source folder) |
-| `YURBA_CRT_DLLS` | the CRT DLLs copied from `YURBA_CRT_DIR` into `YURBA_OUT_DIR`; `<Project>Config.cmake` passes the list on |
+| `YURBA_CRT_DLLS` | the CRT DLLs (`vcruntime140.dll`, `vcruntime140_1.dll` on x64, `msvcp140.dll` and those in `YURBA_CRT_EXTRA`, which a project sets before it includes the module) copied from `YURBA_CRT_DIR` into `YURBA_OUT_DIR`; `<Project>Config.cmake` passes the list on |
 | `YURBA_CPU`, `YURBA_PLATFORM` | `x64` and `x64`, or `x86` and `Win32` |
 | `YURBA_DIR_<Project>` | the source folder of a project used, from its `<Project>Config.cmake` or its download |

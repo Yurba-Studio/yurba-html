@@ -90,12 +90,18 @@ namespace yurba::html
 			// user-select: none text has none painted, but an end may be inside them
 			const element* a = m_selection.start_el.get();
 			const element* b = m_selection.end_el.get();
-			int state = 0;                      // 0: before the selection, 1: in it, 2: past it
+			enum class place
+			{
+				before,
+				inside,
+				past
+			};
+			place at = place::before;
 			const element* last_text = nullptr; // the last text wholly inside
 
 			std::function<void(const element::ptr&, bool)> walk = [&](const element::ptr& node, bool paint)
 			{
-				if(state == 2) return;
+				if(at == place::past) return;
 
 				const element* e = node.get();
 				if(node->is_text())
@@ -108,23 +114,23 @@ namespace yurba::html
 								m_sel_paint[e] = {std::min(m_selection.start, m_selection.end),
 								                  std::max(m_selection.start, m_selection.end)};
 
-							state = 2;
+							at = place::past;
 							return;
 						}
 
 						const size_t off = e == a ? m_selection.start : m_selection.end;
-						if(state == 0)
+						if(at == place::before)
 						{
 							if(paint) m_sel_paint[e] = {off, SIZE_MAX};
-							state = 1;
+							at = place::inside;
 						}
 						else
 						{
 							if(paint && off) m_sel_paint[e] = {0, off};
-							state = 2;
+							at = place::past;
 						}
 					}
-					else if(state == 1 && paint)
+					else if(at == place::inside && paint)
 					{
 						m_sel_paint[e] = {0, SIZE_MAX};
 						if(!node->is_white_space()) last_text = e;
@@ -138,7 +144,8 @@ namespace yurba::html
 				const bool control = dynamic_cast<el_control*>(node.get()) != nullptr;
 
 				// a text field wholly inside shows its text selected, as in Chrome
-				if(control && state == 1 && paint && static_cast<el_control*>(node.get())->is_text_field()) m_sel_paint[e] = {0, SIZE_MAX};
+				if(control && at == place::inside && paint && static_cast<el_control*>(node.get())->is_text_field())
+					m_sel_paint[e] = {0, SIZE_MAX};
 
 				if(paint && (control || node->css().get_user_select() == user_select_none)) paint = false;
 
@@ -149,13 +156,13 @@ namespace yurba::html
 					const bool at_b = e == b && m_selection.end == index;
 					if(!at_a && !at_b) return;
 
-					if(state == 0)
+					if(at == place::before)
 					{
-						state = at_a && at_b ? 2 : 1;
+						at = at_a && at_b ? place::past : place::inside;
 						return;
 					}
 
-					state = 2;
+					at = place::past;
 
 					// ended where no text follows in the element: nothing after the last text is selected, so
 					// its line end isn't (Chrome's selectAllChildren)
@@ -195,9 +202,9 @@ namespace yurba::html
 				for(const auto& child : node->children())
 				{
 					boundary(index++);
-					if(state == 2) return;
+					if(at == place::past) return;
 
-					if(state == 1 && paint && child->is_replaced() && !child->is_text()) m_sel_paint[child.get()] = {0, SIZE_MAX};
+					if(at == place::inside && paint && child->is_replaced() && !child->is_text()) m_sel_paint[child.get()] = {0, SIZE_MAX};
 
 					walk(child, paint);
 				}
@@ -208,7 +215,7 @@ namespace yurba::html
 			walk(m_root, true);
 
 			// an end outside the document: nothing is painted
-			if(state != 2) m_sel_paint.clear();
+			if(at != place::past) m_sel_paint.clear();
 
 			for(const auto& [node, bytes] : m_sel_paint)
 			{

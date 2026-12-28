@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "render_item_util.h"
+#include "render_table.h"
 
 static bool paints_nothing_itself(const yurba::html::render_item& ri)
 {
@@ -80,6 +81,9 @@ struct yurba::html::render_item::ink_area
 			ink = box;
 
 			if(is_inline) add_inline_boxes();
+
+			// a cell of several rows is higher than its row
+			if(ri.css().get_display() == display_table_row) for_cell_boxes(ri, [this](const position& cell) { add(cell); });
 		}
 
 		void add(const position& b)
@@ -113,6 +117,7 @@ struct yurba::html::render_item::ink_area
 		void add_border_image();
 		void add_outline();
 		void add_marker();
+		void add_sticky_room(const render_item& child);
 		bool add_children();
 		bool add_escaped(const render_item& from, pixel_t dx, pixel_t dy);
 		static bool note_escaping_children(render_item& ri);
@@ -222,6 +227,21 @@ void yurba::html::render_item::ink_area::add_marker()
 	add(b);
 }
 
+void yurba::html::render_item::ink_area::add_sticky_room(const render_item& child)
+{
+	const auto holder = sticky_holder(child);
+	if(!holder || holder.get() == &ri) return;
+
+	position room(0_px, 0_px, holder->pos().width, holder->pos().height);
+	for(const render_item* part = ri.parent_ptr(); part && part != holder.get(); part = part->parent_ptr())
+	{
+		room.x -= part->pos().x;
+		room.y -= part->pos().y;
+	}
+
+	add(room);
+}
+
 // what the children paint outside the box's clip; false: anywhere
 bool yurba::html::render_item::ink_area::add_children()
 {
@@ -244,6 +264,9 @@ bool yurba::html::render_item::ink_area::add_children()
 				c = position(c.y, ri.fx().m_vlog_width - c.x - c.width, c.height, c.width);
 
 			if(ri.fx().m_multicol) c = ri.multicol_ink(c);
+
+			// a sticky cell or row leaves its row and its row group
+			if(child->css().get_position() == element_position_sticky) add_sticky_room(*child);
 
 			c.x += ri.m_pos.x;
 			c.y += ri.m_pos.y;

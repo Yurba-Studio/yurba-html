@@ -1,5 +1,6 @@
 #include "html.h"
 #include "el_control.h"
+#include "control_colors.h"
 #include "document.h"
 #include "document_container.h"
 #include "render_item.h"
@@ -1073,8 +1074,8 @@ namespace yurba::html
 			box.y += y;
 
 			web_color accent = css().get_accent_color();
-			if(accent.alpha == 0) accent = web_color(0x00, 0x75, 0xff);
-			if(disabled()) accent = web_color(0xc0, 0xc0, 0xc0);
+			if(accent.alpha == 0) accent = control_colors::accent;
+			if(disabled()) accent = control_colors::disabled_edge;
 
 			auto fill = [&](const position& rc, pixel_t radius, const web_color& color)
 			{
@@ -1251,12 +1252,11 @@ namespace yurba::html
 		}
 
 		web_color accent = css().get_accent_color();
-		if(accent.alpha == 0) accent = web_color(0x00, 0x75, 0xff);
+		if(accent.alpha == 0) accent = control_colors::accent;
 
-		web_color edge =
-			off ? (on ? web_color(0xa0, 0xc4, 0xff) : web_color(0xc0, 0xc0, 0xc0)) : (on ? accent : web_color(0x76, 0x76, 0x76));
-		web_color fill =
-			off ? (on ? web_color(0xa0, 0xc4, 0xff) : web_color(0xf5, 0xf5, 0xf5)) : (on ? accent : web_color(0xff, 0xff, 0xff));
+		web_color edge = off ? control_colors::disabled_edge : control_colors::edge;
+		web_color fill = off ? control_colors::disabled_fill : control_colors::fill;
+		if(on) edge = fill = off ? control_colors::disabled_accent : accent;
 
 		css_borders borders = css().get_borders();
 		for(css_border* side : {&borders.left, &borders.top, &borders.right, &borders.bottom})

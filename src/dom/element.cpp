@@ -821,6 +821,80 @@ namespace yurba::html
 		return ri_el->h_scroll(dx);
 	}
 
+	namespace
+	{
+		bool is_row(style_display display)
+		{
+			return is_one_of(display, display_table_row, display_table_row_group, display_table_header_group, display_table_footer_group);
+		}
+
+		bool is_column(style_display display)
+		{
+			return is_one_of(display, display_table_column, display_table_column_group);
+		}
+
+		// up from a cell
+		std::shared_ptr<render_item> part_around(const element* part, const element* inside)
+		{
+			for(const auto& child : inside->children())
+			{
+				auto ri = child->get_render_item();
+				if(!ri && is_row(child->css().get_display()))
+				{
+					if(auto found = part_around(part, child.get())) return found;
+				}
+
+				for(ri = ri ? ri->parent() : nullptr; ri; ri = ri->parent())
+				{
+					if(ri->src_el().get() == part) return ri;
+					if(is_one_of(ri->css().get_display(), display_table, display_inline_table)) break;
+				}
+			}
+
+			return nullptr;
+		}
+
+		std::shared_ptr<render_item> part_below(const element* part, const render_item& around)
+		{
+			for(const auto& ri : around.children())
+			{
+				if(ri->src_el().get() == part) return ri;
+
+				const style_display display = ri->css().get_display();
+				if(!is_row(display) && !is_column(display)) continue;
+
+				if(auto found = part_below(part, *ri)) return found;
+			}
+
+			return nullptr;
+		}
+	} // namespace
+
+	std::shared_ptr<render_item> html::element::painted_item()
+	{
+		if(auto own = get_render_item()) return own;
+
+		const style_display display = css().get_display();
+		if(!is_row(display) && !is_column(display)) return nullptr;
+
+		if(is_row(display))
+		{
+			if(auto found = part_around(this, this)) return found;
+		}
+
+		// without cells: down from the table
+		for(auto p = parent_ptr(); p; p = p->parent_ptr())
+		{
+			if(is_one_of(p->css().get_display(), display_table, display_inline_table))
+			{
+				const auto table = p->get_render_item();
+				return table ? part_below(this, *table) : nullptr;
+			}
+		}
+
+		return nullptr;
+	}
+
 	void html::element::run_on_renderers(const std::function<bool(const std::shared_ptr<render_item>&)>& func)
 	{
 		for(const auto& weak_ri : m_renders)

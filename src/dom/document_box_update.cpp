@@ -25,6 +25,26 @@ namespace yurba::html
 			drop_renders(child);
 	}
 
+	namespace
+	{
+		// a new child of box, out of the flow and placed without the flow's help
+		bool placed_alone(const render_item& box, const std::shared_ptr<render_item>& child, const element::ptr& el)
+		{
+			const auto& style = el->css();
+			if(child->src_el() != el || !is_one_of(style.get_position(), element_position_absolute, element_position_fixed)) return false;
+			if(typeid(box) == typeid(render_item_flex)) return true;
+
+			// between blocks the flow says where a box without insets goes
+			auto is_auto = [](const css_length& inset)
+			{
+				return inset.is_predefined();
+			};
+
+			const auto& insets = style.get_offsets();
+			return !(is_auto(insets.left) && is_auto(insets.right)) && !(is_auto(insets.top) && is_auto(insets.bottom));
+		}
+	} // namespace
+
 	bool document::update_block_children(const element::ptr& owner)
 	{
 		const auto tag = owner->as_html_tag();
@@ -73,6 +93,11 @@ namespace yurba::html
 			boxes[i] = std::move(old);
 		}
 
+		// only boxes out of the flow came or went, and the others are in the same order
+		bool same_flow = typeid(box) != typeid(render_item_grid);
+		bool changed = false;
+		std::vector<const render_item*> kept;
+
 		// the old boxes go before the new ones are made, which then take their places in the heap
 		auto& list = ri->children();
 		for(auto it = list.begin(); it != list.end();)
@@ -80,10 +105,13 @@ namespace yurba::html
 			const auto& old = *it;
 			if(old->m_reused)
 			{
+				kept.push_back(old.get());
 				++it;
 				continue;
 			}
 
+			changed = true;
+			same_flow = same_flow && old->m_out_of_flow;
 			keep_scrolls(old);
 			old->parent(nullptr); // the last layout's lines may hold it still
 			it = list.erase(it);
@@ -110,19 +138,40 @@ namespace yurba::html
 			boxes[i] = boxes[i]->init();
 			boxes[i]->parent(ri);
 			restore_scrolls(boxes[i]);
+
+			changed = true;
+			same_flow = same_flow && placed_alone(box, boxes[i], kids[i]);
 		}
 
 		list.clear();
+		size_t next_kept = 0;
 		for(const auto& child : boxes)
 		{
 			if(!child) continue;
 
-			if(child->m_reused) render_item_block::renumber(child);
+			if(child->m_reused)
+			{
+				same_flow = same_flow && next_kept < kept.size() && kept[next_kept] == child.get();
+				next_kept++;
+				render_item_block::renumber(child);
+			}
+
 			child->m_reused = false;
 			list.push_back(child);
 		}
 
-		ri->mark_layout_dirty();
+		if(changed && same_flow)
+		{
+			for(size_t i : fresh)
+				boxes[i]->defer_static_render(0_px, 0_px, {});
+
+			ri->out_of_flow_changed();
+		}
+		else
+		{
+			ri->mark_layout_dirty();
+		}
+
 		ri->invalidate_ink();
 		return true;
 	}

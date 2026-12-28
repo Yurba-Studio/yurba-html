@@ -171,6 +171,8 @@ namespace yurba::html
 			bool m_clamp_ellipsis : 1 = false;
 			bool m_clamp_hidden : 1 = false;
 			bool m_fieldset : 1 = false;
+			// its container's last layout left it out of the flow; unset when the box changes, until the next layout
+			bool m_out_of_flow : 1 = false;
 			int8_t m_made_display = -1;
 
 		protected:
@@ -486,6 +488,7 @@ namespace yurba::html
 			void mark_layout_dirty()
 			{
 				if(layout_log_on()) log_layout_dirty();
+				m_out_of_flow = false;
 
 				// items that aren't block formatting contexts are never cleaned, so mark every ancestor
 				for(auto ri = shared_from_this(); ri; ri = ri->parent())
@@ -504,6 +507,11 @@ namespace yurba::html
 					}
 				}
 			}
+
+			// an absolute or fixed child came or went: the flow stays as it is
+			void out_of_flow_changed();
+			// laid out again after it, the box would have the same scrollbars
+			bool scrollbars_stay();
 
 			// its automatic scrollbar appeared: the boxes around may be wider, its own layouts at a given width stay
 			void mark_scrollbar_shown();
@@ -590,6 +598,8 @@ namespace yurba::html
 			const std::list<std::shared_ptr<render_item>>& children() const { return m_children; }
 
 			position& pos() { return m_pos; }
+
+			const position& pos() const { return m_pos; }
 
 			position calc_placement(int x = 0, int y = 0) const
 			{
@@ -846,11 +856,10 @@ namespace yurba::html
 			// drawn as one layer at the stacking context's z-index 0 level
 			bool is_layer() const
 			{
-				// a vertical table cell is rotated by the table
-				return (fx().m_vertical != 0 && src_el()->css().get_display() != display_table_cell) ||
-				       src_el()->css().get_opacity() < 1.0f || !src_el()->css().get_transform().empty() || src_el()->css().has_mask() ||
-				       !src_el()->css().get_filter().empty() || !src_el()->css().get_backdrop_filter().empty() ||
-				       src_el()->css().get_mix_blend_mode() != mix_blend_mode_normal || !src_el()->css().get_clip_path().empty();
+				return fx().m_vertical != 0 || src_el()->css().get_opacity() < 1.0f || !src_el()->css().get_transform().empty() ||
+				       src_el()->css().has_mask() || !src_el()->css().get_filter().empty() ||
+				       !src_el()->css().get_backdrop_filter().empty() || src_el()->css().get_mix_blend_mode() != mix_blend_mode_normal ||
+				       !src_el()->css().get_clip_path().empty();
 			}
 
 			bool clips_overflow() const
@@ -1220,6 +1229,7 @@ namespace yurba::html
 			// x is where the box starts; other_edge: where it ends, between words that run against the block's direction
 			void defer_static_render(pixel_t x, pixel_t y, const containing_block_context& cb, bool other_edge = false)
 			{
+				m_out_of_flow = true;
 				auto& r = cold().static_pos;
 				r.pending = true;
 				r.x = x;

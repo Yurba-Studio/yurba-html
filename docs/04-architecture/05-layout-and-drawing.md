@@ -55,6 +55,15 @@ A table cell with `vertical-align: middle` or `bottom` moves its content into pl
 (`render_item_block_context`), and the static position of its absolutely positioned boxes with them, as in Chrome. It
 can run again on boxes kept from the last layout: the shift is measured from where the first block starts.
 
+A table lays its cells out in its grid (`table_grid`) and then gives every row, row group and column a box
+(`render_item_table::place_parts`); a cell's position is in its row, a row's in its group. They are drawn and hit like
+other boxes, so opacity, transforms, filters, `z-index` and relative or sticky positions work on them. Their background
+is painted in the cells only (`for_cell_boxes`), positioned by the whole box. A sticky row, row group or cell stays in
+the table (`sticky_holder`). Collapsed borders belong to the table: it draws those of a cell that is moved, faded or
+hidden in their place (`borders_left_to_table`). A column takes a background and nothing else
+(`css_properties::drop_column_effects`). A row, row group or column isn't among the boxes of its element:
+`element::painted_item` finds it.
+
 Size container queries are answered after a layout: `update_container_sizes` reads the size of each element whose
 `container-type` isn't `normal` and restyles the outermost ones whose size changed, then lays out again (at most three
 times). The document lists those elements as their styles are computed (`note_container_element`, also for a style

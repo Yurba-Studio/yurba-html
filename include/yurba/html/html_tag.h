@@ -378,6 +378,9 @@ namespace yurba::html
 
 			const id_list& classes() const { return m_classes; }
 
+			// after a change of m_classes
+			void note_class_bits();
+
 			// in source order; the names are lowercase, those with a namespace are keys of attr_key.h
 			const string_map& attrs() const { return m_attrs; }
 
@@ -492,6 +495,8 @@ namespace yurba::html
 			bool update_animations(double now, const std::function<void(const position&)>& redraw_box, bool& layers_changed);
 			void draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const std::shared_ptr<render_item>& ri) override;
 			void draw_background(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const std::shared_ptr<render_item>& ri) override;
+			// of a cell in a table with collapsed borders
+			void draw_cell_border(uint_ptr hdc, position box) const;
 
 			template<class Type>
 			const Type& get_property(string_id name, bool inherited, const Type& default_value,

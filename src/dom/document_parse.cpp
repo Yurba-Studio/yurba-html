@@ -149,6 +149,7 @@ namespace yurba::html
 					made->m_inline_changed = made->m_attrs.contains("style");
 					made->m_classes = from.m_classes;
 					made->m_id = from.m_id;
+					made->note_class_bits();
 					if(id == _input_) made->attributes_taken();
 				}
 

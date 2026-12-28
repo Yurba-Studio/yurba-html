@@ -453,10 +453,7 @@ void yurba::html::render_item::damage_step::check_styles()
 	// Opacity: 0, or visibility: hidden with nothing visible under it, before and now paints nothing, so changes
 	// inside aren't damage. YouTube fills its closed side drawer (a fixed box) while the page scrolls, and each change
 	// repainted the whole view.
-	// A table paints the cells of a row whatever its opacity.
-	const bool in_table = is_one_of(ri.src_el()->css().get_display(), display_table_row, display_table_row_group,
-	                                display_table_header_group, display_table_footer_group);
-	hidden = (ri.css().get_opacity() <= 0 && !in_table) || (ri.css().get_visibility() != visibility_visible && ri.subtree_invisible());
+	hidden = ri.css().get_opacity() <= 0 || (ri.css().get_visibility() != visibility_visible && ri.subtree_invisible());
 	quiet = hidden && valid && ri.m_dmg_hidden && !restyle_tree;
 }
 

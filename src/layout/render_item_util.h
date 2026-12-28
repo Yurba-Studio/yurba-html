@@ -14,6 +14,21 @@ inline void unite(yurba::html::position& a, const yurba::html::position& b)
 	a.height = bottom - a.y;
 }
 
+// the box a sticky one stays in: for a part of a table the table
+inline std::shared_ptr<yurba::html::render_item> sticky_holder(const yurba::html::render_item& ri)
+{
+	using namespace yurba::html;
+
+	auto holder = ri.parent();
+	while(holder && is_one_of(holder->css().get_display(), display_table_row, display_table_row_group, display_table_header_group,
+	                          display_table_footer_group))
+	{
+		holder = holder->parent();
+	}
+
+	return holder;
+}
+
 // <body>'s overflow goes to the viewport when the root's is visible
 inline bool is_sticky_scroller(const yurba::html::render_item& a)
 {

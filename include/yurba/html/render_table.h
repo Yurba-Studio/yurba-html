@@ -19,6 +19,18 @@ namespace yurba::html
 			pixel_t height_spacing() const;
 			// gives the height of the captions at the top
 			pixel_t place_top_captions(const containing_block_context& self_size, pixel_t table_width, formatting_context* fmt_ctx);
+			// gives the rows, the row groups and the columns their boxes, and the cells their places in the rows
+			void place_parts(const containing_block_context& self_size);
+			void draw_left_borders(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip);
+
+			struct column_part
+			{
+					std::shared_ptr<render_item> box;
+					int first;
+					int last;
+			};
+
+			std::vector<column_part> m_columns;
 
 		public:
 			explicit render_item_table(std::shared_ptr<element> src_el);
@@ -31,8 +43,8 @@ namespace yurba::html
 			pixel_t get_draw_vertical_offset() override;
 			std::shared_ptr<render_item> init() override;
 			void before_rebuild() override;
-			// table content box coordinates; rows have no box of their own
-			bool row_box(const element* row, position& out) const;
+			// the cells that begin in a column or a group of columns, in the coordinates of the table
+			void for_column_cells(const render_item* column, const std::function<void(const position& box)>& process) const;
 			// the first row's baseline (CSS 2 §17.5.3), as an inline-table sits on it
 			pixel_t get_first_baseline() override;
 	};
@@ -43,6 +55,10 @@ namespace yurba::html
 			explicit render_item_table_part(std::shared_ptr<element> src_el) : render_item(std::move(src_el)) {}
 
 			std::shared_ptr<render_item> clone() override { return new_render<render_item_table_part>(src_el()); }
+
+			void cell_boxes(const std::function<void(const position& box)>& process) const;
+
+			bool is_point_inside(pixel_t /*x*/, pixel_t /*y*/) const override { return false; }
 	};
 
 	class render_item_table_row : public render_item
@@ -52,10 +68,17 @@ namespace yurba::html
 
 			std::shared_ptr<render_item> clone() override { return new_render<render_item_table_row>(src_el()); }
 
-			bool for_inline_boxes(
-				[[maybe_unused]] const std::function<bool(const position& box, bool first, bool last)>& process) const override;
+			void cell_boxes(const std::function<void(const position& box)>& process) const;
 			bool is_point_inside(pixel_t x, pixel_t y) const override;
 	};
+
+	// Collapsed borders belong to the table: they stay in their places, and whole, when a cell, its row or its row group is
+	// moved, faded or hidden.
+	bool borders_left_to_table(const render_item& cell);
+
+	// The cells the background of a row, a row group or a column is painted in, in the coordinates its own box is in.
+	// false: it is another box.
+	bool for_cell_boxes(const render_item& ri, const std::function<void(const position& box)>& process);
 } // namespace yurba::html
 
 #endif // YURBA_HTML_RENDER_TABLE_H

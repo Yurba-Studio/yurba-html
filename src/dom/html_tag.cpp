@@ -326,10 +326,19 @@ namespace yurba::html
 		{
 			m_classes = from.m_classes;
 			m_id = from.m_id;
+			note_class_bits();
 			return;
 		}
 
 		read_names();
+	}
+
+	void html_tag::note_class_bits()
+	{
+		uint64_t bits = 0;
+		for(string_id name : m_classes)
+			bits |= class_bit(name);
+		add_class_bits(bits);
 	}
 
 	void html_tag::read_names()
@@ -366,6 +375,7 @@ namespace yurba::html
 				m_classes.push_back(whole ? _id(text) : _id(text.substr(at, end - at)));
 				at = end == std::string::npos ? end : text.find_first_not_of(whitespace, end);
 			}
+			note_class_bits();
 		}
 
 		if(id != m_attrs.end())
@@ -667,12 +677,12 @@ namespace yurba::html
 	void html_tag::positioned_changed(document* doc)
 	{
 		doc->note_positioned_change();
-		run_on_renderers(
-			[](const std::shared_ptr<render_item>& ri)
-			{
-				ri->note_positioned_below();
-				return true;
-			});
+		for_painted_renders(this,
+		                    [](const std::shared_ptr<render_item>& ri)
+		                    {
+								ri->note_positioned_below();
+								return true;
+							});
 	}
 
 	void html_tag::share_styles_from(const html_tag& src)

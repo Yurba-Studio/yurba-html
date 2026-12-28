@@ -406,7 +406,14 @@ namespace yurba::html
 			string_id m_tag = empty_id;
 			node_kind m_kind = node_kind::other;
 			bool m_anonymous = false;
+
+		private:
+			// The classes of this element and of all under it, a bit for each (class_bit). One that left may still have its bit.
+			uint64_t m_class_bits = 0;
+
+		protected:
 			child_list m_children;
+			void add_class_bits(uint64_t bits);
 
 		private:
 			void* m_script_data = nullptr;
@@ -569,6 +576,12 @@ namespace yurba::html
 			// parent() without a reference, for walks that don't outlive the parent
 			element* parent_ptr() const;
 			void parent(const element::ptr& par);
+
+			static uint64_t class_bit(string_id name) { return 1ull << (static_cast<uint32_t>(name) * 0x9E3779B1u >> 26); }
+
+			// without the class's bit, neither this element nor any under it has the class
+			uint64_t class_bits() const { return m_class_bits; }
+
 			bool is_table_skip() const;
 
 			std::shared_ptr<document> get_document() const;
@@ -586,6 +599,8 @@ namespace yurba::html
 			element* prev_sibling_ptr() const { return m_in_list && m_in_list->m_first.get() != this ? m_prev_sibling : nullptr; }
 
 			std::shared_ptr<render_item> get_render_item();
+			// also the box of a table's row, row group or column, which the table makes and no element is told of
+			std::shared_ptr<render_item> painted_item();
 
 			const std::vector<std::weak_ptr<render_item>>& render_items() const { return m_renders; }
 
@@ -826,6 +841,14 @@ namespace yurba::html
 	{
 		m_parent = par;
 		m_parent_raw = par.get();
+		if(par) par->add_class_bits(m_class_bits);
+	}
+
+	// all above an element that has the bits have them too
+	inline void html::element::add_class_bits(uint64_t bits)
+	{
+		for(element* e = this; e && (e->m_class_bits & bits) != bits; e = e->parent_ptr())
+			e->m_class_bits |= bits;
 	}
 
 	inline html::element* html::element::parent_ptr() const
@@ -998,6 +1021,7 @@ namespace yurba::html
 	{
 		el->m_parent = weak_from_this();
 		el->m_parent_raw = this;
+		add_class_bits(el->m_class_bits);
 		m_children.append_new(std::move(el));
 	}
 

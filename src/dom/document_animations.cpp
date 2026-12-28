@@ -66,7 +66,7 @@ namespace yurba::html
 	void document::layer_roots_of(element* el, std::vector<const element*>& out) const
 	{
 		out.clear();
-		for(auto ri = el ? el->get_render_item() : nullptr; ri; ri = ri->parent())
+		for(auto ri = el ? el->painted_item() : nullptr; ri; ri = ri->parent())
 		{
 			const auto pos = ri->src_el()->css().get_position();
 			if(pos == element_position_fixed || pos == element_position_sticky || ri->is_promoted())

@@ -5,9 +5,8 @@
 
 namespace yurba::html
 {
-	// The boxes that paint el. A table row or row group has no box of its own (the table lays out its cells, and a
-	// row's background is drawn in them), so a restyle of one repaints its cells: a :hover background on a row
-	// (YouTube's settings menu items) never repainted.
+	// The boxes that paint el: for a row or a row group its own, which the element isn't told of, and its cells, which its
+	// background is drawn in.
 	template<class F>
 	void for_painted_renders(element* el, F&& func)
 	{
@@ -19,11 +18,17 @@ namespace yurba::html
 				return func(ri);
 			});
 
-		if(any || !is_one_of(el->css().get_display(), display_table_row, display_table_row_group, display_table_header_group,
-		                     display_table_footer_group))
+		const style_display display = el->css().get_display();
+		if(any || !is_one_of(display, display_table_row, display_table_row_group, display_table_header_group, display_table_footer_group,
+		                     display_table_column, display_table_column_group))
 		{
 			return;
 		}
+
+		const auto part = el->painted_item();
+		if(!part) return;
+
+		func(part);
 
 		for(const auto& child : el->children())
 			for_painted_renders(child.get(), func);

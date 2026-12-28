@@ -182,7 +182,46 @@ namespace yurba::html
 		add_length_property(_column_count_, count, split_css_values<1>("auto"), f_integer | f_positive, important);
 	}
 
-	// the logical ones map to horizontal-tb sides
+	namespace
+	{
+		// where a side's longhand is after the one of the top side
+		enum side_offset
+		{
+			side_top,
+			side_right,
+			side_bottom,
+			side_left
+		};
+
+		// the side a scroll-margin-* or scroll-padding-* longhand sets; the logical ones map to horizontal-tb sides
+		side_offset scroll_side(string_id name)
+		{
+			switch(name)
+			{
+			case _scroll_margin_right_:
+			case _scroll_padding_right_:
+			case _scroll_margin_inline_end_:
+			case _scroll_padding_inline_end_:
+				return side_right;
+
+			case _scroll_margin_bottom_:
+			case _scroll_padding_bottom_:
+			case _scroll_margin_block_end_:
+			case _scroll_padding_block_end_:
+				return side_bottom;
+
+			case _scroll_margin_left_:
+			case _scroll_padding_left_:
+			case _scroll_margin_inline_start_:
+			case _scroll_padding_inline_start_:
+				return side_left;
+
+			default:
+				return side_top;
+			}
+		}
+	} // namespace
+
 	void style::parse_scroll_sides(string_id name, const css_token_vector& value, bool important)
 	{
 		css_length len[4];
@@ -191,24 +230,26 @@ namespace yurba::html
 		const int options = margin ? f_length : f_length_percentage | f_positive;
 		constexpr auto auto_val = split_css_values<1>("auto");
 		const css_values keywords = margin ? css_values() : css_values(auto_val);
-		const int base = margin ? _scroll_margin_ : _scroll_padding_;
 
-		switch(name - base)
+		switch(name)
 		{
-		case 0: // shorthand
+		case _scroll_margin_:
+		case _scroll_padding_:
 			if(int n = parse_1234_lengths(value, len, options, keywords)) add_four_properties(top, len, n, important);
 			break;
 
-		case 5: // block
-		case 6: // inline
+		case _scroll_margin_block_:
+		case _scroll_padding_block_:
+		case _scroll_margin_inline_:
+		case _scroll_padding_inline_:
 		{
 			int n = parse_1234_lengths(value, len, options, keywords);
 			if(n == 1 || n == 2)
 			{
-				bool inl = name - base == 6;
+				const bool inline_axis = is_one_of(name, _scroll_margin_inline_, _scroll_padding_inline_);
 
-				add_parsed_property(string_id(top + (inl ? 3 : 0)), property_value(len[0], important));
-				add_parsed_property(string_id(top + (inl ? 1 : 2)), property_value(len[n - 1], important));
+				add_parsed_property(string_id(top + (inline_axis ? side_left : side_top)), property_value(len[0], important));
+				add_parsed_property(string_id(top + (inline_axis ? side_right : side_bottom)), property_value(len[n - 1], important));
 			}
 		}
 
@@ -216,13 +257,10 @@ namespace yurba::html
 
 		default:
 		{
-			// top, right, bottom, left, block-start, block-end, inline-start, inline-end
-			static const int sides[] = {0, 0, 1, 2, 3, 0, 0, 0, 2, 3, 1};
-
 			css_length l;
 			if(value.size() == 1 && l.from_token(value[0], options, keywords))
 			{
-				add_parsed_property(string_id(top + sides[name - base]), property_value(l, important));
+				add_parsed_property(string_id(top + scroll_side(name)), property_value(l, important));
 			}
 		}
 

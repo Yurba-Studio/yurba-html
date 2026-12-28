@@ -14,9 +14,39 @@ namespace yurba::html
 	{
 			const html_tag* el = nullptr;
 			std::shared_ptr<css_properties> style;
+			std::string custom_before;                       // style::custom_properties_text
+			std::shared_ptr<const style::subst_delta> reads; // null: nothing read through var(), or not known
 	};
 
 	inline thread_local made_style t_made_style;
+
+	// what html_tag::make_rules makes; with what a known restyle by these rules needs where they use var()
+	struct rules_with_vars : matched_rules
+	{
+			struct var_use
+			{
+					std::shared_ptr<css_properties> style; // known_restyle::after
+					const css_properties* before = nullptr;
+					const css_properties* parent = nullptr;
+					std::vector<std::pair<string_id, property_value>> decls; // html_tag::m_var_decls
+					std::shared_ptr<const style::subst_delta> reads;
+			};
+
+			mutable std::vector<var_use> var_uses;
+
+			static const var_use* of(const known_restyle& known)
+			{
+				for(const auto& use : static_cast<const rules_with_vars&>(*known.rules).var_uses)
+				{
+					if(use.style == known.after && use.before == known.before.get() && use.parent == known.parent.get()) return &use;
+				}
+
+				return nullptr;
+			}
+	};
+
+	// whether the lists give one style: they differ only in rules of the element itself that are not in use
+	bool same_in_use(const used_list& a, const used_list& b);
 
 	namespace html_tag_detail
 	{
