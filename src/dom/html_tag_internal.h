@@ -48,6 +48,9 @@ namespace yurba::html
 	// whether the lists give one style: they differ only in rules of the element itself that are not in use
 	bool same_in_use(const used_list& a, const used_list& b);
 
+	// what [name=value] and the like ask of a value; it comes in lower case for a selector that takes any case
+	bool attribute_value_matches(const std::string& written, attr_matcher matcher, const std::string& value);
+
 	namespace html_tag_detail
 	{
 		// what the boxes of a text are made by: which spaces get one (el_text::is_white_space) and where words are cut

@@ -93,25 +93,66 @@ namespace yurba::html
 	}
 
 	// the packed text was made from the parsed tokens with reparse_repr, so it parses to the same declarations
+	static void parse_declarations(style& to, const rule_source& text, document_container* container)
+	{
+		// one at a time, so a declaration can't run into the next
+		for(const auto& d : text.declarations())
+		{
+			std::string decl = d.name + ':' + d.value;
+			if(d.important) decl += " !important";
+			to.add(decl, text.url(), container);
+		}
+	}
+
+	// The same page opened again, or its frames, parse the same rules: this thread's last ones by text, address and rank.
+	// A style copy shares its declarations until one of the two changes.
+	static style parsed_declarations(const rule_source& text, document_container* container, int rank)
+	{
+		static const bool off = getenv("YURBA_HTML_NO_PARSED_RULES") != nullptr;
+		constexpr size_t most = 512;
+
+		style made;
+		made.set_cascade_rank(rank);
+
+		const size_t start = text.packed.find('\0');
+		if(start == std::string::npos) return made;
+
+		// image-set() is chosen by the screen
+		if(off || text.packed.find("image-set", start) != std::string::npos)
+		{
+			parse_declarations(made, text, container);
+			return made;
+		}
+
+		std::string key = std::to_string(rank);
+		key.append(text.packed, start);
+		key += text.url();
+
+		thread_local std::unordered_map<std::string, style> known;
+		if(auto it = known.find(key); it != known.end()) return it->second;
+
+		parse_declarations(made, text, container);
+		if(known.size() >= most) known.clear();
+		known.emplace(std::move(key), made);
+		return made;
+	}
+
 	void rule_declarations::parse() const
 	{
 		std::lock_guard<std::recursive_mutex> lock(declarations_lock(this));
 		if(m_parsed.load(std::memory_order_relaxed)) return;
 
-		auto st = std::make_shared<style>();
-		st->set_cascade_rank(m_rank.load(std::memory_order_relaxed));
+		const int rank = m_rank.load(std::memory_order_relaxed);
 		if(m_text)
 		{
-			// one at a time, so a declaration can't run into the next
-			for(const auto& d : m_text->declarations())
-			{
-				std::string decl = d.name + ':' + d.value;
-				if(d.important) decl += " !important";
-				st->add(decl, m_text->url(), m_container);
-			}
+			m_style = std::make_shared<style>(parsed_declarations(*m_text, m_container, rank));
+		}
+		else
+		{
+			m_style = std::make_shared<style>();
+			m_style->set_cascade_rank(rank);
 		}
 
-		m_style = std::move(st);
 		m_parsed.store(true, std::memory_order_release);
 	}
 

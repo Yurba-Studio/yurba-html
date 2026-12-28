@@ -773,6 +773,35 @@ namespace yurba::html
 		return m_shadow_scope != 0 && has(key_host, empty_id);
 	}
 
+	bool attribute_value_matches(const std::string& written, attr_matcher matcher, const std::string& value)
+	{
+		switch(matcher)
+		{
+		case attribute_exists:
+			return true;
+
+		case attribute_equals:
+			return written == value;
+
+		case attribute_contains_string: // *=
+			return !value.empty() && contains(written, value);
+
+		case attribute_contains_word: // ~=
+			return !value.empty() && contains(split_string(written), value);
+
+		case attribute_starts_with_string: // ^=
+			return !value.empty() && match(written, 0, value);
+
+		case attribute_starts_with_string_hyphen: // |=
+			return written == value || match(written, 0, value + '-');
+
+		case attribute_ends_with_string: // $=
+			return !value.empty() && match(written, -static_cast<int>(value.size()), value);
+		}
+
+		return false;
+	}
+
 	int html_tag::select_attribute(const css_attribute_selector& sel) const
 	{
 		const std::string& name = _s(sel.name);
@@ -800,57 +829,8 @@ namespace yurba::html
 			return select_no_match;
 		}
 
-		std::string attr_value = sel.caseless_match ? lowcase(sz_attr_value) : sz_attr_value;
-
-		switch(sel.matcher)
-		{
-		case attribute_exists:
-			return select_match;
-
-		case attribute_equals:
-			if(attr_value == sel.value())
-			{
-				return select_match;
-			}
-			break;
-
-		case attribute_contains_string: // *=
-			if(sel.value() != "" && contains(attr_value, sel.value()))
-			{
-				return select_match;
-			}
-			break;
-
-		case attribute_contains_word: // ~=
-			if(sel.value() != "" && contains(split_string(attr_value), sel.value()))
-			{
-				return select_match;
-			}
-			break;
-
-		case attribute_starts_with_string: // ^=
-			if(sel.value() != "" && match(attr_value, 0, sel.value()))
-			{
-				return select_match;
-			}
-			break;
-
-		case attribute_starts_with_string_hyphen: // |=
-			if(attr_value == sel.value() || match(attr_value, 0, sel.value() + '-'))
-			{
-				return select_match;
-			}
-			break;
-
-		case attribute_ends_with_string: // $=
-			if(sel.value() != "" && match(attr_value, -static_cast<int>(sel.value().size()), sel.value()))
-			{
-				return select_match;
-			}
-			break;
-		}
-
-		return select_no_match;
+		const std::string attr_value = sel.caseless_match ? lowcase(sz_attr_value) : sz_attr_value;
+		return attribute_value_matches(attr_value, sel.matcher, sel.value()) ? select_match : select_no_match;
 	}
 
 	element::ptr html_tag::find_ancestor(const css_selector& selector, bool apply_pseudo, bool* is_pseudo)

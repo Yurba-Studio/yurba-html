@@ -172,6 +172,44 @@ namespace yurba::html
 			return it->second;
 		}
 
+		// What a selector asks about an attribute's value, kept in document::m_value_attrs after the name itself:
+		// the name, this mark, the matcher, 'i' if in any case or 's', the value
+		constexpr char value_test_mark = '\x1f';
+
+		std::string value_test(const css_attribute_selector& a)
+		{
+			std::string test = _s(a.name);
+			test += value_test_mark;
+			test += a.matcher;
+			test += a.caseless_match ? 'i' : 's';
+			test += a.value();
+			return test;
+		}
+
+		// adds what the selectors find out about the value; false if they ask too much, the value itself is shorter then
+		bool add_value_answers(const std::set<std::string>& tests, const std::string& name, const std::string& value, std::string& out)
+		{
+			constexpr int most = 32;
+			const std::string start = name + value_test_mark;
+			std::string answers = "?";
+			std::string low;
+			int count = 0;
+
+			for(auto it = tests.lower_bound(start); it != tests.end() && it->starts_with(start); ++it)
+			{
+				if(++count > most) return false;
+
+				const auto matcher = static_cast<attr_matcher>((*it)[start.size()]);
+				const bool any_case = (*it)[start.size() + 1] == 'i';
+				if(any_case && low.empty()) low = lowcase(value);
+
+				answers += attribute_value_matches(any_case ? low : value, matcher, it->substr(start.size() + 2)) ? '1' : '0';
+			}
+
+			out += answers;
+			return true;
+		}
+
 		void collect_selector_attrs(const css_element_selector& c, std::set<std::string>& out, std::set<std::string>& values)
 		{
 			for(const auto& a : c.m_attrs)
@@ -179,7 +217,11 @@ namespace yurba::html
 				if(a.type == select_attr)
 				{
 					out.insert(_s(a.name));
-					if(a.matcher != attribute_exists) values.insert(_s(a.name));
+					if(a.matcher != attribute_exists)
+					{
+						values.insert(_s(a.name));
+						values.insert(value_test(a));
+					}
 				}
 
 				for(const auto& sub : a.selector_list())
@@ -433,35 +475,31 @@ namespace yurba::html
 			out += std::to_string(group != scope || m_direct_scopes.contains(scope) ? group : 0);
 		}
 
+		static const bool answers_off = getenv("YURBA_HTML_NO_VALUE_ANSWERS") != nullptr;
 		const bool custom = strchr(el->get_tagName(), '-') != nullptr;
 		for(const auto& [name, value] : tag->m_attrs)
 		{
-			bool skip = (name.starts_with("data-") || name.starts_with("aria-") || (name.size() > 2 && name[0] == 'o' && name[1] == 'n')) &&
-			            m_selector_attrs.find(name) == m_selector_attrs.end();
-			if(skip) continue;
+			const bool selected = m_selector_attrs.contains(name);
+			const bool only_selected = name.starts_with("data-") || name.starts_with("aria-") || name.starts_with("on");
+			if(only_selected && !selected) continue;
 
 			out += ' ';
 			out += name;
 
-			// <my-row text="...">: that it's there is enough
-			if(custom && !styles_read_value(name) && m_selector_attrs.find(name) == m_selector_attrs.end() &&
-			   !m_content_attrs.contains(_id(name)))
+			// Nothing but selectors and attr() reads it, as in <my-row text="...">: that it's there and what they find is enough
+			const bool field_value = name == "value" && is_one_of(tag->tag(), _input_, _textarea_);
+			if((only_selected || field_value || only_rules_read(name) || (custom && !styles_read_value(name))) &&
+			   !m_content_attrs.contains(_id(name)) && !answers_off)
 			{
-				continue;
+				const size_t before = out.size();
+				if(field_value) out += value.empty() ? "=0" : "=1";
+				if(add_value_answers(m_value_attrs, name, value, out)) continue;
+
+				out.resize(before);
 			}
 
 			// each row can have an id of its own
 			if(name == "id" && !m_value_attrs.contains(name) && !m_content_attrs.contains(_id(name)) && !id_in_rules(tag->m_id)) continue;
-
-			if(only_rules_read(name) && !m_value_attrs.contains(name) && !m_content_attrs.contains(_id(name))) continue;
-
-			// only emptiness of a field's value matters (:placeholder-shown)
-			if(name == "value" && (tag->tag() == _input_ || tag->tag() == _textarea_) &&
-			   m_selector_attrs.find(name) == m_selector_attrs.end())
-			{
-				out += value.empty() ? "=0" : "=1";
-				continue;
-			}
 
 			out += '=';
 			out += value;
