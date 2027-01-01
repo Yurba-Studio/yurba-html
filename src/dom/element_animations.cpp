@@ -6,6 +6,7 @@
 #include "render_item.h"
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 namespace yurba::html
 {
@@ -13,7 +14,7 @@ namespace yurba::html
 	{
 		double transition_progress(double start, double delay, double duration, const easing_function& easing, double now)
 		{
-			if(start < 0 || duration <= 0) return 0;
+			if(std::isnan(start) || duration <= 0) return 0;
 
 			double t = (now - start - delay) / duration;
 			return easing.apply(std::max(0.0, std::min(1.0, t)));
@@ -329,13 +330,14 @@ namespace yurba::html
 					anim = std::move(*it);
 					m_animations.erase(it);
 
+					const bool paused = anim.script_paused.value_or(def.paused);
 					if(!std::isnan(anim.start))
 					{
-						if(def.paused && !anim.def.paused)
+						if(paused && !anim.def.paused)
 						{
 							anim.pause_time = now;
 						}
-						else if(!def.paused && anim.def.paused && anim.pause_time >= 0)
+						else if(!paused && anim.def.paused && anim.pause_time >= 0)
 						{
 							anim.start += now - anim.pause_time;
 							anim.pause_time = -1;
@@ -344,6 +346,7 @@ namespace yurba::html
 				}
 
 				anim.def = def;
+				anim.def.paused = anim.script_paused.value_or(def.paused);
 				anim.rule = rule;
 
 				compute_tracks(el, anim);
@@ -425,20 +428,11 @@ namespace yurba::html
 		if(!doc) return;
 
 		const auto& defs = el->css().get_transitions();
-		bool all = false;
+		// all covers no custom properties, as in Chrome
 		std::vector<string_id> names;
 		for(const auto& d : defs)
 		{
-			if(d.property == "all")
-				all = true;
-			else if(d.property.size() > 2 && d.property[0] == '-' && d.property[1] == '-')
-				names.push_back(_id(d.property));
-		}
-
-		if(all)
-		{
-			for(const auto& reg : doc->registered_properties())
-				names.push_back(reg.first);
+			if(d.property.size() > 2 && d.property[0] == '-' && d.property[1] == '-') names.push_back(_id(d.property));
 		}
 
 		std::erase_if(m_custom_transitions, [&](const custom_transition& tr) { return !std::ranges::contains(names, tr.name); });
@@ -462,7 +456,7 @@ namespace yurba::html
 				const css_transition* def = nullptr;
 				for(const auto& d : defs)
 				{
-					if(d.property == "all" || _id(d.property) == name) def = &d;
+					if(_id(d.property) == name) def = &d;
 				}
 
 				auto running = std::find_if(m_custom_transitions.begin(), m_custom_transitions.end(),
@@ -482,7 +476,7 @@ namespace yurba::html
 					// Start from the value shown now.
 					if(running != m_custom_transitions.end())
 					{
-						double t = running->start < 0 ? 0 : now - running->start - running->delay;
+						double t = std::isnan(running->start) ? 0 : now - running->start - running->delay;
 						if(t > 0 && running->duration > 0)
 						{
 							tr.from =
@@ -514,12 +508,12 @@ namespace yurba::html
 	{
 		for(auto& tr : m_transitions)
 		{
-			if(tr.start < 0) tr.start = now;
+			if(std::isnan(tr.start)) tr.start = now;
 		}
 
 		for(auto& tr : m_custom_transitions)
 		{
-			if(tr.start < 0) tr.start = now;
+			if(std::isnan(tr.start)) tr.start = now;
 		}
 
 		for(auto& anim : m_animations)
@@ -546,7 +540,7 @@ namespace yurba::html
 		{
 			if(tr.property != ap_color) continue;
 
-			const double t = tr.start < 0 ? 0 : now - tr.start - tr.delay;
+			const double t = std::isnan(tr.start) ? 0 : now - tr.start - tr.delay;
 			if(t <= 0)
 				shown = tr.from;
 			else if(t < tr.duration)
@@ -804,21 +798,21 @@ namespace yurba::html
 		// Transitions apply over animations.
 		for(auto& tr : m_custom_transitions)
 		{
-			double t = tr.start < 0 ? 0 : now - tr.start - tr.delay;
+			double t = std::isnan(tr.start) ? 0 : now - tr.start - tr.delay;
 
-			if(!tr.run_sent && tr.start >= 0)
+			if(!tr.run_sent && !std::isnan(tr.start))
 			{
 				tr.run_sent = true;
 				add_animation_event(el, "transitionrun", _s(tr.name), 0);
 			}
 
-			if(!tr.start_sent && tr.start >= 0 && t >= 0)
+			if(!tr.start_sent && !std::isnan(tr.start) && t >= 0)
 			{
 				tr.start_sent = true;
 				add_animation_event(el, "transitionstart", _s(tr.name), 0);
 			}
 
-			if(t >= tr.duration && tr.start >= 0)
+			if(t >= tr.duration && !std::isnan(tr.start))
 			{
 				tr.finished = true;
 				add_animation_event(el, "transitionend", _s(tr.name), tr.duration);
@@ -864,10 +858,57 @@ namespace yurba::html
 		return !m_overridden[prop];
 	}
 
+	namespace
+	{
+		// empty: a value of several parts
+		std::string value_text(int property, const anim_value& value)
+		{
+			auto number = [](float v)
+			{
+				return std::format("{:g}", v);
+			};
+
+			if(ap_is_length(property))
+			{
+				const css_length& length = value.length;
+				if(length.is_predefined() || length.calc()) return "";
+				return number(length.val()) + (length.units() == css_units_percentage ? "%" : "px");
+			}
+
+			if(is_one_of(property, ap_opacity, ap_flex_grow, ap_flex_shrink)) return number(value.number);
+			if(property == ap_visibility) return value.number > 0 ? "visible" : "hidden";
+			if(property < ap_color || property > ap_border_left_color) return "";
+
+			const web_color& c = value.color;
+			const std::string parts = std::format("{}, {}, {}", c.red, c.green, c.blue);
+			return c.alpha == 255 ? "rgb(" + parts + ")" : "rgba(" + parts + ", " + std::format("{:.3g}", c.alpha / 255.0) + ")";
+		}
+	} // namespace
+
+	template<class Call>
+	void element_animations::each_transition(const Call& call)
+	{
+		for(auto& tr : m_transitions)
+			call(tr, transition_property_name(tr.property));
+		for(auto& tr : m_custom_transitions)
+			call(tr, _s(tr.name));
+		for(auto& tr : m_written_transitions)
+			call(tr, _s(tr.name));
+	}
+
 	bool element_animations::apply(html_tag* el, double now, uint64_t* changed_props)
 	{
 		t_size_keywords = el->css().extra().interpolate_size == 1;
 		m_owner = el;
+
+		// a paused transition keeps its place: its start moves along
+		each_transition(
+			[&](auto& tr, const std::string&)
+			{
+				if(tr.pause_time < 0) return;
+				tr.start += now - tr.pause_time;
+				tr.pause_time = now;
+			});
 
 		size box = border_box_size(el);
 		const web_color current = shown_color(now, box);
@@ -929,21 +970,21 @@ namespace yurba::html
 		// Transitions apply over animations.
 		for(auto& tr : m_transitions)
 		{
-			double t = tr.start < 0 ? 0 : now - tr.start - tr.delay;
+			double t = std::isnan(tr.start) ? 0 : now - tr.start - tr.delay;
 
-			if(!tr.run_sent && tr.start >= 0)
+			if(!tr.run_sent && !std::isnan(tr.start))
 			{
 				tr.run_sent = true;
 				add_animation_event(el, "transitionrun", transition_property_name(tr.property), 0);
 			}
 
-			if(!tr.start_sent && tr.start >= 0 && t >= 0)
+			if(!tr.start_sent && !std::isnan(tr.start) && t >= 0)
 			{
 				tr.start_sent = true;
 				add_animation_event(el, "transitionstart", transition_property_name(tr.property), 0);
 			}
 
-			if(t >= tr.duration && tr.start >= 0)
+			if(t >= tr.duration && !std::isnan(tr.start))
 			{
 				tr.finished = true;
 				add_animation_event(el, "transitionend", transition_property_name(tr.property), tr.duration);
@@ -1014,15 +1055,33 @@ namespace yurba::html
 		}
 	}
 
-	void element_animations::script_end(const std::string& name, bool transition, bool finish, double now)
+	void element_animations::script_control(const std::string& name, bool transition, script_action action, double value, double now)
 	{
 		m_script_dirty = true;
 
 		if(transition)
 		{
-			std::erase_if(m_transitions, [&](const transition_state& tr) { return transition_property_name(tr.property) == name; });
-			std::erase_if(m_custom_transitions, [&](const custom_transition& tr) { return _s(tr.name) == name; });
-			std::erase_if(m_written_transitions, [&](const written_transition& tr) { return _s(tr.name) == name; });
+			if(action == script_action::cancel || action == script_action::finish)
+			{
+				std::erase_if(m_transitions, [&](const transition_state& tr) { return transition_property_name(tr.property) == name; });
+				std::erase_if(m_custom_transitions, [&](const custom_transition& tr) { return _s(tr.name) == name; });
+				std::erase_if(m_written_transitions, [&](const written_transition& tr) { return _s(tr.name) == name; });
+				return;
+			}
+
+			each_transition(
+				[&](auto& tr, const std::string& property)
+				{
+					if(property != name) return;
+					if(std::isnan(tr.start)) tr.start = now;
+
+					if(action == script_action::seek)
+						tr.start = now - value;
+					else if(action == script_action::pause)
+						tr.pause_time = now;
+					else
+						tr.pause_time = -1;
+				});
 			return;
 		}
 
@@ -1030,15 +1089,37 @@ namespace yurba::html
 		{
 			if(anim.script_id || anim.def.name != name) continue;
 
-			if(!finish)
+			if(action == script_action::cancel)
 			{
 				anim.cancelled = true;
 				continue;
 			}
 
-			const double active = anim.def.duration > 0 && anim.def.iterations > 0 ? anim.def.duration * anim.def.iterations : 0;
-			anim.start = now - anim.def.delay - active;
-			anim.pause_time = -1;
+			if(std::isnan(anim.start)) anim.start = now;
+
+			if(action == script_action::pause)
+			{
+				if(anim.pause_time < 0) anim.pause_time = now;
+				anim.script_paused = anim.def.paused = true;
+			}
+			else if(action == script_action::play)
+			{
+				if(anim.pause_time >= 0) anim.start += now - anim.pause_time;
+				anim.pause_time = -1;
+				anim.script_paused = anim.def.paused = false;
+				anim.cancelled = false;
+			}
+			else if(action == script_action::seek)
+			{
+				anim.start = now - value;
+				if(anim.pause_time >= 0) anim.pause_time = now;
+			}
+			else
+			{
+				const double active = anim.def.duration > 0 && anim.def.iterations > 0 ? anim.def.duration * anim.def.iterations : 0;
+				anim.start = now - anim.def.delay - active;
+				anim.pause_time = -1;
+			}
 		}
 	}
 
@@ -1078,7 +1159,7 @@ namespace yurba::html
 
 			info i;
 			i.name = anim.def.name;
-			i.start = anim.start;
+			i.start = anim.pause_time >= 0 ? anim.start + now - anim.pause_time : anim.start;
 			i.duration = anim.def.duration;
 			i.delay = anim.def.delay;
 			i.iterations = anim.def.iterations;
@@ -1092,12 +1173,14 @@ namespace yurba::html
 			out.push_back(i);
 		}
 
+		const size_t first = out.size();
 		for(const auto& tr : m_transitions)
 		{
 			info i;
 			i.transition = true;
 			i.name = transition_property_name(tr.property);
-			i.start = tr.start < 0 ? NAN : tr.start;
+			i.start = tr.pause_time >= 0 ? tr.start + now - tr.pause_time : std::isnan(tr.start) ? NAN : tr.start;
+			i.paused = tr.pause_time >= 0;
 			i.duration = tr.duration;
 			i.delay = tr.delay;
 			i.finished = tr.finished;
@@ -1105,14 +1188,15 @@ namespace yurba::html
 			out.push_back(i);
 		}
 
-		auto add_named = [&out](const auto& list)
+		auto add_named = [&](const auto& list)
 		{
 			for(const auto& tr : list)
 			{
 				info i;
 				i.transition = true;
 				i.name = _s(tr.name);
-				i.start = tr.start < 0 ? NAN : tr.start;
+				i.start = tr.pause_time >= 0 ? tr.start + now - tr.pause_time : std::isnan(tr.start) ? NAN : tr.start;
+				i.paused = tr.pause_time >= 0;
 				i.duration = tr.duration;
 				i.delay = tr.delay;
 				i.finished = tr.finished;
@@ -1122,6 +1206,47 @@ namespace yurba::html
 		};
 		add_named(m_custom_transitions);
 		add_named(m_written_transitions);
+
+		// those that started together by name
+		std::sort(out.begin() + first, out.end(),
+		          [now](const info& a, const info& b)
+		          {
+					  const double a_start = std::isnan(a.start) ? now : a.start;
+					  const double b_start = std::isnan(b.start) ? now : b.start;
+					  return a_start != b_start ? a_start < b_start : a.name < b.name;
+				  });
+	}
+
+	bool element_animations::transition_ends(const std::string& name, std::string& from, std::string& to) const
+	{
+		for(const auto& tr : m_transitions)
+		{
+			if(transition_property_name(tr.property) != name) continue;
+
+			from = value_text(tr.property, tr.from);
+			to = value_text(tr.property, tr.to);
+			return !from.empty() && !to.empty();
+		}
+
+		for(const auto& tr : m_custom_transitions)
+		{
+			if(_s(tr.name) != name) continue;
+
+			from = tokens_text(typed_to_tokens(tr.from));
+			to = tokens_text(typed_to_tokens(tr.to));
+			return true;
+		}
+
+		for(const auto& tr : m_written_transitions)
+		{
+			if(_s(tr.name) != name) continue;
+
+			from = tr.from;
+			to = tr.to;
+			return true;
+		}
+
+		return false;
 	}
 
 	void element_animations_deleter::operator()(element_animations* p) const

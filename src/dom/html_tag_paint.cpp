@@ -3,10 +3,12 @@
 #include <functional>
 
 #include "document.h"
+#include "el_before_after.h"
 #include "document_container.h"
 #include "el_control.h"
 #include "element_animations.h"
 #include "html_tag.h"
+#include "html_tag_internal.h"
 #include "iterators.h"
 #include "line_box.h"
 #include "num_cvt.h"
@@ -625,8 +627,7 @@ namespace yurba::html
 
 		draw_background(hdc, x, y, clip, ri);
 
-		if(css().get_display() == display_list_item &&
-		   (css().get_list_style_type() != list_style_type_none || css().get_list_style_image() != ""))
+		if(css().get_display() == display_list_item)
 		{
 			if(css().get_overflow() > overflow_visible)
 			{
@@ -771,112 +772,178 @@ namespace yurba::html
 		return &css().get_bg();
 	}
 
+	namespace
+	{
+		bool is_symbol_marker(int type)
+		{
+			return is_one_of(type, list_style_type_disc, list_style_type_circle, list_style_type_square);
+		}
+
+		bool is_disclosure_marker(int type)
+		{
+			return is_one_of(type, list_style_type_disclosure_open, list_style_type_disclosure_closed);
+		}
+
+		// whole pixels, as Chrome computes them
+		int rounded_ascent(const css_properties& css)
+		{
+			return (int) std::lround((float) css.get_font_metrics().ascent);
+		}
+
+		pixel_t symbol_size(const css_properties& css)
+		{
+			return pixel_t((rounded_ascent(css) * 2 / 3 + 1) / 2);
+		}
+
+		pixel_t disclosure_size(const css_properties& css)
+		{
+			return pixel_t((float) css.get_font_size() * 0.66f);
+		}
+
+		constexpr int k_marker_gap = 7;
+		constexpr int k_disclosure_gap = 8;
+	} // namespace
+
+	size html::html_tag::list_image_size() const
+	{
+		size ret;
+		if(!css().get_list_style_image().empty())
+			get_document()->container()->get_image_size(css().get_list_style_image().c_str(), css().get_list_style_image_baseurl().c_str(),
+			                                            ret);
+		return ret;
+	}
+
+	html_tag::marker_look html::html_tag::list_marker_look()
+	{
+		marker_look look;
+		look.shown = css().get_list_style_type() != list_style_type_none || !css().get_list_style_image().empty();
+
+		look.own = pseudo_style(marker_name(), true);
+		if(!look.own) return look;
+
+		const auto& content = look.own->get_declared_property(_content_);
+		if(!content.is<std::string>() || content.get<std::string>() == "normal") return look;
+
+		look.shown = content.get<std::string>() != "none";
+		if(!look.shown) return look;
+
+		static const string_id list_item = _id("list-item");
+		if(auto* made = dynamic_cast<el_before_after_base*>(look.own.get())) made->fill_counters({{list_item, 0, list_index()}});
+
+		look.text.emplace();
+		look.own->get_text(*look.text);
+		return look;
+	}
+
+	std::string html::html_tag::list_marker_with_suffix(const marker_look& look)
+	{
+		if(look.text) return *look.text;
+
+		std::string text = get_list_marker_text(list_index());
+		if(!text.empty()) text += counter_suffix(css().get_list_style_type());
+		return text;
+	}
+
+	pixel_t html::html_tag::inside_marker_width()
+	{
+		const marker_look look = list_marker_look();
+		if(!look.shown) return 0_px;
+
+		const css_properties& style = look.own ? look.own->css() : css();
+		if(!look.text)
+		{
+			const size image = list_image_size();
+			if(image.width != 0_px && image.height != 0_px) return image.width + pixel_t(k_marker_gap);
+
+			const int type = css().get_list_style_type();
+			if(type == list_style_type_none) return 0_px;
+			if(is_symbol_marker(type)) return symbol_size(style) + style.get_font_size() + 1_px;
+			if(is_disclosure_marker(type)) return disclosure_size(style) + style.get_font_size() * 0.4_px;
+		}
+
+		const std::string text = list_marker_with_suffix(look);
+		return text.empty() || !style.get_font() ? 0_px : get_document()->container()->text_width(text.c_str(), style.get_font());
+	}
+
 	void html::html_tag::draw_list_marker(uint_ptr hdc, const position& pos, const std::shared_ptr<render_item>& ri)
 	{
-		list_marker lm;
+		const marker_look look = list_marker_look();
+		if(!look.shown) return;
 
-		size img_size;
-		if(css().get_list_style_image() != "")
+		const css_properties& style = look.own ? look.own->css() : css();
+		const int type = css().get_list_style_type();
+		const bool inside = css().get_list_style_position() == list_style_position_inside;
+		const auto& metrics = style.get_font_metrics();
+
+		const pixel_t baseline = ri->children().empty()
+		                             ? pos.y + (css().line_height().computed_value - metrics.height) / 2_px + metrics.ascent
+		                             : pos.y + ri->get_first_baseline() - ri->content_offset_top();
+
+		list_marker lm;
+		lm.baseurl = nullptr;
+		lm.color = style.get_color();
+		lm.marker_type = (list_style_type) type;
+		lm.font = style.get_font();
+		lm.index = -1;
+		lm.rtl = css().get_direction() == direction_rtl;
+
+		// how far the marker's box starts before the content
+		pixel_t before = 0_px;
+		std::string text;
+
+		if(const size image = look.text ? size() : list_image_size(); image.width != 0_px && image.height != 0_px)
 		{
 			lm.image = css().get_list_style_image();
 			lm.baseurl = css().get_list_style_image_baseurl().c_str();
-			get_document()->container()->get_image_size(lm.image.c_str(), lm.baseurl, img_size);
+			lm.pos.width = image.width;
+			lm.pos.height = image.height;
+			lm.pos.y = baseline - image.height;
+			before = image.width + pixel_t(k_marker_gap);
+		}
+		else if(!look.text && is_symbol_marker(type))
+		{
+			const int ascent = rounded_ascent(style);
+			const int offset = ascent * 2 / 3;
+			lm.pos.width = lm.pos.height = symbol_size(style);
+			lm.pos.y = baseline - metrics.ascent + pixel_t(3 * (ascent - offset) / 2);
+			before = pixel_t(offset + k_marker_gap);
+		}
+		else if(!look.text && is_disclosure_marker(type))
+		{
+			lm.pos.width = lm.pos.height = disclosure_size(style);
+			lm.pos.y = baseline - lm.pos.height;
+			before = lm.pos.width + pixel_t(k_disclosure_gap);
 		}
 		else
 		{
-			lm.baseurl = nullptr;
-		}
+			text = list_marker_with_suffix(look);
+			if(text.empty() || !lm.font) return;
 
-		pixel_t ln_height = css().line_height().computed_value;
-		pixel_t sz_font = css().get_font_size();
+			lm.pos.width = before = get_document()->container()->text_width(text.c_str(), lm.font);
+			lm.pos.height = metrics.height;
+			lm.pos.y = baseline - metrics.ascent;
 
-		lm.pos.x = pos.x;
-		lm.pos.width = sz_font / 3_px;
-		lm.color = css().get_color();
-		lm.marker_type = css().get_list_style_type();
-		lm.font = css().get_font();
-
-		if(css().get_list_style_type() >= list_style_type_armenian)
-		{
-			auto li_baseline = pos.y + ri->get_first_baseline() - ri->content_offset_top();
-			lm.pos.y = li_baseline - css().get_font_metrics().ascent;
-			lm.pos.height = css().get_font_metrics().height;
-
-			lm.index = list_index();
-		}
-		else
-		{
-			lm.pos.height = sz_font / 3_px;
-			lm.pos.y = pos.y + ln_height / 2_px - lm.pos.height / 2_px;
-			lm.index = -1;
-		}
-
-		if(img_size.width != 0_px && img_size.height != 0_px)
-		{
-			if(lm.pos.y + img_size.height > pos.y + pos.height)
+			// the suffix is on the other side
+			if(lm.rtl && !look.text)
 			{
-				lm.pos.y = pos.y + pos.height - img_size.height;
-			}
-
-			if(img_size.width > lm.pos.width)
-			{
-				lm.pos.x -= img_size.width - lm.pos.width;
-			}
-
-			lm.pos.width = img_size.width;
-			lm.pos.height = img_size.height;
-		}
-
-		if(css().get_list_style_position() == list_style_position_outside)
-		{
-			if(css().get_list_style_type() >= list_style_type_armenian)
-			{
-				if(lm.font)
-				{
-					auto tw_space = get_document()->container()->text_width(" ", lm.font);
-					lm.pos.x = pos.x - tw_space * 2_px;
-					lm.pos.width = tw_space;
-				}
-				else
-				{
-					lm.pos.width = 0;
-				}
-			}
-			else
-			{
-				lm.pos.x -= sz_font;
+				const size_t end = text.find_last_not_of(". ") + 1;
+				std::string suffix = text.substr(end);
+				std::ranges::reverse(suffix);
+				text = suffix + text.substr(0, end);
 			}
 		}
 
-		const bool rtl = css().get_direction() == direction_rtl;
-		if(rtl) lm.pos.x = pos.x * 2_px + pos.width - lm.pos.right();
+		lm.pos.x = inside ? pos.x : pos.x - before;
+		if(lm.rtl) lm.pos.x = pos.x * 2_px + pos.width - lm.pos.right();
 
-		if(css().get_list_style_type() >= list_style_type_armenian)
-		{
-			auto marker_text = get_list_marker_text(lm.index);
-			if(marker_text.empty())
-			{
-				get_document()->container()->draw_list_marker(hdc, lm);
-			}
-			else
-			{
-				if(lm.font)
-				{
-					marker_text += counter_suffix(lm.marker_type);
-					auto tw = get_document()->container()->text_width(marker_text.c_str(), lm.font);
-					auto text_pos = lm.pos;
-					text_pos.move_to(rtl ? text_pos.x : text_pos.right() - tw, text_pos.y);
-					text_pos.width = tw;
-					text_pos.round();
-
-					get_document()->container()->draw_text(hdc, marker_text.c_str(), lm.font, lm.color, text_pos);
-				}
-			}
-		}
-		else
+		if(text.empty())
 		{
 			get_document()->container()->draw_list_marker(hdc, lm);
+			return;
 		}
+
+		lm.pos.round();
+		get_document()->container()->draw_text(hdc, text.c_str(), lm.font, lm.color, lm.pos);
 	}
 
 	std::string html::html_tag::get_list_marker_text(int index)
@@ -1017,7 +1084,7 @@ namespace yurba::html
 		case list_style_type_string:
 			return "";
 		default:
-			return ".";
+			return ". ";
 		}
 	}
 

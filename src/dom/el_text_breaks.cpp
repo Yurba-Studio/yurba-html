@@ -4,6 +4,7 @@
 #include "render_item.h"
 #include "document_container.h"
 #include "render_inline.h"
+#include "line_box_internal.h"
 #include "utf8_strings.h"
 #include "line_break.h"
 #include <algorithm>
@@ -255,7 +256,8 @@ namespace yurba::html
 			ri->parent(parent_ri);
 		}
 
-		const std::vector<uint8_t>* table = breaks_only_by_table() ? &line_breaks() : nullptr;
+		const bool directions = goes_right_to_left();
+		const std::vector<uint8_t>* table = !directions && breaks_only_by_table() ? &line_breaks() : nullptr;
 
 		// most words have no break inside; one that starts the text with a hyphen may
 		auto whole = [&](size_t b, size_t e)
@@ -359,10 +361,64 @@ namespace yurba::html
 	{
 		enum break_point
 		{
-			k_break = 0,  // a break opportunity
-			k_hyphen = 1, // hyphenation point, hyphen at the end of the line
-			k_glue = 2,   // only if the word doesn't fit in a line
+			k_break = 0,     // a break opportunity
+			k_hyphen = 1,    // hyphenation point, hyphen at the end of the line
+			k_glue = 2,      // only if the word doesn't fit in a line
+			k_direction = 3, // none: the direction changes
 		};
+	} // namespace
+
+	// the paired ones of UAX #9
+	bool is_bracket(char32_t c)
+	{
+		return is_one_of(c, U'(', U')', U'[', U']', U'{', U'}');
+	}
+
+	namespace
+	{
+		// Where the punctuation at a word's edges and between its directions begins and ends: it may go the other way
+		// than the letters (UAX #9 N1, N2).
+		template<class F>
+		void direction_changes(const std::vector<code_point>& cps, const std::map<size_t, int>& points, F found)
+		{
+			std::vector<bidi_class> cls(cps.size());
+			for(size_t i = 0; i < cps.size(); i++)
+				cls[i] = i > 0 && extends(cps[i].c) ? cls[i - 1] : bidi_class_of(cps[i].c);
+
+			// W4 to W7, roughly: signs beside digits go with them, digits after a left-to-right letter with it
+			bidi_class strong = bc_n;
+			for(size_t i = 0; i < cps.size(); i++)
+			{
+				const bool after = i > 0 && bidi_class_of(cps[i - 1].c) == bc_en;
+				const bool before = i + 1 < cps.size() && cls[i + 1] == bc_en;
+				if(is_one_of(cps[i].c, U'.', U',', U':', U'/', U'-', U'+') && after && before) cls[i] = cls[i - 1];
+				if(is_one_of(cps[i].c, U'%', U'#', U'$', U'\u20AC', U'\u00A3', U'\u20AA') && (after || before))
+					cls[i] = after ? cls[i - 1] : bc_en;
+
+				if(cls[i] == bc_en && strong == bc_l) cls[i] = bc_l;
+				if(is_one_of(cls[i], bc_l, bc_r)) strong = cls[i];
+			}
+
+			// punctuation between letters of one direction stays with them, if the line can't break there
+			for(size_t i = 0; i < cps.size();)
+			{
+				size_t j = i;
+				while(j < cps.size() && cls[j] == cls[i])
+					j++;
+
+				const bool between = cls[i] == bc_n && i > 0 && j < cps.size() && cls[i - 1] == cls[j] && cls[j] != bc_en;
+				if(between && points.lower_bound(cps[i].pos) == points.upper_bound(cps[j].pos))
+					std::fill(cls.begin() + i, cls.begin() + j, cls[j]);
+
+				i = j;
+			}
+
+			for(size_t i = 1; i < cps.size(); i++)
+			{
+				const bool bracket = cls[i] == bc_n && (is_bracket(cps[i].c) || is_bracket(cps[i - 1].c));
+				if(cls[i] != cls[i - 1] || bracket) found(cps[i].pos);
+			}
+		}
 	} // namespace
 
 	// points: byte offset of the break -> break_point, the strongest wins. Returns whether the word ends in a soft hyphen that shows.
@@ -383,6 +439,12 @@ namespace yurba::html
 		std::vector<code_point> cps = decode_utf8(text.substr(begin, end - begin));
 		for(auto& cp : cps)
 			cp.pos += begin;
+
+		if(is_one_of(pcss.get_white_space(), white_space_nowrap, white_space_pre))
+		{
+			if(goes_right_to_left()) direction_changes(cps, points, [&](size_t at) { add(at, k_direction); });
+			return false;
+		}
 
 		int hyphens = pcss.get_hyphens();
 		bool has_shy = false;
@@ -432,8 +494,16 @@ namespace yurba::html
 			}
 		}
 
+		if(goes_right_to_left()) direction_changes(cps, points, [&](size_t at) { add(at, k_direction); });
+
 		// a soft hyphen that ends the text shows its hyphen when it ends the block's last line, as in Chrome
 		return hyphens != hyphens_none && !cps.empty() && cps.back().c == 0xAD;
+	}
+
+	bool el_text::goes_right_to_left() const
+	{
+		const element* par = parent_ptr();
+		return has_rtl() || (par && par->css().get_direction() == direction_rtl);
 	}
 
 	// no hyphenation: line_breaks() has every opportunity inside the words
@@ -458,7 +528,7 @@ namespace yurba::html
 
 		const auto& pcss = par->css();
 		white_space ws = pcss.get_white_space();
-		if(ws == white_space_nowrap || ws == white_space_pre)
+		if((ws == white_space_nowrap || ws == white_space_pre) && !goes_right_to_left())
 		{
 			parent_ri->add_child(ri);
 			return;
@@ -509,7 +579,9 @@ namespace yurba::html
 		for(const auto& p : points)
 		{
 			emit(p.first, p.second == k_hyphen ? render_text::frag_hyphen : render_text::frag_none);
-			next_glue = p.second == k_glue ? render_text::frag_glue : render_text::frag_none;
+			next_glue = p.second == k_glue        ? render_text::frag_glue
+			            : p.second == k_direction ? render_text::frag_glue | render_text::frag_direction
+			                                      : render_text::frag_none;
 		}
 
 		emit(end, trailing_shy ? render_text::frag_hyphen : render_text::frag_none);

@@ -6,6 +6,7 @@
 #include "html.h"
 #include "document.h"
 #include "unicode_tables.h"
+#include "el_before_after.h"
 #include "el_text.h"
 #include "el_break.h"
 #include "element_animations.h"
@@ -20,38 +21,76 @@
 
 namespace yurba::html
 {
-	bool html::html_tag::selection_style(web_color& background, web_color& text)
+	namespace
+	{
+		bool first_line_property(string_id id)
+		{
+			const std::string& n = _s(id);
+			auto starts = [&](const char* p)
+			{
+				return n.compare(0, strlen(p), p) == 0;
+			};
+
+			return starts("font") || starts("color") || starts("background") || starts("text-decoration") || starts("text-shadow") ||
+			       starts("text-transform") || starts("text-emphasis") || starts("letter-spacing") || starts("word-spacing") ||
+			       starts("line-height") || starts("-webkit-text-") || starts("--") || starts("text-autospace") || starts("text-spacing");
+		}
+	} // namespace
+
+	std::shared_ptr<html_tag> html_tag::pseudo_style(string_id name, bool with_rules)
 	{
 		auto doc = get_document();
-		if(!doc) return false;
-
-		const auto& rules = doc->selection_selectors();
-		if(rules.empty()) return false;
+		if(!doc) return nullptr;
 
 		style st;
 		bool any = false;
-		for(const auto& sel : rules)
+		auto take = [&](const style& rule)
 		{
-			if(!sel->is_media_valid()) continue;
-
-			const bool saved = t_matching_selection;
-			t_matching_selection = true;
-			int r = select(*sel, true);
-			t_matching_selection = saved;
-
-			if(r == select_no_match) continue;
-
-			st.combine(*sel->rule_style());
+			st.combine(rule);
 			any = true;
+		};
+
+		if(name == first_letter_name() || name == first_line_name())
+		{
+			for(const auto& rule : name == first_line_name() ? rare().m_first_line_rules : rare().m_first_letter_rules)
+				take(*rule);
+
+			if(name == first_line_name()) st.erase_properties([](string_id id) { return !first_line_property(id); });
+		}
+		else
+		{
+			for(const auto& sel : doc->pseudo_element_selectors(name))
+			{
+				if(!sel->is_media_valid()) continue;
+
+				const string_id saved = std::exchange(t_matching_pseudo, name);
+				const int r = select(*sel, true);
+				t_matching_pseudo = saved;
+
+				if(r != select_no_match) take(*sel->rule_style());
+			}
 		}
 
-		if(!any) return false;
+		if(!any && with_rules) return nullptr;
 
-		// a box of the rules' style under this element: color inherits, background-color doesn't
-		auto el = std::make_shared<html_tag>(doc);
+		auto el = name == marker_name() ? std::make_shared<el_before>(doc) : std::make_shared<html_tag>(doc);
 		el->parent(shared_from_this());
+		if(name != _backdrop_)
+		{
+			style display;
+			display.add("display: inline");
+			el->add_style(display);
+		}
+
 		el->add_style(st);
 		el->compute_styles(false);
+		return el;
+	}
+
+	bool html_tag::selection_style(web_color& background, web_color& text)
+	{
+		const auto el = pseudo_style(selection_name(), true);
+		if(!el) return false;
 
 		background = el->css().get_bg().m_color;
 		text = el->css().get_color();
@@ -550,19 +589,6 @@ namespace yurba::html
 	// The line end is only known after layout, so it's laid out again if the end moved.
 	namespace
 	{
-		bool first_line_property(string_id id)
-		{
-			const std::string& n = _s(id);
-			auto starts = [&](const char* p)
-			{
-				return n.compare(0, strlen(p), p) == 0;
-			};
-
-			return starts("font") || starts("color") || starts("background") || starts("text-decoration") || starts("text-shadow") ||
-			       starts("text-transform") || starts("text-emphasis") || starts("letter-spacing") || starts("word-spacing") ||
-			       starts("line-height") || starts("-webkit-text-") || starts("--") || starts("text-autospace") || starts("text-spacing");
-		}
-
 		bool block_container(const css_properties& c)
 		{
 			return is_one_of(c.get_display(), display_block, display_inline_block, display_list_item, display_table_cell,

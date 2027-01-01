@@ -33,7 +33,7 @@ namespace yurba::html
 		{
 			auto* t = ri ? ri->as_text() : nullptr;
 			if(!t || !t->has_piece() || t->line_pieces() || t->m_overflow_split || t->m_frag_flags != 0 || !t->glue_next().empty() ||
-			   t->m_clamp_hidden || t->m_clamp_ellipsis)
+			   t->m_clamp_hidden || t->m_clamp_ellipsis || t->m_mirrored || t->m_rtl)
 			{
 				return nullptr;
 			}

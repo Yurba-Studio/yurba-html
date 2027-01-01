@@ -3,6 +3,7 @@
 #include "html.h"
 #include "document.h"
 #include "el_control.h"
+#include "el_text.h"
 #include "element_animations.h"
 #include "html_tag.h"
 #include "render_item.h"
@@ -23,45 +24,94 @@ namespace yurba::html
 		t_query_scope = m_saved;
 	}
 
-	// the direction the nearest dir attribute gives; dir="auto" takes it from the first letter inside
-	static bool dir_is_rtl(const element* of)
+	namespace
 	{
-		bool rtl = false;
-		for(const element* el = of; el; el = el->parent().get())
+		enum class dir_state
 		{
-			const char* dir = el->get_attr("dir");
-			if(!dir) continue;
+			none,
+			ltr,
+			rtl,
+			automatic,
+		};
+
+		dir_state dir_attr(const element& el)
+		{
+			const char* dir = el.get_attr("dir");
+			if(!dir) return dir_state::none;
 
 			const std::string value = lowcase(std::string(dir));
-			if(value == "auto")
-			{
-				std::string text;
-				el->get_text(text);
-
-				for(size_t i = 0; i + 1 < text.size(); i++)
-				{
-					const unsigned char c = (unsigned char) text[i];
-					if(isalpha(c)) break;
-
-					// Hebrew and Arabic: U+0590 to U+07FF, the lead bytes D6 to DF
-					if(c >= 0xD6 && c <= 0xDF)
-					{
-						rtl = true;
-						break;
-					}
-
-					if(c >= 0xC2) break;
-				}
-			}
-			else if(value == "rtl")
-				rtl = true;
-			else if(value != "ltr")
-				continue;
-
-			break;
+			return value == "auto"  ? dir_state::automatic
+			       : value == "rtl" ? dir_state::rtl
+			       : value == "ltr" ? dir_state::ltr
+			                        : dir_state::none;
 		}
 
-		return rtl;
+		dir_state dir_of(const element& el)
+		{
+			const dir_state dir = dir_attr(el);
+			if(dir != dir_state::none) return dir;
+			if(el.tag() == _bdi_) return dir_state::automatic;
+
+			const char* type = el.tag() == _input_ ? el.get_attr("type") : nullptr;
+			return type && lowcase(std::string(type)) == "tel" ? dir_state::ltr : dir_state::none;
+		}
+
+		text_direction direction_inside(const element& el)
+		{
+			for(const auto& child : el.children())
+			{
+				if(child->is_comment()) continue;
+
+				text_direction found = text_direction::none;
+				if(child->is_text())
+				{
+					if(const auto* text = dynamic_cast<const el_text*>(child.get())) found = direction_of(text->text());
+				}
+				else if(!is_one_of(child->tag(), _bdi_, _script_, _style_, _textarea_, _input_, __tag_before_, __tag_after_) &&
+				        dir_attr(*child) == dir_state::none)
+				{
+					found = direction_inside(*child);
+				}
+
+				if(found != text_direction::none) return found;
+			}
+
+			return text_direction::none;
+		}
+	} // namespace
+
+	bool html_tag::has_auto_dir() const
+	{
+		return dir_of(*this) == dir_state::automatic;
+	}
+
+	bool html_tag::auto_dir_is_rtl() const
+	{
+		if(const auto* field = dynamic_cast<const el_control*>(this); field && is_one_of(tag(), _input_, _textarea_))
+		{
+			return !field->is_checkable() && direction_of(field->value()) == text_direction::rtl;
+		}
+
+		return direction_inside(*this) == text_direction::rtl;
+	}
+
+	static bool dir_is_rtl(const element* of)
+	{
+		for(const element* el = of; el; el = el->parent_ptr())
+		{
+			const dir_state dir = dir_of(*el);
+			if(dir == dir_state::none) continue;
+			if(dir != dir_state::automatic) return dir == dir_state::rtl;
+
+			const html_tag* tag = el->as_html_tag();
+			if(!tag) return false;
+
+			const bool rtl = tag->auto_dir_is_rtl();
+			if(auto doc = el->get_document()) doc->note_auto_dir(*tag, rtl);
+			return rtl;
+		}
+
+		return false;
 	}
 
 	// :first-child, :nth-of-type() and the others that look at the element's place among its siblings

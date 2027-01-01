@@ -175,6 +175,7 @@ namespace yurba::html
 						part.text = all.substr(b, std::min(e, all.size()) - b);
 						part.pos = fri->get_placement();
 						part.space = fri->is_space();
+						part.rtl = t->m_rtl;
 						part.xform = xform;
 						part.transformed = transformed;
 
@@ -197,6 +198,7 @@ namespace yurba::html
 				}
 
 				run.space = el->is_space();
+				run.rtl = first && first->m_rtl;
 				run.pos = ri->get_placement();
 				run.xform = xform;
 				run.transformed = transformed;
@@ -236,6 +238,12 @@ namespace yurba::html
 			if(bytes == 0) return 0;
 			if(bytes >= run.text.size()) return run.pos.width;
 			return container->text_width(run.text.substr(0, bytes).c_str(), run.font);
+		}
+
+		pixel_t x_of(document_container* container, const text_run& run, size_t bytes)
+		{
+			const pixel_t width = width_of(container, run, bytes);
+			return run.rtl ? run.pos.width - width : width;
 		}
 
 		size_t locate(const std::vector<text_run>& runs, size_t first, size_t offset)
@@ -432,6 +440,21 @@ namespace yurba::html
 
 			const element* last_el = nullptr;
 			size_t first = 0; // the text's first rect
+			bool rtl = false;
+
+			// those of a line from left to right
+			auto sort_lines = [&]
+			{
+				for(size_t i = first; i < rects.size();)
+				{
+					size_t j = i + 1;
+					while(j < rects.size() && same_line(rects[i], rects[j]))
+						j++;
+
+					std::sort(rects.begin() + i, rects.begin() + j, [](const position& a, const position& b) { return a.x < b.x; });
+					i = j;
+				}
+			};
 
 			for(size_t i = from; i <= to; i++)
 			{
@@ -440,14 +463,19 @@ namespace yurba::html
 
 				const size_t a = i == from ? from_off : 0;
 				const size_t b = i == to ? to_off : run.text.size();
-				const pixel_t x1 = width_of(container, run, a);
-				const pixel_t x2 = std::max(x1, width_of(container, run, b));
+				const auto [x1, x2] = std::minmax({x_of(container, run, a), x_of(container, run, b)});
 				const position rc = run_box(run, position(run.pos.x + x1, run.pos.y, x2 - x1, run.pos.height));
 
-				if(last_el != run.el.get()) first = rects.size();
+				if(last_el != run.el.get())
+				{
+					sort_lines();
+					first = rects.size();
+				}
 				last_el = run.el.get();
 
-				if(rects.size() == first)
+				const bool turned = run.rtl != rtl;
+				rtl = run.rtl;
+				if(rects.size() == first || (turned && rc.width > 0_px && rects.back().width > 0_px))
 				{
 					add(run, rc);
 					continue;
@@ -478,6 +506,8 @@ namespace yurba::html
 					add(run, rc);
 				}
 			}
+
+			sort_lines();
 		}
 
 		void vertical_highlight_rects(document_container* container, const std::vector<text_run>& runs, const run_map& index,
@@ -524,8 +554,7 @@ namespace yurba::html
 				// no highlight for a lone space at a line end
 				if(run.space && (rects.empty() || !same_line(rects.back(), run_box(run)))) continue;
 
-				pixel_t x1 = width_of(container, run, a);
-				pixel_t x2 = width_of(container, run, b);
+				const auto [x1, x2] = std::minmax({x_of(container, run, a), x_of(container, run, b)});
 				position rc = run_box(run, position(run.pos.x + x1, run.pos.y, x2 - x1, run.pos.height));
 
 				// one text has a rect per line, as Chrome's text box: text-align: justify puts gaps between its words
@@ -564,11 +593,11 @@ namespace yurba::html
 			if(local >= run.text.size() && i + 1 < runs.size() && runs[i + 1].el == el && offset >= runs[i + 1].base)
 			{
 				const text_run& next = runs[i + 1];
-				rc = run_box(next, position(next.pos.x, next.pos.y, 1, next.pos.height));
+				rc = run_box(next, position(next.pos.x + x_of(container, next, 0), next.pos.y, 1, next.pos.height));
 				return true;
 			}
 
-			pixel_t x = run.pos.x + width_of(container, run, std::min(local, run.text.size()));
+			pixel_t x = run.pos.x + x_of(container, run, std::min(local, run.text.size()));
 			rc = run_box(run, position(x, run.pos.y, 1, run.pos.height));
 			return true;
 		}

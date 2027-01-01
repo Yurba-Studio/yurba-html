@@ -893,15 +893,10 @@ namespace yurba::html
 
 		case LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION:
 		{
-			// processing instructions become comments, as in the HTML parser
 			auto* pi = lxb_dom_interface_processing_instruction(node);
-			element::ptr ret = make_element<el_comment>(shared_from_this());
-			std::string data = "?" + std::string(reinterpret_cast<const char*>(pi->target.data), pi->target.length);
-
-			std::string text = lxb::text(node);
-			if(!text.empty()) data += " " + text;
-
-			ret->set_data((data + "?").c_str());
+			auto ret = make_element<el_comment>(shared_from_this());
+			ret->set_target({reinterpret_cast<const char*>(pi->target.data), pi->target.length});
+			ret->set_data(lxb::text(node).c_str());
 			elements.push_back(ret);
 		}
 		break;

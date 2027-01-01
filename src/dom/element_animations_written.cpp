@@ -795,7 +795,7 @@ namespace yurba::html
 			// Start from the value shown now.
 			if(running != m_written_transitions.end())
 			{
-				double t = running->start < 0 ? 0 : now - running->start - running->delay;
+				double t = std::isnan(running->start) ? 0 : now - running->start - running->delay;
 				double p = running->duration > 0 ? std::max(0.0, std::min(1.0, t / running->duration)) : 1;
 				from = mix_written(n, running->from, running->to, running->easing.apply(p), doc ? doc->container() : nullptr);
 			}
@@ -913,21 +913,21 @@ namespace yurba::html
 	{
 		for(auto& tr : m_written_transitions)
 		{
-			double t = tr.start < 0 ? 0 : now - tr.start - tr.delay;
+			double t = std::isnan(tr.start) ? 0 : now - tr.start - tr.delay;
 
-			if(!tr.run_sent && tr.start >= 0)
+			if(!tr.run_sent && !std::isnan(tr.start))
 			{
 				tr.run_sent = true;
 				add_animation_event(el, "transitionrun", _s(tr.name), 0);
 			}
 
-			if(!tr.start_sent && tr.start >= 0 && t >= 0)
+			if(!tr.start_sent && !std::isnan(tr.start) && t >= 0)
 			{
 				tr.start_sent = true;
 				add_animation_event(el, "transitionstart", _s(tr.name), 0);
 			}
 
-			if(t >= tr.duration && tr.start >= 0)
+			if(t >= tr.duration && !std::isnan(tr.start))
 			{
 				tr.finished = true;
 				add_animation_event(el, "transitionend", _s(tr.name), tr.duration);

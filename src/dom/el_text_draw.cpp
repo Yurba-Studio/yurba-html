@@ -5,6 +5,7 @@
 #include "document_container.h"
 #include "css_filter.h"
 #include "render_inline.h"
+#include "line_box_internal.h"
 #include "render_inline_context.h"
 #include "el_control.h"
 #include <algorithm>
@@ -16,6 +17,7 @@ namespace yurba::html
 	// the lines drawn before the glyphs, and after them
 	static constexpr int under_text = text_decoration_line_underline | text_decoration_line_overline;
 	static constexpr int over_text = text_decoration_line_line_through;
+	static constexpr const char* k_ellipsis = "\xE2\x80\xA6"; // U+2026
 
 	// Draws a text item with the page selection and the find marks on it. The selection is painted as Chrome does: its
 	// background the height of the line under the selected text, that text in the selection colour, and a space's width more
@@ -28,13 +30,12 @@ namespace yurba::html
 					const std::string& text;
 					const position& pos;     // drawing coordinates
 					const position& doc_pos; // the same box in document coordinates
-					const position& ellipsis_pos;
-					size_t begin; // its bytes of the node's text
+					size_t begin;            // its bytes of the node's text
 					size_t end;
 					bool white;
 					bool shown;
-					bool last; // nothing of this item follows it on the line
-					const std::shared_ptr<render_item>& placed;
+					bool last;     // nothing of this item follows it on the line
+					bool ellipsis; // goes after it
 					text_span span;
 			};
 
@@ -65,6 +66,7 @@ namespace yurba::html
 			document* doc;
 			document_container* container;
 			const position* clip;
+			const line_ellipsis& ellipsis;
 
 			web_color color;
 			bool invisible = false;
@@ -81,6 +83,7 @@ namespace yurba::html
 			// false if nothing is drawn
 			bool find_color();
 			void find_selection();
+			bool right_to_left() const;
 			pixel_t x_at(const unit& u, size_t off) const;
 			std::vector<mark> find_unit_marks(const unit& u) const;
 			void draw_mark(const unit& u, const mark& m);
@@ -158,12 +161,23 @@ namespace yurba::html
 		finds = doc->text_mask_mode() || el_parent->css().vertical_direction() != 0 ? nullptr : doc->find_marks(&self);
 	}
 
+	bool el_text::marked_text::right_to_left() const
+	{
+		const auto* text = ri->as_text();
+		return text && text->m_rtl;
+	}
+
 	pixel_t el_text::marked_text::x_at(const unit& u, size_t off) const
 	{
 		off = std::min(off, u.text.size());
-		if(off == 0) return 0_px;
-		if(off >= u.text.size()) return u.pos.width;
-		return container->text_width(u.text.substr(0, off).c_str(), font);
+
+		pixel_t width = 0_px;
+		if(off >= u.text.size())
+			width = u.pos.width;
+		else if(off > 0)
+			width = container->text_width(u.text.substr(0, off).c_str(), font);
+
+		return right_to_left() ? u.pos.width - width : width;
 	}
 
 	// the marks on it: find matches as Chrome's (yellow, the current one orange, black text), then the selection over them
@@ -177,7 +191,7 @@ namespace yurba::html
 			auto last = std::partition_point(first, finds->end(), [&](const text_mark& m) { return m.start < u.end; });
 
 			// a long word can have thousands: only those in the painted part of it
-			if(clip && last - first > 8)
+			if(clip && last - first > 8 && !right_to_left())
 			{
 				const pixel_t left = clip->left() - u.pos.x;
 				const pixel_t right = clip->right() - u.pos.x;
@@ -204,7 +218,8 @@ namespace yurba::html
 	{
 		pixel_t top = u.pos.y;
 		pixel_t bottom = u.pos.bottom();
-		position box(u.pos.x + x_at(u, m.a), top, std::max(x_at(u, m.b) - x_at(u, m.a), 0_px), 0_px);
+		const auto [from, to] = std::minmax({x_at(u, m.a), x_at(u, m.b)});
+		position box(u.pos.x + from, top, to - from, 0_px);
 
 		if(m.selection)
 		{
@@ -219,7 +234,11 @@ namespace yurba::html
 			}
 
 			if(m.b + u.begin == u.end && sel_end > u.end && u.last && line_last && !(u.white && u.pos.width > 0_px))
-				box.width += container->text_width(" ", font);
+			{
+				const pixel_t space = container->text_width(" ", font);
+				box.width += space;
+				if(right_to_left()) box.x -= space;
+			}
 		}
 
 		box.y = top;
@@ -280,8 +299,7 @@ namespace yurba::html
 
 		if(parts.size() == 1)
 		{
-			if(parts[0].drawn)
-				self.draw_placed(hdc, u.text, font, parts[0].text, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css(), u.span);
+			if(parts[0].drawn) self.draw_placed(hdc, u.text, font, parts[0].text, u.pos, ellipsis, u.ellipsis, el_parent->css(), u.span);
 			return;
 		}
 
@@ -294,11 +312,14 @@ namespace yurba::html
 		{
 			if(!parts[i].drawn) continue;
 
-			const pixel_t left = i == 0 ? u.pos.x - far : u.pos.x + x_at(u, parts[i].a);
-			const pixel_t right = i + 1 == parts.size() ? u.pos.right() + far : u.pos.x + x_at(u, parts[i].b);
+			const bool rtl = right_to_left();
+			const bool first = rtl ? i + 1 == parts.size() : i == 0;
+			const bool last = rtl ? i == 0 : i + 1 == parts.size();
+			const pixel_t left = first ? u.pos.x - far : u.pos.x + x_at(u, rtl ? parts[i].b : parts[i].a);
+			const pixel_t right = last ? u.pos.right() + far : u.pos.x + x_at(u, rtl ? parts[i].a : parts[i].b);
 
 			container->set_clip(position(left, ctop, right - left, cht), border_radiuses());
-			self.draw_placed(hdc, u.text, font, parts[i].text, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css(), u.span);
+			self.draw_placed(hdc, u.text, font, parts[i].text, u.pos, ellipsis, u.ellipsis, el_parent->css(), u.span);
 			container->del_clip();
 		}
 	}
@@ -310,7 +331,7 @@ namespace yurba::html
 		if(marks.empty())
 		{
 			if(u.shown && !invisible && pass != 1)
-				self.draw_placed(hdc, u.text, font, color, u.pos, u.ellipsis_pos, u.white, u.placed, el_parent->css(), u.span);
+				self.draw_placed(hdc, u.text, font, color, u.pos, ellipsis, u.ellipsis, el_parent->css(), u.span);
 			return;
 		}
 
@@ -328,10 +349,6 @@ namespace yurba::html
 	{
 		const auto* pieces = line.line_pieces();
 		const bool collapsible = self.collapses_spaces();
-
-		// the document position only matters to text-overflow
-		pixel_t unused;
-		const bool ellipsis = self.get_ellipsis_limit(position(), position(), unused);
 
 		const text_decorations& decorations = el_parent->css().get_text_decorations();
 		const bool draw_spaces = self.m_draw_spaces || decorations;
@@ -371,7 +388,8 @@ namespace yurba::html
 				if(p.skip) continue;
 
 				const bool white = p.kind != render_text::piece_word && collapsible;
-				if(white && !draw_spaces && !selected && !finds) continue;
+				const bool before_ellipsis = ellipsis.place.after == &line && ellipsis.place.after_begin == p.begin;
+				if(white && !draw_spaces && !selected && !finds && !before_ellipsis) continue;
 
 				const position at = line.line_piece_pos(p);
 				const position ppos = drawn_at(p);
@@ -381,8 +399,8 @@ namespace yurba::html
 				span.cut_y = at.y + y - ppos.y;
 
 				const position doc_at = ri->placement_of(at);
-				draw_unit({self.line_piece_text(p), ppos, doc_at, ellipsis ? doc_at : at, p.begin, p.end, white, !white || draw_spaces,
-				           &p == last_piece, nullptr, span});
+				draw_unit({self.line_piece_text(p), ppos, doc_at, p.begin, p.end, white, !white || draw_spaces || before_ellipsis,
+				           &p == last_piece, before_ellipsis, span});
 			}
 
 			if(pass == 0) break;
@@ -401,6 +419,10 @@ namespace yurba::html
 			const element::ptr around = parent();
 			bare_space = !around || !around->css().get_text_decorations();
 		}
+
+		const line_ellipsis ellipsis = find_ellipsis(*ri, x);
+		const bool before_ellipsis = ellipsis.place.after == ri.get();
+		if(before_ellipsis) bare_space = false;
 
 		if((bare_space && !get_document()->has_selection() && !get_document()->find_marks(this)) || ri->m_clamp_hidden)
 		{
@@ -436,7 +458,7 @@ namespace yurba::html
 
 		document::ptr doc = get_document();
 
-		marked_text marked{*this, hdc, ri, el_parent, font, doc.get(), doc->container(), clip};
+		marked_text marked{*this, hdc, ri, el_parent, font, doc.get(), doc->container(), clip, ellipsis};
 		if(!marked.find_color()) return;
 
 		marked.find_selection();
@@ -467,18 +489,18 @@ namespace yurba::html
 		}
 
 		if(end == SIZE_MAX) end = begin + text.size();
+		if(line && line->m_mirrored && !ri->is_space()) text = right_to_left(text);
 
 		text_span span =
 			has_line_pattern(el_parent->css().get_text_decorations()) ? span_on_line(*ri, pos, x) : text_span{pos.left(), pos.right()};
 		span.cut_y = exact_y - pos.y;
-		marked.draw_unit(
-			{text, pos, ri->get_placement(), ri->get_placement(), begin, end, ri->is_white_space(), !bare_space, true, ri, span});
+		marked.draw_unit({text, pos, ri->get_placement(), begin, end, ri->is_white_space(), !bare_space, true, before_ellipsis, span});
 	}
 
 	namespace
 	{
-		// the line a text item is on; base: its inline context's top
-		const line_box* line_of(const render_item* ri, pixel_t& base)
+		// the line a text item is on; base: its inline context's top, width: the context's
+		const line_box* line_of(const render_item* ri, pixel_t& base, pixel_t* width = nullptr)
 		{
 			if(!ri) return nullptr;
 
@@ -491,6 +513,7 @@ namespace yurba::html
 
 			const position at = ri->get_placement();
 			base = ic->get_placement().y;
+			if(width) *width = ic->pos().width;
 			const pixel_t mid = at.y + at.height / 2 - base;
 			const auto& lines = ic->line_boxes();
 
@@ -541,94 +564,130 @@ namespace yurba::html
 		return {std::min(run.left(), pos.left()), std::max(run.right(), pos.right())};
 	}
 
-	void el_text::draw_placed(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-	                          const position& doc_pos, bool white, const std::shared_ptr<render_item>& ri, const css_properties& css,
-	                          const text_span& span) const
+	el_text::line_ellipsis el_text::find_ellipsis(const render_item& ri, pixel_t x) const
 	{
-		pixel_t limit;
-		if(get_ellipsis_limit(doc_pos, pos, limit))
-		{
-			if(pos.left() >= limit)
-			{
-				return;
-			}
+		line_ellipsis ret;
 
-			// under a pixel of overflow is rounding
-			if(pos.right() > limit + 1_px)
-			{
-				if(!white)
-				{
-					draw_with_ellipsis(hdc, text, font, color, pos, limit, css, span);
-				}
-				return;
-			}
-		}
+		const element* block = parent_ptr();
+		while(block && is_one_of(block->css().get_display(), display_inline, display_inline_text))
+			block = block->parent_ptr();
 
-		if(ri && ri->m_clamp_ellipsis)
-		{
-			pixel_t line_right;
-			if(get_line_right(ri, pos, line_right))
-			{
-				auto* container = get_document()->container();
-				const std::string ellipsis = "\xE2\x80\xA6"; // U+2026
-				pixel_t ew = container->text_width(ellipsis.c_str(), font);
+		if(!block) return ret;
 
-				if(pos.right() + ew <= line_right + 1_px)
-				{
-					draw_text_run(hdc, text, font, color, pos, css, span);
+		const css_properties& css = block->css();
+		const bool cuts = css.get_text_overflow() == text_overflow_ellipsis && css.get_overflow() != overflow_visible;
+		if((!cuts && !ri.m_clamp_ellipsis) || !css.get_font()) return ret;
 
-					position epos = pos;
-					epos.x = pos.right();
-					epos.width = ew;
-					draw_text_run(hdc, ellipsis, font, color, epos, css, {epos.left(), epos.right(), span.cut_y});
-				}
-				else
-				{
-					draw_with_ellipsis(hdc, text, font, color, pos, line_right, css, span);
-				}
+		pixel_t base;
+		pixel_t room = 0_px;
+		const line_box* line = line_of(&ri, base, &room);
+		if(!line) return ret;
 
-				return;
-			}
-		}
+		ret.css = &css;
+		ret.rtl = css.get_direction() == direction_rtl;
+		ret.width = get_document()->container()->text_width(k_ellipsis, css.get_font());
 
-		draw_text_run(hdc, text, font, color, pos, css, span);
+		const auto place = line->find_ellipsis(0_px, room, ret.rtl, ret.width, ri.m_clamp_ellipsis);
+		if(!place) return ret;
+
+		ret.place = *place;
+		ret.place.at += x;
+		return ret;
 	}
 
-	// in drawing coordinates
-	bool el_text::get_line_right(const std::shared_ptr<render_item>& ri, const position& draw_pos, pixel_t& right) const
+	bool el_text::hides_box(const render_item& ri)
 	{
-		element::ptr block = parent();
-		while(block && (block->css().get_display() == display_inline || block->css().get_display() == display_inline_text))
-		{
-			block = block->parent();
-		}
-
-		if(!block) return false;
-
-		position doc_pos = ri->get_placement();
-		position block_pos = block->get_placement();
-		right = block_pos.right() + (draw_pos.x - doc_pos.x);
-		return true;
-	}
-
-	// limit is in drawing coordinates
-	bool el_text::get_ellipsis_limit(const position& doc_pos, const position& draw_pos, pixel_t& limit) const
-	{
-		element::ptr block = parent();
-		while(block && (block->css().get_display() == display_inline || block->css().get_display() == display_inline_text))
-		{
-			block = block->parent();
-		}
+		const element* block = ri.src_el()->parent_ptr();
+		while(block && block->css().get_display() == display_inline)
+			block = block->parent_ptr();
 
 		if(!block || block->css().get_text_overflow() != text_overflow_ellipsis || block->css().get_overflow() == overflow_visible)
-		{
 			return false;
+
+		const css_properties& css = block->css();
+		pixel_t base;
+		pixel_t room = 0_px;
+		const line_box* line = css.get_font() ? line_of(&ri, base, &room) : nullptr;
+		if(!line) return false;
+
+		const bool rtl = css.get_direction() == direction_rtl;
+		const auto place =
+			line->find_ellipsis(0_px, room, rtl, block->get_document()->container()->text_width(k_ellipsis, css.get_font()), false);
+		if(!place || !place->after) return false;
+
+		// the first thing on the line stays
+		if(rtl) return ri.pos().left() < place->at && place->after->pos().right() > ri.pos().right();
+		return ri.pos().right() > place->at && place->after->pos().left() < ri.pos().left();
+	}
+
+	void el_text::draw_placed(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
+	                          const line_ellipsis& ellipsis, bool last, const css_properties& css, const text_span& span) const
+	{
+		if(last)
+			draw_before_ellipsis(hdc, text, font, color, pos, ellipsis, css, span);
+		else if(!ellipsis.place.after || (ellipsis.rtl ? pos.right() > ellipsis.place.at : pos.left() < ellipsis.place.at))
+			draw_text_run(hdc, text, font, color, pos, css, span);
+	}
+
+	// the characters that fit, by where they are seen, then the ellipsis in the style of the block
+	void el_text::draw_before_ellipsis(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
+	                                   const line_ellipsis& ellipsis, const css_properties& css, const text_span& span) const
+	{
+		auto* container = get_document()->container();
+		const pixel_t at = ellipsis.place.at;
+		position shown = pos;
+
+		const pixel_t over = ellipsis.rtl ? at - pos.left() : pos.right() - at;
+		if(over < 0.05_px)
+		{
+			draw_text_run(hdc, text, font, color, pos, css, span);
+		}
+		else
+		{
+			std::vector<size_t> ends;
+			for(const auto& cp : decode_utf8(text))
+			{
+				if(!ends.empty() && extends(cp.c))
+					ends.back() = cp.pos + cp.len;
+				else
+					ends.push_back(cp.pos + cp.len);
+			}
+
+			const pixel_t room = pos.width - over;
+			const bool keep_start = (direction_of(text) == text_direction::rtl) == ellipsis.rtl;
+			auto part = [&](size_t count)
+			{
+				if(count == 0) return std::string();
+				return keep_start ? text.substr(0, ends[count - 1]) : text.substr(count < ends.size() ? ends[ends.size() - count - 1] : 0);
+			};
+
+			size_t lo = ellipsis.place.after_is_first && !ends.empty() ? 1 : 0;
+			size_t hi = ends.size();
+			while(lo < hi)
+			{
+				const size_t mid = (lo + hi + 1) / 2;
+				if(container->text_width(part(mid).c_str(), font) <= room)
+					lo = mid;
+				else
+					hi = mid - 1;
+			}
+
+			const std::string kept = part(lo);
+			shown.width = kept.empty() ? 0_px : container->text_width(kept.c_str(), font);
+			if(ellipsis.rtl) shown.x = pos.right() - shown.width;
+			if(!kept.empty()) draw_text_run(hdc, kept, font, color, shown, css, span);
 		}
 
-		// placement is in document coordinates
-		position block_pos = block->get_placement();
-		limit = block_pos.right() + (draw_pos.x - doc_pos.x);
-		return true;
+		const css_properties& block = *ellipsis.css;
+		web_color ink = block.get_text_fill_color();
+		if(ink.is_current_color) ink = block.get_color();
+		if(get_document()->text_mask_mode()) ink = web_color::black;
+
+		// on the baseline of the text
+		const font_metrics& fm = block.get_font_metrics();
+		const position box(ellipsis.rtl ? shown.left() - ellipsis.width : shown.right(), pos.y + css.get_font_metrics().ascent - fm.ascent,
+		                   ellipsis.width, fm.height);
+		draw_text_run(hdc, k_ellipsis, block.get_font(), ink, box, block, {box.left(), box.right(), span.cut_y}, false);
 	}
 
 	namespace
@@ -870,7 +929,7 @@ namespace yurba::html
 	}
 
 	void el_text::draw_text_run(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-	                            const css_properties& css, const text_span& span) const
+	                            const css_properties& css, const text_span& span, bool with_lines) const
 	{
 		auto* container = get_document()->container();
 
@@ -882,7 +941,7 @@ namespace yurba::html
 			color = print_economy_color(color);
 		}
 
-		const bool decorated = css.get_text_decorations() != nullptr;
+		const bool decorated = with_lines && css.get_text_decorations() != nullptr;
 		if(decorated) draw_decorations(hdc, under_text, color, mask, pos, css, span);
 
 		if(css.vertical_direction() > 0 && css.get_writing_mode() != writing_mode_sideways_rl &&
@@ -916,40 +975,5 @@ namespace yurba::html
 		}
 
 		if(decorated) draw_decorations(hdc, over_text, color, mask, pos, css, span);
-	}
-
-	void el_text::draw_with_ellipsis(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-	                                 pixel_t limit, const css_properties& css, const text_span& span) const
-	{
-		auto* container = get_document()->container();
-		const std::string ellipsis = "\xE2\x80\xA6"; // U+2026
-		pixel_t available = limit - pos.x - container->text_width(ellipsis.c_str(), font);
-
-		std::vector<size_t> boundaries;
-		for(size_t i = 1; i <= text.size(); i++)
-		{
-			if(i == text.size() || (static_cast<unsigned char>(text[i]) & 0xC0) != 0x80) boundaries.push_back(i);
-		}
-
-		size_t lo = 0;
-		size_t hi = boundaries.size();
-		while(lo < hi)
-		{
-			size_t mid = (lo + hi + 1) / 2;
-			if(container->text_width(text.substr(0, boundaries[mid - 1]).c_str(), font) <= available)
-			{
-				lo = mid;
-			}
-			else
-			{
-				hi = mid - 1;
-			}
-		}
-
-		std::string truncated = (lo ? text.substr(0, boundaries[lo - 1]) : std::string()) + ellipsis;
-
-		position shown = pos;
-		if(css.get_text_decorations()) shown.width = container->text_width(truncated.c_str(), font);
-		draw_text_run(hdc, truncated, font, color, shown, css, span);
 	}
 } // namespace yurba::html

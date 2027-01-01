@@ -76,6 +76,8 @@ namespace yurba::html
 
 			pixel_t get_line_right(pixel_t y, pixel_t def_right);
 			pixel_t get_cleared_top(const std::shared_ptr<render_item>& el, pixel_t line_top) const;
+			// a float is never higher than one before it (CSS 2 §9.5.1)
+			pixel_t below_float_tops(pixel_t top) const;
 			void update_floats(pixel_t dy, const std::shared_ptr<render_item>& parent);
 			void apply_relative_shift(const containing_block_context& containing_block_size);
 			pixel_t find_min_left(pixel_t y, int context_idx);

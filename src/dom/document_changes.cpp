@@ -696,8 +696,46 @@ namespace yurba::html
 			attribute_changed(option, "selected", "", "");
 	}
 
+	void document::note_auto_dir(const html_tag& el, bool rtl)
+	{
+		auto_dir& kept = m_auto_dirs[&el];
+		if(!kept.el.expired()) return;
+
+		kept = {std::const_pointer_cast<element>(el.shared_from_this()), rtl};
+		m_auto_dir_fields = m_auto_dir_fields || is_one_of(el.tag(), _input_, _textarea_);
+	}
+
+	void document::check_auto_dirs()
+	{
+		if(m_auto_dirs.empty() || (!m_has_rtl_text && !m_auto_dir_fields)) return;
+
+		std::vector<element::ptr> changed;
+		for(auto it = m_auto_dirs.begin(); it != m_auto_dirs.end();)
+		{
+			const element::ptr el = it->second.el.lock();
+			const html_tag* tag = el ? el->as_html_tag() : nullptr;
+			if(!tag || !tag->has_auto_dir())
+			{
+				it = m_auto_dirs.erase(it);
+				continue;
+			}
+
+			if(const bool rtl = tag->auto_dir_is_rtl(); rtl != it->second.rtl)
+			{
+				it->second.rtl = rtl;
+				changed.push_back(el);
+			}
+
+			++it;
+		}
+
+		for(const auto& el : changed)
+			pseudo_class_changed(el, _dir_);
+	}
+
 	void document::flush_restyles()
 	{
+		check_auto_dirs();
 		tell_changed_options();
 
 		if(!m_stale_fields.empty())
@@ -715,6 +753,7 @@ namespace yurba::html
 		apply_structure_restyles(nullptr);
 		apply_pending_restyles(nullptr);
 		flush_unhidden();
+		apply_animated_vars();
 		m_just_shown.clear();
 	}
 
@@ -948,6 +987,8 @@ namespace yurba::html
 	{
 		// removed elements' sheets are dropped here
 		if(el && m_finalized && m_check_sheets) check_sheets();
+
+		if(el && m_finalized) check_auto_dirs();
 
 		// inserted subtrees first: el may be in one, with new sheets
 		if(el && m_finalized)

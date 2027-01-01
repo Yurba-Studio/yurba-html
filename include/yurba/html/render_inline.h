@@ -151,6 +151,7 @@ namespace yurba::html
 				frag_hyphen = 2, // a hyphen is drawn if the line ends after it
 				frag_show_hyphen = 4,
 				frag_hyphen_outside = 8, // shown past the text's box (the block's last line)
+				frag_direction = 16,     // cut from the word before it for its direction: never a break
 			};
 
 			// what a piece is
@@ -182,10 +183,14 @@ namespace yurba::html
 			// line-height: normal with fallback fonts in the text: room above the primary ascent (el_text::used_extent)
 			pixel_t m_extra_above = 0_px;
 			uint8_t m_frag_flags = frag_none; // fragment_flags
-			bool m_overflow_split = false;
+			bool m_overflow_split : 1 = false;
+			// punctuation that goes right to left on its line
+			bool m_mirrored : 1 = false;
+			// its characters go from right to left
+			bool m_rtl : 1 = false;
 			piece_kind m_piece = piece_word;
 			// allocated in the scratch heap (render_text::new_piece)
-			bool m_scratch = false;
+			bool m_scratch : 1 = false;
 
 			// A piece of a text with more than one: joining its line frees it (render_item_inline_context::join_text).
 			// In the scratch heap its pages empty and go back to the system; among the items that stay they stayed taken.

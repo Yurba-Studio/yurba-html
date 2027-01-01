@@ -1,4 +1,5 @@
 #pragma once
+#include "html.h"
 #include "html_tag.h"
 #include "document.h"
 #include "el_before_after.h"
@@ -60,7 +61,9 @@ namespace yurba::html
 			const bool keeps_spaces = !is_one_of(ws, white_space_normal, white_space_nowrap, white_space_pre_line);
 			const bool wraps = ws != white_space_nowrap && ws != white_space_pre;
 
-			return (keeps_spaces ? 1u : 0u) | (wraps ? 2u : 0u) | static_cast<uint32_t>(c.get_word_break()) << 8 |
+			const bool rtl = c.get_direction() == direction_rtl;
+
+			return (keeps_spaces ? 1u : 0u) | (wraps ? 2u : 0u) | (rtl ? 4u : 0u) | static_cast<uint32_t>(c.get_word_break()) << 8 |
 			       static_cast<uint32_t>(c.get_line_break()) << 16 | static_cast<uint32_t>(c.get_hyphens()) << 24;
 		}
 
@@ -230,8 +233,14 @@ namespace yurba::html
 		inline thread_local bool t_matching_backdrop = false;
 		inline thread_local int t_matching_scrollbar = -1;
 
-		// ::selection matches only while html_tag::selection_style asks
-		inline thread_local bool t_matching_selection = false;
+		// the pseudo-element html_tag::pseudo_style asks for, which matches only then
+		inline thread_local string_id t_matching_pseudo = empty_id;
+
+		inline string_id marker_name()
+		{
+			static const string_id name = _id("marker");
+			return name;
+		}
 
 		// :hover/:active after a scrollbar pseudo-element mean the part's state, not the element's: bit 0 hovered, bit 1 pressed
 		inline thread_local int t_scrollbar_state = 0;

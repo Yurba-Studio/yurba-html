@@ -17,6 +17,9 @@ static_assert(sizeof(void*) != 8 || sizeof(yurba::html::render_text) <= 256, "re
 // right-to-left scripts and the RTL marks
 bool yurba::html::bidi_strong_rtl(char32_t c)
 {
+	// digits, their signs and the comma
+	if((c >= 0x0600 && c <= 0x0605) || c == 0x060C || (c >= 0x0660 && c <= 0x066C) || (c >= 0x06F0 && c <= 0x06F9)) return false;
+
 	return (c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF) || (c >= 0x10800 && c <= 0x10FFF) ||
 	       (c >= 0x1E800 && c <= 0x1EFFF) || c == 0x200F || c == 0x202B || c == 0x202E || c == 0x2067;
 }

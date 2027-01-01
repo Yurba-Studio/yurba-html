@@ -14,6 +14,9 @@ namespace yurba::html
 		bc_en, // number
 	};
 
+	bidi_class bidi_class_of(char32_t c);
+	// the text as it is drawn right to left: the characters in reverse, the brackets mirrored
+	std::string right_to_left(const std::string& text);
 	// of a line's item; atomic inlines are neutral
 	bidi_class bidi_class_of(const std::shared_ptr<render_item>& item);
 

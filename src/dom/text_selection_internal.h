@@ -24,6 +24,7 @@ namespace yurba::html
 				uint_ptr font;
 				size_t base = 0; // byte offset within the node's text
 				bool space = false;
+				bool rtl = false;      // from right to left
 				bool unplaced = false; // a text with no box, only collected with all
 				// the ancestors' transforms; pos and text measuring stay untransformed
 				transform_matrix xform;
@@ -46,6 +47,8 @@ namespace yurba::html
 		void collect_runs(const element::ptr& el, std::vector<text_run>& runs);
 
 		pixel_t width_of(document_container* container, const text_run& run, size_t bytes);
+		// the edge before the character at this byte, from the left of the run
+		pixel_t x_of(document_container* container, const text_run& run, size_t bytes);
 		bool order_range(const std::vector<text_run>& runs, const text_range& range, size_t& from, size_t& from_off, size_t& to,
 		                 size_t& to_off);
 

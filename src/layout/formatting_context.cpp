@@ -268,6 +268,17 @@ void yurba::html::formatting_context::clear_floats(int context)
 	}
 }
 
+yurba::html::pixel_t yurba::html::formatting_context::below_float_tops(pixel_t top) const
+{
+	for(const auto* floats : {&m_floats_left, &m_floats_right})
+	{
+		for(const auto& fb : *floats)
+			top = std::max(top, fb.pos.y - m_current_top);
+	}
+
+	return top;
+}
+
 yurba::html::pixel_t yurba::html::formatting_context::get_cleared_top(const std::shared_ptr<render_item>& el, pixel_t line_top) const
 {
 	pixel_t fh = 0_px;

@@ -2,6 +2,7 @@
 #include "render_item.h"
 #include "line_box.h"
 #include "document.h"
+#include "el_text.h"
 #include "document_container.h"
 #include "types.h"
 #include <algorithm>
@@ -19,6 +20,15 @@ static FILE* layer_draw_log()
 	}();
 
 	return draw_log;
+}
+
+static bool has_backdrop_below(const yurba::html::render_item& ri)
+{
+	for(const auto& child : ri.children())
+	{
+		if(!child->src_el()->css().get_backdrop_filter().empty() || has_backdrop_below(*child)) return true;
+	}
+	return false;
 }
 
 // a box drawn with its transform, opacity, filters and mask, once it is known not to be culled
@@ -69,6 +79,7 @@ struct yurba::html::render_item::layer_painter
 		bool draw_cached();
 		void draw_backdrop();
 		void draw_content(const position* clip, uint64_t version, filter_draw draw);
+		void draw_clipped_group(const position* clip, const position& bounds);
 		const position* widened(const position* clip, position& out) const;
 };
 
@@ -114,6 +125,19 @@ void yurba::html::render_item::layer_painter::draw_content(const position* clip,
 
 	if(filter.empty())
 	{
+		if(clipped && ri.src_el()->get_document()->has_backdrop_filters() && has_backdrop_below(ri))
+		{
+			position bounds = ri.ink_bounds_local();
+			if(bounds.width < 1000000_px)
+			{
+				bounds.x += x;
+				bounds.y += y;
+				draw_clipped_group(clip, bounds);
+				if(layer && masked) ri.draw_mask(hdc, x, y);
+				return;
+			}
+		}
+
 		if(clipped) ri.set_clip_path(x, y);
 		ri.draw_layer_content(hdc, x, y, clip);
 	}
@@ -136,6 +160,26 @@ void yurba::html::render_item::layer_painter::draw_content(const position* clip,
 
 	if(clipped) container->del_clip();
 	if(layer && masked) ri.draw_mask(hdc, x, y);
+}
+
+// A backdrop filter below a clip-path sees the content uncut, and nothing from outside the element. So the content is
+// drawn whole and the shape is its mask.
+void yurba::html::render_item::layer_painter::draw_clipped_group(const position* clip, const position& bounds)
+{
+	container->push_layer(hdc, 1.0f, nullptr, true, &bounds, mix_blend_mode_normal);
+	ri.draw_layer_content(hdc, x, y, clip);
+
+	container->begin_mask(hdc);
+	ri.set_clip_path(x, y);
+
+	background_layer shape;
+	shape.border_box = bounds;
+	shape.clip_box = bounds;
+	shape.origin_box = bounds;
+	container->draw_solid_fill(hdc, shape, web_color(255, 255, 255));
+
+	container->del_clip();
+	container->pop_layer(hdc);
 }
 
 // a blur pulls in pixels from around the drawn area
@@ -673,6 +717,10 @@ bool yurba::html::render_item::children_painter::draw_phase(const std::shared_pt
 	case draw_inlines:
 		if(el->src_el()->is_inline() && el->src_el()->css().get_float() == float_none && !el->is_painted_positioned())
 		{
+			const bool box = el->src_el()->is_replaced() ||
+			                 is_one_of(el->src_el()->css().get_display(), display_inline_block, display_inline_flex, display_inline_grid);
+			if(box && el_text::hides_box(*el)) return false;
+
 			el->src_el()->draw(hdc, pos.x, pos.y, clip, el);
 			if(el->src_el()->css().get_display() == display_inline_block || el->src_el()->css().get_display() == display_inline_flex ||
 			   el->src_el()->css().get_display() == display_inline_grid)

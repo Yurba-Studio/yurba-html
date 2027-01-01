@@ -123,6 +123,29 @@ namespace yurba::html
 		return active;
 	}
 
+	void document::note_vars_animated(html_tag& el)
+	{
+		m_vars_animated.push_back(std::static_pointer_cast<html_tag>(el.shared_from_this()));
+	}
+
+	void document::apply_animated_vars()
+	{
+		if(m_vars_animated.empty()) return;
+
+		for(const auto& weak : std::exchange(m_vars_animated, {}))
+		{
+			const auto el = weak.lock();
+			if(!el || !el->m_animations || !el->m_animations->m_custom_changed) continue;
+
+			el->m_animations->m_custom_changed = false;
+			std::set<std::string> names;
+			for(const auto& [name, tokens] : el->animated_vars())
+				names.insert(_s(name));
+
+			if(!restyle_animated_vars(el, names)) refresh_style(el, true);
+		}
+	}
+
 	void document::flush_script_animations()
 	{
 		const double now = animation_time();

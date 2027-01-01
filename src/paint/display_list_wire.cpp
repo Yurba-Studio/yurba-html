@@ -573,6 +573,7 @@ namespace yurba::html
 						put(o, c.marker.color);
 						put(o, c.marker.pos);
 						o.i32(c.marker.index);
+						o.i32(c.marker.rtl);
 						// markers are drawn without their font (counters come as text commands)
 					}
 					else if constexpr(std::is_same_v<T, image_cmd>)
@@ -802,6 +803,7 @@ namespace yurba::html
 				get(in, c.marker.color);
 				get(in, c.marker.pos);
 				c.marker.index = in.i32();
+				c.marker.rtl = in.i32() != 0;
 				c.marker.font = 0;
 				list.m_commands.emplace_back(std::move(c));
 				break;

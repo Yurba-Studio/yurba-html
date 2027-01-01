@@ -251,6 +251,10 @@ namespace yurba::html
 
 			bool styles_computed() const { return m_styles_computed; }
 
+			// dir="auto", or a <bdi> without a direction
+			bool has_auto_dir() const;
+			bool auto_dir_is_rtl() const;
+
 			// styles that depend on the text inside: :empty, ::first-letter, ::first-line
 			bool text_sensitive_styles() const
 			{
@@ -592,9 +596,35 @@ namespace yurba::html
 
 			std::string dump_get_name() override;
 
+			struct marker_look;
+
 		protected:
 			void draw_list_marker(uint_ptr hdc, const position& pos, const std::shared_ptr<render_item>& ri);
 			std::string get_list_marker_text(int index);
+			std::string list_marker_with_suffix(const marker_look& look);
+			size list_image_size() const;
+
+		public:
+			// A pseudo-element without a box in the tree (selection, marker, first-line...): a box of its rules under this
+			// element. with_rules: null when it has none.
+			std::shared_ptr<html_tag> pseudo_style(string_id name, bool with_rules);
+			element::ptr find_placeholder() const;
+
+			struct marker_look
+			{
+					// ::marker, null without rules
+					std::shared_ptr<html_tag> own;
+					// its content, instead of what list-style gives
+					std::optional<std::string> text;
+					bool shown = true;
+			};
+
+			marker_look list_marker_look();
+
+			// what a list marker takes of the first line with list-style-position: inside
+			pixel_t inside_marker_width();
+
+		protected:
 			element::ptr get_element_before(const style& style, bool create);
 			void prepare_box() override;
 			void release_first_letter();
@@ -612,7 +642,6 @@ namespace yurba::html
 			void first_line_blocks(std::vector<std::shared_ptr<element>>& out);
 
 		protected:
-			element::ptr find_placeholder() const;
 			element::ptr get_element_after(const style& style, bool create);
 
 			void map_to_pixel_length_property(string_id prop_name, const std::string& attr_value);

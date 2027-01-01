@@ -27,6 +27,8 @@ namespace yurba::html
 			position pos;
 			int index;
 			uint_ptr font;
+			// a closed <details> triangle points to the left
+			bool rtl = false;
 	};
 
 	struct box_shadow

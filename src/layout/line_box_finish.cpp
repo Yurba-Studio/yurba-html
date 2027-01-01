@@ -221,6 +221,9 @@ namespace yurba::html
 					inline_item_box() = default;
 
 					explicit inline_item_box(const std::shared_ptr<render_item>& el) : element(el) {}
+
+					// in a reordered line: from and to of what is in the box
+					std::vector<std::pair<pixel_t, pixel_t>> parts;
 			};
 
 			line_box& line;
@@ -250,7 +253,23 @@ namespace yurba::html
 
 			std::list<inline_item_box> inlines;
 
+			// the items of a reordered line as the text has them, with what is inside a box between its edges
+			std::vector<line_box_item*> logical;
+
 			finisher(line_box& l, const containing_block_context& cb, double dpr) : line(l), containing_block_size(cb), va_dpr(dpr) {}
+
+			template<class Call>
+			void in_logical_order(Call call)
+			{
+				for(line_box_item* lbi : logical)
+					call(lbi);
+
+				if(!line.m_reordered)
+				{
+					for(const auto& item : line.m_items)
+						call(item.get());
+				}
+			}
 
 			void align_text(bool may_justify);
 			void align_baselines();
@@ -274,23 +293,31 @@ namespace yurba::html
 			void place_y(line_box_item* lbi);
 			void open_inline_box(line_box_item* lbi);
 			void close_inline_box(const line_box_item* lbi);
+			// the open boxes, in a line that isn't in the order of the text
+			void widen_boxes(pixel_t left, pixel_t right);
 			void continue_open_boxes(std::list<std::unique_ptr<line_box_item>>& next_line);
 
 			static void add_box(inline_item_box& ib)
 			{
-				ib.element->add_inline_box(ib.box);
-				if(ib.lbi) ib.lbi->set_box_index(ib.element->inline_box_count() - 1);
+				const int first = ib.element->inline_box_count();
+				if(ib.parts.empty()) ib.element->add_inline_box(ib.box);
+
+				// one box where they touch, as Chrome
+				std::ranges::sort(ib.parts);
+				for(size_t i = 0; i < ib.parts.size();)
+				{
+					ib.box.x = ib.parts[i].first;
+					pixel_t right = ib.parts[i].second;
+					for(i++; i < ib.parts.size() && ib.parts[i].first <= right + 0.5_px; i++)
+						right = std::max(right, ib.parts[i].second);
+
+					ib.box.width = right - ib.box.x;
+					ib.element->add_inline_box(ib.box);
+				}
+
+				if(ib.lbi) ib.lbi->set_boxes(first, ib.element->inline_box_count());
 			}
 	};
-
-	static bool cut_with_ellipsis(const line_box_item& item)
-	{
-		const element* block = item.get_el()->src_el()->parent_ptr();
-		while(block && is_one_of(block->css().get_display(), display_inline, display_inline_text))
-			block = block->parent_ptr();
-
-		return block && block->css().get_text_overflow() == text_overflow_ellipsis && block->css().get_overflow() != overflow_visible;
-	}
 
 	void line_box::finisher::align_text(bool may_justify)
 	{
@@ -324,9 +351,9 @@ namespace yurba::html
 			shift_x = 0_px;
 		}
 
-		// a wide line goes past the end; the ellipsis is drawn only on the right
+		// a wide line goes past the end
 		const pixel_t room = line.m_right - line.m_left + line.m_align_extra - line.m_width;
-		if(line.m_rtl && room < 0_px && !line.m_items.empty() && !cut_with_ellipsis(*line.m_items.front())) shift_x = room;
+		if(line.m_rtl && room < 0_px) shift_x = room;
 
 		offj = static_cast<float>(spacing_x) / std::max(1.f, static_cast<float>(line.m_items.size()) - 1.f);
 	}
@@ -341,24 +368,48 @@ namespace yurba::html
 		use_box(line.m_default_line_height, line.m_font_metrics);
 		if(strut) count_box();
 
+		if(line.m_marker)
+		{
+			pixel_t over;
+			pixel_t under;
+			leading_box(line.m_marker->line_height, line.m_marker->fm, va_dpr, over, under);
+			line_extent.add(-over, line.m_marker->inside ? under : 0_px);
+		}
+
 		line.m_rendered_width.reset();
 
-		for(const auto& item : line.m_items)
+		if(line.m_reordered)
 		{
-			line_box_item* lbi = item.get();
+			for(const auto& item : line.m_items)
+				logical.push_back(item.get());
 
-			add_widths(lbi);
-			place_x(lbi);
+			std::ranges::sort(logical, {}, &line_box_item::m_logical);
 
-			if(lbi->get_type() == line_box_item::type_inline_start || lbi->get_type() == line_box_item::type_inline_continue)
+			for(const auto& item : line.m_items)
 			{
-				enter_box(lbi);
+				add_widths(item.get());
+				place_x(item.get());
 			}
-
-			add_extent(lbi, place_on_baseline(lbi));
-
-			if(lbi->get_type() == line_box_item::type_inline_end) leave_box();
 		}
+
+		in_logical_order(
+			[&](line_box_item* lbi)
+			{
+				if(!line.m_reordered)
+				{
+					add_widths(lbi);
+					place_x(lbi);
+				}
+
+				if(lbi->get_type() == line_box_item::type_inline_start || lbi->get_type() == line_box_item::type_inline_continue)
+				{
+					enter_box(lbi);
+				}
+
+				add_extent(lbi, place_on_baseline(lbi));
+
+				if(lbi->get_type() == line_box_item::type_inline_end) leave_box();
+			});
 
 		if(dropped_break) count_break(*dropped_break);
 	}
@@ -598,22 +649,24 @@ namespace yurba::html
 		current_context.fm = line.m_font_metrics;
 		current_context.start_lbi = nullptr;
 
-		for(const auto& item : line.m_items)
-		{
-			line_box_item* lbi = item.get();
+		in_logical_order(
+			[&](line_box_item* lbi)
+			{
+				if(is_one_of(lbi->get_type(), line_box_item::type_inline_start, line_box_item::type_inline_continue))
+					enter_aligned_box(lbi);
 
-			if(is_one_of(lbi->get_type(), line_box_item::type_inline_start, line_box_item::type_inline_continue)) enter_aligned_box(lbi);
+				place_y(lbi);
+				if(lbi->get_type() == line_box_item::type_inline_end) leave_box();
 
-			place_y(lbi);
-			if(lbi->get_type() == line_box_item::type_inline_end) leave_box();
+				lbi->get_el()->apply_relative_shift(containing_block_size);
 
-			lbi->get_el()->apply_relative_shift(containing_block_size);
-
-			if(lbi->get_type() == line_box_item::type_inline_start || lbi->get_type() == line_box_item::type_inline_continue)
-				open_inline_box(lbi);
-			else if(lbi->get_type() == line_box_item::type_inline_end)
-				close_inline_box(lbi);
-		}
+				if(lbi->get_type() == line_box_item::type_inline_start || lbi->get_type() == line_box_item::type_inline_continue)
+					open_inline_box(lbi);
+				else if(lbi->get_type() == line_box_item::type_inline_end)
+					close_inline_box(lbi);
+				else if(line.m_reordered)
+					widen_boxes(lbi->left(), lbi->right());
+			});
 	}
 
 	void line_box::finisher::enter_aligned_box(line_box_item* lbi)
@@ -666,8 +719,10 @@ namespace yurba::html
 		const pixel_t mb = lbi->get_el()->margin_bottom();
 
 		// nor are the horizontal ones part of it: its background ends at the border
-		inlines.back().box.x = lbi->left();
-		if(lbi->get_type() == line_box_item::type_inline_start) inlines.back().box.x += lbi->get_el()->margin_left();
+		const auto* edge = static_cast<const lbi_start*>(lbi);
+		const bool starts = lbi->get_type() == line_box_item::type_inline_start;
+		inlines.back().box.x = starts ? edge->border_left() : lbi->left();
+		if(starts && line.m_reordered) inlines.back().parts.emplace_back(edge->border_left(), edge->border_right());
 
 		inlines.back().box.y = lbi->top() - (lbi->get_el()->content_offset_top() - mt) + efm.content_inset_top;
 		inlines.back().box.height = lbi->bottom() - lbi->top() + lbi->get_el()->content_offset_height() - mt - mb - efm.content_inset_top -
@@ -678,17 +733,28 @@ namespace yurba::html
 	{
 		if(!inlines.empty())
 		{
-			inlines.back().box.width = lbi->right() - lbi->get_el()->margin_right() - inlines.back().box.x;
+			const auto* edge = static_cast<const lbi_start*>(lbi);
+			if(line.m_reordered)
+				inlines.back().parts.emplace_back(edge->border_left(), edge->border_right());
+			else
+				inlines.back().box.width = edge->border_right() - inlines.back().box.x;
 			add_box(inlines.back());
 			inlines.pop_back();
+			if(line.m_reordered) widen_boxes(lbi->left(), lbi->right());
 		}
+	}
+
+	void line_box::finisher::widen_boxes(pixel_t left, pixel_t right)
+	{
+		for(auto& open : inlines)
+			open.parts.emplace_back(left, right);
 	}
 
 	void line_box::finisher::continue_open_boxes(std::list<std::unique_ptr<line_box_item>>& next_line)
 	{
 		for(auto iter = inlines.rbegin(); iter != inlines.rend(); ++iter)
 		{
-			iter->box.width = line.m_items.back()->right() - iter->box.x;
+			if(!line.m_reordered) iter->box.width = line.m_items.back()->right() - iter->box.x;
 			add_box(*iter);
 
 			next_line.emplace_front(std::unique_ptr<line_box_item>(new lbi_continue(iter->element)));
@@ -750,7 +816,10 @@ namespace yurba::html
 			return ret_items;
 		}
 
-		if(needs_bidi()) reorder_bidi();
+		if(needs_bidi())
+			reorder_bidi();
+		else
+			forget_bidi();
 
 		finisher f(*this, containing_block_size, dpr);
 		if(finished_with_break) f.dropped_break = line_break;

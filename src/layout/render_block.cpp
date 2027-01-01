@@ -4,6 +4,7 @@
 #include "document_container.h"
 #include "formatting_context.h"
 #include "html_tag.h"
+#include "html_tag_internal.h"
 #include "el_control.h"
 #include "render_block_context.h"
 #include "render_inline_context.h"
@@ -20,7 +21,7 @@ yurba::html::rendered_width yurba::html::render_item_block::place_float(const st
                                                                         const containing_block_context& self_size,
                                                                         formatting_context* fmt_ctx)
 {
-	pixel_t line_top = fmt_ctx->get_cleared_top(el, top);
+	pixel_t line_top = fmt_ctx->below_float_tops(fmt_ctx->get_cleared_top(el, top));
 	pixel_t line_left = 0_px;
 
 	rendered_width nv;
@@ -240,7 +241,12 @@ namespace
 
 	bool is_numbered(const element* el)
 	{
-		return is_list_item(el) && el->css().get_list_style_type() >= yurba::html::list_style_type_armenian;
+		if(!is_list_item(el)) return false;
+		if(el->css().get_list_style_type() >= yurba::html::list_style_type_armenian) return true;
+
+		// content: counter(list-item)
+		const auto doc = el->get_document();
+		return doc && !doc->pseudo_element_selectors(yurba::html::marker_name()).empty();
 	}
 } // namespace
 
@@ -998,7 +1004,10 @@ void yurba::html::render_item_block::line_clamp::end_at(const std::vector<std::u
 
 	if(last && lines_after)
 	{
-		mark(last, true);
+		for(const auto& item : lbs[i]->items())
+		{
+			if(item->get_type() == line_box_item::type_text_part) mark(item->get_el(), true);
+		}
 		more = true;
 	}
 	else if(last)

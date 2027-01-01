@@ -3,6 +3,7 @@
 
 #include "element.h"
 #include "document.h"
+#include "line_box.h"
 #include "line_break.h"
 #include <map>
 
@@ -31,6 +32,15 @@ namespace yurba::html
 
 	// bidi class R or AL
 	bool bidi_strong_rtl(char32_t c);
+
+	// by the first strong letter; without one: none
+	enum class text_direction
+	{
+		none,
+		ltr,
+		rtl,
+	};
+	text_direction direction_of(const std::string& text);
 
 	class el_text : public element
 	{
@@ -90,6 +100,8 @@ namespace yurba::html
 			void add_word_items(const std::shared_ptr<render_item>& parent_ri, std::shared_ptr<render_item> ri, size_t begin, size_t end,
 			                    bool scratch = false);
 			bool breaks_only_by_table() const;
+			// its line may be reordered
+			bool goes_right_to_left() const;
 
 		public:
 			el_text(const char* text, const document::ptr& doc);
@@ -191,6 +203,8 @@ namespace yurba::html
 			// The line box holding a text item, in document coordinates: the page selection is painted that high, as
 			// Chrome does. last: the item ends its line. False outside an inline formatting context.
 			static bool line_extent(const render_item* ri, pixel_t& top, pixel_t& bottom, bool* last = nullptr);
+			// an image or another box on a line, past the ellipsis
+			static bool hides_box(const render_item& ri);
 
 		protected:
 			void get_content_size(size& sz, pixel_t max_width) override;
@@ -207,17 +221,23 @@ namespace yurba::html
 					pixel_t cut_y = 0;
 			};
 
-			// doc_pos: the item's box in document coordinates
-			bool get_ellipsis_limit(const position& doc_pos, const position& draw_pos, pixel_t& limit) const;
-			// one item's text, or one piece of a line item
+			// The ellipsis of the line a text is on, in drawing coordinates; place.after is null when there is none.
+			struct line_ellipsis
+			{
+					line_box::ellipsis_place place;
+					const css_properties* css = nullptr;
+					pixel_t width = 0_px;
+					bool rtl = false;
+			};
+
+			line_ellipsis find_ellipsis(const render_item& ri, pixel_t x) const;
+			// one item's text, or one piece of a line item; last: the ellipsis goes after it
 			void draw_placed(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-			                 const position& doc_pos, bool white, const std::shared_ptr<render_item>& ri, const css_properties& css,
-			                 const text_span& span) const;
-			bool get_line_right(const std::shared_ptr<render_item>& ri, const position& draw_pos, pixel_t& right) const;
-			void draw_with_ellipsis(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-			                        pixel_t limit, const css_properties& css, const text_span& span) const;
+			                 const line_ellipsis& ellipsis, bool last, const css_properties& css, const text_span& span) const;
+			void draw_before_ellipsis(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
+			                          const line_ellipsis& ellipsis, const css_properties& css, const text_span& span) const;
 			void draw_text_run(uint_ptr hdc, const std::string& text, uint_ptr font, web_color color, const position& pos,
-			                   const css_properties& css, const text_span& span) const;
+			                   const css_properties& css, const text_span& span, bool with_lines = true) const;
 			void draw_shadows(uint_ptr hdc, const std::string& text, uint_ptr font, const position& pos, const css_properties& css,
 			                  const text_span& span) const;
 			// color: the text's; whole: the lines are that colour too (a shadow, a mask)

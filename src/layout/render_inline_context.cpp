@@ -1,6 +1,8 @@
 #include "render_inline_context.h"
 #include "document.h"
 #include "formatting_context.h"
+#include "html_tag.h"
+#include "html_tag_internal.h"
 #include "inline_context_internal.h"
 #include "types.h"
 #include "el_text.h"
@@ -15,17 +17,16 @@ static bool clears_floats(const yurba::html::render_item& item)
 	return item.is_break() || !item.src_el()->is_inline();
 }
 
-// the list item's first line, in the item itself or in the anonymous block beside its blocks
-static bool starts_with_marker(const yurba::html::render_item& ri)
+// the list item whose first line this one's first is: the item itself, or the one around an anonymous block beside its blocks
+static yurba::html::html_tag* marked_item(const yurba::html::render_item& ri)
 {
 	using namespace yurba::html;
 
-	const auto& css = ri.src_el()->css();
-	if(css.get_list_style_position() != list_style_position_inside || css.get_list_style_type() == list_style_type_none) return false;
-	if(css.get_display() == display_list_item) return true;
+	if(ri.src_el()->css().get_display() == display_list_item) return ri.src_el()->as_html_tag();
 
 	const auto parent = ri.src_el()->is_anonymous() ? ri.parent() : nullptr;
-	return parent && parent->src_el()->css().get_display() == display_list_item && parent->children().front().get() == &ri;
+	if(!parent || parent->src_el()->css().get_display() != display_list_item || parent->children().front().get() != &ri) return nullptr;
+	return parent->src_el()->as_html_tag();
 }
 
 struct yurba::html::render_item_inline_context::content_builder
@@ -166,8 +167,9 @@ yurba::html::pixel_t yurba::html::render_item_inline_context::content_builder::e
 {
 	const line_box_item* last = &after;
 
-	// the edges of an inline box are placed left to right in any text
-	if(st.rtl && after.get_type() != line_box_item::type_text_part)
+	// the edges of an inline box are placed by its own direction
+	const bool box_rtl = after.get_el()->css().get_direction() == direction_rtl;
+	if(after.get_type() != line_box_item::type_text_part && st.rtl != box_rtl)
 	{
 		const bool end = after.get_type() == line_box_item::type_inline_end;
 		for(const auto& item : line.m_items)
@@ -634,7 +636,10 @@ yurba::html::render_item_inline_context::finish_last_box(bool end_of_render, con
 
 yurba::html::pixel_t yurba::html::render_item_inline_context::first_line_space(const containing_block_context& self_size) const
 {
-	pixel_t space = starts_with_marker(*this) ? css().get_font_size() : 0_px;
+	pixel_t space = 0_px;
+	if(auto* item = css().get_list_style_position() == list_style_position_inside ? marked_item(*this) : nullptr)
+		space = item->inside_marker_width();
+
 	if(pixel_t(css().get_text_indent().val()) != 0_px && has_first_line())
 	{
 		space += css().get_text_indent().calc_percent(self_size.width);
@@ -649,8 +654,23 @@ void yurba::html::render_item_inline_context::add_line(pixel_t top, pixel_t left
 	const pixel_t space = m_line_boxes.empty() ? first_line_space(self_size) : 0_px;
 	const pixel_t right = left + width;
 
-	m_line_boxes.emplace_back(std::make_unique<line_box>(top, rtl ? left : left + space, rtl ? right - space : right, css().line_height(),
-	                                                     css().get_font_metrics(), css().get_text_align()));
+	const bool first = m_line_boxes.empty();
+	std::shared_ptr<html_tag> line_style;
+	if(html_tag* tag = first ? src_el()->as_html_tag() : nullptr; tag && tag->has_first_line_rules())
+		line_style = tag->pseudo_style(first_line_name(), true);
+
+	const css_properties& style = line_style ? line_style->css() : css();
+	m_line_boxes.emplace_back(std::make_unique<line_box>(top, rtl ? left : left + space, rtl ? right - space : right, style.line_height(),
+	                                                     style.get_font_metrics(), css().get_text_align()));
+
+	if(html_tag* item = first ? marked_item(*this) : nullptr)
+	{
+		if(const auto look = item->list_marker_look(); look.own && look.shown)
+		{
+			const bool inside = item->css().get_list_style_position() == list_style_position_inside;
+			m_line_boxes.back()->set_marker(look.own->css().line_height(), look.own->css().get_font_metrics(), inside);
+		}
+	}
 	if(m_align_extra != 0_px) m_line_boxes.back()->set_align_extra(m_align_extra);
 	m_line_boxes.back()->set_rtl(rtl, self_size.render_width.value - right + space);
 }

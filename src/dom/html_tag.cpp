@@ -634,7 +634,7 @@ namespace yurba::html
 	{
 		if(m_animations || !m_styles_computed) return false;
 		if(!css().get_animations().empty()) return false;
-		if(css().get_field_sizing() == field_sizing_content) return false;
+		if(css().get_field_sizing() == field_sizing_content || has_auto_dir()) return false;
 
 		for(const auto& child : m_children)
 		{

@@ -251,8 +251,24 @@ del, s, strike {
 	direction: rtl;
 }
 
-[dir=ltr], [dir=LTR] {
+[dir=ltr], [dir=LTR], [dir=auto], [dir=AUTO], bdi {
 	direction: ltr;
+}
+
+[dir], bdi, output {
+	unicode-bidi: isolate;
+}
+
+bdo, bdo[dir] {
+	unicode-bidi: isolate-override;
+}
+
+:is(pre, textarea):is([dir=auto], [dir=AUTO]) {
+	unicode-bidi: plaintext;
+}
+
+:is([dir=auto], [dir=AUTO], bdi):dir(rtl) {
+	direction: rtl;
 }
 
 center

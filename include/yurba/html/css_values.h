@@ -1136,6 +1136,16 @@ namespace yurba::html
 		transform_box_view,
 	};
 
+	enum unicode_bidi
+	{
+		unicode_bidi_normal,
+		unicode_bidi_embed,
+		unicode_bidi_isolate,
+		unicode_bidi_override,
+		unicode_bidi_isolate_override,
+		unicode_bidi_plaintext,
+	};
+
 	enum overscroll_behavior
 	{
 		overscroll_auto,

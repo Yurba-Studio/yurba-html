@@ -54,22 +54,28 @@ void yurba::html::line_box_item::y_shift(pixel_t shift)
 	m_element->y_shift(shift);
 }
 
-yurba::html::lbi_start::lbi_start(const std::shared_ptr<render_item>& element) : line_box_item(element)
+yurba::html::lbi_start::lbi_start(const std::shared_ptr<render_item>& element, bool end) : line_box_item(element)
 {
-	m_pos.height = m_element->src_el()->css().get_font_metrics().height;
-	m_pos.width = m_element->content_offset_left();
+	const css_properties& css = m_element->src_el()->css();
+	const bool rtl = css.get_direction() == direction_rtl;
+	if(rtl) m_element->src_el()->get_document()->note_rtl_text();
+
+	m_on_left = end == rtl;
+	m_pos.height = css.get_font_metrics().height;
+	m_pos.width = m_on_left ? m_element->content_offset_left() : m_element->content_offset_right();
 }
 
 yurba::html::lbi_start::~lbi_start() = default;
 
 void yurba::html::lbi_start::y_shift(pixel_t shift)
 {
-	if(m_box_index >= 0) m_element->shift_inline_box(m_box_index, shift);
+	for(int i = m_first_box; i < m_end_box; i++)
+		m_element->shift_inline_box(i, shift);
 }
 
 void yurba::html::lbi_start::place_to(pixel_t x, pixel_t y)
 {
-	m_pos.x = x + m_element->content_offset_left();
+	m_pos.x = m_on_left ? x + m_element->content_offset_left() : x;
 	m_pos.y = y;
 }
 
@@ -90,12 +96,22 @@ yurba::html::pixel_t yurba::html::lbi_start::bottom() const
 
 yurba::html::pixel_t yurba::html::lbi_start::right() const
 {
-	return m_pos.x;
+	return m_on_left ? m_pos.x : m_pos.x + m_pos.width;
 }
 
 yurba::html::pixel_t yurba::html::lbi_start::left() const
 {
-	return m_pos.x - m_element->content_offset_left();
+	return m_on_left ? m_pos.x - m_element->content_offset_left() : m_pos.x;
+}
+
+yurba::html::pixel_t yurba::html::lbi_start::border_left() const
+{
+	return m_on_left ? left() + m_element->margin_left() : left();
+}
+
+yurba::html::pixel_t yurba::html::lbi_start::border_right() const
+{
+	return m_on_left ? right() : right() - m_element->margin_right();
 }
 
 yurba::html::pixel_t yurba::html::lbi_start::height() const
@@ -103,29 +119,11 @@ yurba::html::pixel_t yurba::html::lbi_start::height() const
 	return m_pos.height;
 }
 
-yurba::html::lbi_end::lbi_end(const std::shared_ptr<render_item>& element) : lbi_start(element)
+yurba::html::lbi_end::lbi_end(const std::shared_ptr<render_item>& element) : lbi_start(element, true)
 {
-	m_pos.height = m_element->src_el()->css().get_font_metrics().height;
-	m_pos.width = m_element->content_offset_right();
 }
 
 yurba::html::lbi_end::~lbi_end() = default;
-
-void yurba::html::lbi_end::place_to(pixel_t x, pixel_t y)
-{
-	m_pos.x = x;
-	m_pos.y = y;
-}
-
-yurba::html::pixel_t yurba::html::lbi_end::right() const
-{
-	return m_pos.x + m_pos.width;
-}
-
-yurba::html::pixel_t yurba::html::lbi_end::left() const
-{
-	return m_pos.x;
-}
 
 yurba::html::lbi_continue::lbi_continue(const std::shared_ptr<render_item>& element) : lbi_start(element)
 {
@@ -283,6 +281,71 @@ bool yurba::html::line_box::text_extent(const element* text, pixel_t& left, pixe
 	return found;
 }
 
+std::optional<yurba::html::line_box::ellipsis_place> yurba::html::line_box::find_ellipsis(pixel_t left, pixel_t right, bool rtl,
+                                                                                          pixel_t width, bool always) const
+{
+	if(m_right > m_left)
+	{
+		left = std::max(left, m_left);
+		right = std::min(right, m_right);
+	}
+
+	// under a pixel of overflow is rounding
+	const auto too_long = [&](const std::unique_ptr<line_box_item>& item)
+	{
+		const auto& ri = item->get_el();
+		if(item->get_type() != line_box_item::type_text_part || ri->skip() || ri->is_white_space()) return false;
+
+		return rtl ? ri->pos().left() < left - 1_px : ri->pos().right() > right + 1_px;
+	};
+	if(!always && std::ranges::none_of(m_items, too_long)) return std::nullopt;
+
+	ellipsis_place place;
+	place.at = rtl ? left + width : right - width;
+
+	// the distances are from the line's start
+	const pixel_t limit = rtl ? right - place.at : place.at - left;
+	pixel_t best = 0_px;
+	pixel_t first = 0_px;
+	bool any = false;
+	auto consider = [&](const render_item* ri, const position& box, size_t begin)
+	{
+		const pixel_t from = rtl ? right - box.right() : box.left() - left;
+		first = any ? std::min(first, from) : from;
+		if(!any || (from <= limit && (from >= best || best > limit)) || (best > limit && from < best))
+		{
+			place.after = ri;
+			place.after_begin = begin;
+			best = from;
+		}
+		any = true;
+	};
+
+	for(const auto& item : m_items)
+	{
+		const auto& ri = item->get_el();
+		if(item->get_type() != line_box_item::type_text_part || ri->skip() || !ri->src_el()->is_text()) continue;
+
+		const auto* text = ri->as_text();
+		const auto* pieces = text ? text->line_pieces() : nullptr;
+		if(!pieces)
+		{
+			consider(ri.get(), ri->pos(), 0);
+			continue;
+		}
+
+		for(const auto& piece : *pieces)
+		{
+			if(!piece.skip) consider(ri.get(), text->line_piece_pos(piece), piece.begin);
+		}
+	}
+
+	if(!any) return std::nullopt;
+
+	place.after_is_first = best == first;
+	return place;
+}
+
 bool yurba::html::line_box::can_hold(const std::unique_ptr<line_box_item>& item, white_space ws) const
 {
 	if(!item->get_el()->src_el()->is_inline())
@@ -321,6 +384,8 @@ bool yurba::html::line_box::can_hold(const std::unique_ptr<line_box_item>& item,
 		{
 			return true;
 		}
+
+		if(auto* part = item->get_el()->text_fragment(); part && (part->m_frag_flags & render_text::frag_direction)) return true;
 
 		// a collapsible space at the line's end hangs and is removed
 		if((ws == white_space_normal || ws == white_space_pre_line) && item->get_el()->is_white_space() &&

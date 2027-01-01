@@ -232,6 +232,7 @@ namespace yurba::html
 		if(!g_rare().m_backdrop_filter_tokens.empty() &&
 		   parse_filter(g_rare().m_backdrop_filter_tokens, g_rare().m_backdrop_filter, doc->container()))
 		{
+			doc->note_backdrop_filter();
 			for(auto& fn : g_rare().m_backdrop_filter)
 			{
 				doc->cvt_units(fn.x, g_text().m_font_metrics, 0_px);

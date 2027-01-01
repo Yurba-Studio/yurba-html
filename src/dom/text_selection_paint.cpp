@@ -1,6 +1,7 @@
 #include "html.h"
 #include "text_selection_internal.h"
 #include "document_container.h"
+#include "html_tag_internal.h"
 #include "el_control.h"
 #include <algorithm>
 #include <functional>
@@ -236,7 +237,7 @@ namespace yurba::html
 		background = active ? web_color(0x33, 0x67, 0xD1) : web_color(0xC8, 0xC8, 0xC8);
 		text = active ? web_color(0xFF, 0xFF, 0xFF) : web_color(0x32, 0x32, 0x32);
 
-		if(!el || selection_selectors().empty()) return;
+		if(!el || pseudo_element_selectors(selection_name()).empty()) return;
 
 		// An author ::selection: the nearest element it matches, from the text's own up (the parent's as Chrome's
 		// highlight inheritance gives it for the common `p::selection`). Kept per element while the rules, the

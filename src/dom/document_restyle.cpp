@@ -1504,6 +1504,13 @@ namespace yurba::html
 			}
 		}
 
+		// its text gets boxes, or loses them
+		if(name == "open" && el->tag() == _details_)
+		{
+			children_changed(el);
+			level = std::max(level, 2);
+		}
+
 		if(name == "disabled")
 		{
 			level = std::max(level, disabled_changed(*this, el));

@@ -385,7 +385,8 @@ namespace yurba::html
 			bool assigned;
 			const el_meter* meter;
 			bool textarea;
-			bool label; // el_option::shows_label
+			bool label;  // el_option::shows_label
+			bool closed; // a <details>: the text beside its summary
 			bool own;
 			bool in_block;
 			bool in_items;
@@ -415,6 +416,7 @@ namespace yurba::html
 				if(meter) return el->tag() == (meter->native() ? __tag_meter_native_bar_ : __tag_meter_inner_);
 				if(textarea) return el->tag() == __tag_field_text_;
 				if(label) return el->tag() == __tag_before_;
+				if(closed && el->is_text()) return false;
 				if(assigned && !el->shown_as()->m_slotted) return false;
 
 				// top-layer boxes are appended to the root
@@ -524,7 +526,9 @@ namespace yurba::html
 		const el_option* option = self.tag() == _option_ ? dynamic_cast<const el_option*>(&self) : nullptr;
 		const bool label = option && option->shows_label();
 
-		return {self, doc, top_layer, assigned, meter, self.tag() == _textarea_, label, own, in_block, in_items};
+		const bool closed = self.tag() == _details_ && !self.get_attr("open");
+
+		return {self, doc, top_layer, assigned, meter, self.tag() == _textarea_, label, closed, own, in_block, in_items};
 	}
 
 	void element::add_children_render_items(const std::shared_ptr<render_item>& ret) const

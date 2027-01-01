@@ -502,11 +502,11 @@ namespace yurba::html
 		}
 		else if(attr.name == _backdrop_)
 		{
-			if(!t_matching_backdrop) return -1;
+			if(!t_matching_backdrop && t_matching_pseudo != _backdrop_) return -1;
 		}
-		else if(attr.name == selection_name())
+		else if(attr.name == selection_name() || attr.name == marker_name())
 		{
-			if(!t_matching_selection) return -1;
+			if(t_matching_pseudo != attr.name) return -1;
 		}
 		else if(attr.name >= __webkit_scrollbar_ && attr.name <= __webkit_resizer_)
 		{

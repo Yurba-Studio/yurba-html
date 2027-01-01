@@ -566,6 +566,7 @@ namespace yurba::html
 				}
 
 				doc->add_animated(std::static_pointer_cast<html_tag>(self.shared_from_this()));
+				if(had_style && self.m_animations->m_custom_changed) doc->note_vars_animated(self);
 
 				if(self.m_animations->has_scroll_timelines())
 					doc->add_scroll_animated(std::static_pointer_cast<html_tag>(self.shared_from_this()));

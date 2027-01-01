@@ -65,13 +65,25 @@ namespace yurba::html
 			bool m_scrollbar_boxes_incomplete = false;
 			mutable std::vector<std::shared_ptr<css_selector>> m_sb_selectors;
 			mutable size_t m_sb_selectors_count = ~size_t(0);
-			mutable std::vector<std::shared_ptr<css_selector>> m_selection_selectors; // ::selection rules
-			mutable size_t m_selection_selectors_count = ~size_t(0);
+			// the rules of pseudo-elements without a box in the tree, by its name
+			mutable std::unordered_map<string_id, std::vector<std::shared_ptr<css_selector>>> m_pseudo_selectors;
+			mutable size_t m_pseudo_selectors_version = ~size_t(0);
 			// element -> its ::selection background and text colours, or none (selection_colors)
 			mutable std::unordered_map<const element*, std::optional<std::pair<web_color, web_color>>> m_selection_styles;
 			mutable uint64_t m_selection_styles_key = ~0ull;
 			uint64_t m_style_changes = 0;
 			bool m_has_rtl_text = false;
+
+			struct auto_dir
+			{
+					std::weak_ptr<element> el;
+					bool rtl = false;
+			};
+
+			std::unordered_map<const element*, auto_dir> m_auto_dirs;
+			bool m_auto_dir_fields = false;
+			std::vector<std::weak_ptr<html_tag>> m_vars_animated;
+			bool m_has_backdrop_filters = false;
 			uint64_t m_positioned_token = ~0ull;
 			uint64_t m_positioned_changes = 0;
 			uint64_t m_positioned_seen = 0; // m_positioned_changes when the lists were last fetched
@@ -955,6 +967,20 @@ namespace yurba::html
 			void note_rtl_text() { m_has_rtl_text = true; }
 
 			bool has_rtl_text() const { return m_has_rtl_text; }
+
+			// rtl: the direction el with dir="auto" has from its text, which its styles took
+			void note_auto_dir(const html_tag& el, bool rtl);
+			// restyles those whose text has another direction now
+			void check_auto_dirs();
+
+			// a transition of its custom properties began: what uses them shows the first values
+			void note_vars_animated(html_tag& el);
+			void apply_animated_vars();
+
+			// whether an element ever had a backdrop-filter
+			bool has_backdrop_filters() const { return m_has_backdrop_filters; }
+
+			void note_backdrop_filter() { m_has_backdrop_filters = true; }
 
 			void scrollbar_shown(const std::shared_ptr<render_item>& ri) { m_sb_shown.push_back(ri); }
 
@@ -1870,7 +1896,7 @@ namespace yurba::html
 			scrollbar_style viewport_scrollbars() const;
 			const std::vector<std::shared_ptr<css_selector>>& scrollbar_selectors() const;
 			// the author rules for ::selection
-			const std::vector<std::shared_ptr<css_selector>>& selection_selectors() const;
+			const std::vector<std::shared_ptr<css_selector>>& pseudo_element_selectors(string_id name) const;
 			// for developer tools
 			void rule_changed(const rule_source* src);
 			bool set_rule_selector(const rule_source* src, const std::string& text);

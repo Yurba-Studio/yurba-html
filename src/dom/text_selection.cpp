@@ -42,6 +42,8 @@ namespace yurba::html
 		pixel_t local_y = y;
 		if(best->transformed) unmap_point(best->xform, local_x, local_y);
 
+		if(best->rtl) local_x = best->pos.x + best->pos.right() - local_x;
+
 		const std::string& t = best->text;
 		while(offset < t.size())
 		{

@@ -76,10 +76,11 @@ namespace yurba::html
 					int property = 0;
 					anim_value from;
 					anim_value to;
-					double start = -1; // ms; < 0 until the first update after creation
+					double start = std::numeric_limits<double>::quiet_NaN(); // ms, NaN until the first update
 					double duration = 0;
 					double delay = 0;
 					easing_function easing;
+					double pause_time = -1; // ms, when a script paused it
 					// for a transition reversed midway
 					anim_value reversing_adjusted_start;
 					double reversing_factor = 1;
@@ -118,10 +119,11 @@ namespace yurba::html
 					string_id name;
 					std::string from;
 					std::string to;
-					double start = -1;
+					double start = std::numeric_limits<double>::quiet_NaN();
 					double duration = 0;
 					double delay = 0;
 					easing_function easing;
+					double pause_time = -1;
 					bool finished = false;
 					bool run_sent = false;
 					bool start_sent = false;
@@ -132,10 +134,11 @@ namespace yurba::html
 					string_id name;
 					typed_value from;
 					typed_value to;
-					double start = -1;
+					double start = std::numeric_limits<double>::quiet_NaN();
 					double duration = 0;
 					double delay = 0;
 					easing_function easing;
+					double pause_time = -1;
 					bool finished = false;
 					bool run_sent = false;
 					bool start_sent = false;
@@ -160,6 +163,8 @@ namespace yurba::html
 					double script_progress = std::numeric_limits<double>::quiet_NaN();
 					// out of effect while the style still names it
 					bool cancelled = false;
+					// Animation.pause() and play() count over animation-play-state
+					std::optional<bool> script_paused;
 			};
 
 			anim_value m_base[ap_count]; // un-animated values
@@ -201,8 +206,16 @@ namespace yurba::html
 			void script_set(html_tag* el, int id, const keyframes_rule::ptr& rule);
 			void script_progress(int id, double progress);
 			void script_remove(int id);
-			// Animation.cancel() and finish()
-			void script_end(const std::string& name, bool transition, bool finish, double now);
+
+			enum class script_action
+			{
+				cancel,
+				finish,
+				seek, // to value, in ms
+				pause,
+				play,
+			};
+			void script_control(const std::string& name, bool transition, script_action action, double value, double now);
 
 			bool script_dirty() const { return m_script_dirty; }
 
@@ -223,6 +236,8 @@ namespace yurba::html
 			};
 
 			void describe(std::vector<info>& out, double now) const;
+			// the values a running transition goes between; false if they can't be given as text
+			bool transition_ends(const std::string& name, std::string& from, std::string& to) const;
 
 			bool empty() const
 			{
@@ -248,6 +263,8 @@ namespace yurba::html
 			static bool custom_base(const html_tag* el, string_id name, css_token_vector& out);
 			void custom_transitions_changed(html_tag* el, double now);
 			void apply_custom(html_tag* el, double now);
+			template<class Call>
+			void each_transition(const Call& call);
 			void written_animations(html_tag* el, double now, document_container* container, std::map<string_id, std::string>& props) const;
 			void run_written_transitions(html_tag* el, double now, document_container* container, std::map<string_id, std::string>& props);
 			void apply_written(html_tag* el, double now);

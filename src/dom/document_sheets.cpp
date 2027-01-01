@@ -332,30 +332,26 @@ namespace yurba::html
 		return m_sb_selectors;
 	}
 
-	const std::vector<std::shared_ptr<css_selector>>& document::selection_selectors() const
+	const std::vector<std::shared_ptr<css_selector>>& document::pseudo_element_selectors(string_id name) const
 	{
-		const auto& all = m_styles.selectors();
-
-		if(m_styles.version() != m_selection_selectors_count)
+		if(m_styles.version() != m_pseudo_selectors_version)
 		{
-			static const string_id selection = _id("selection");
-			m_selection_selectors.clear();
-			for(const auto& sel : all)
-			{
-				for(const auto& a : sel->right().m_attrs)
-				{
-					if(a.type == select_pseudo_element && a.name == selection)
-					{
-						m_selection_selectors.push_back(sel);
-						break;
-					}
-				}
-			}
-
-			m_selection_selectors_count = m_styles.version();
+			m_pseudo_selectors.clear();
+			m_pseudo_selectors_version = m_styles.version();
 		}
 
-		return m_selection_selectors;
+		const auto [it, fresh] = m_pseudo_selectors.try_emplace(name);
+		if(fresh)
+		{
+			for(const auto& sel : m_styles.selectors())
+			{
+				const css_attr_span attrs = sel->right().m_attrs;
+				if(std::ranges::any_of(attrs, [name](const auto& a) { return a.type == select_pseudo_element && a.name == name; }))
+					it->second.push_back(sel);
+			}
+		}
+
+		return it->second;
 	}
 
 	void document::rule_changed(const rule_source* src)
